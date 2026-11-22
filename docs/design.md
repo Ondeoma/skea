@@ -20,7 +20,7 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 | 連携 | GitHub / GitLab / Bitbucket / Forgejo(Gitea)：コミットメッセージのタスクIDで自動リンク。skiwi・skawau：貼ったページ・ファイルの URL に名前を表示（OAuth） |
 | AI | MCP（Model Context Protocol）。ユーザーが画面でできることはすべてAPI・MCPからもできる |
 | 基盤 | PostgreSQL（Patroniで冗長化）、S3互換ストレージ（開発は ScalaS3）、アプリは複数ノードで動かせるステートレス構成 |
-| 実装 | Scala 3.3 LTS、Cats Effect 3、http4s 1.0（マイルストーン版）、doobie、Flyway。画面は Scalactive（Scala.js）。リッチテキストは Tiptap |
+| 実装 | Scala 3.9 LTS、Cats Effect 3、http4s 1.0（マイルストーン版）、doobie、Flyway。画面は Scalactive（Scala.js）。リッチテキストは Tiptap |
 | その他 | レスポンシブ対応、MITライセンス |
 
 ## 2. 全体アーキテクチャ
