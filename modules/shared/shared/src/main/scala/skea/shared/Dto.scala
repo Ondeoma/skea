@@ -948,7 +948,10 @@ final case class RecurringReq(templateId: UUID,
 
 // ------------------------------------------------------------------ 取り込み（CSV・Jira）
 
-/** 取り込む1行. ref は元のID（Jira の課題キーなど. parentRef で親子をつなぐ）. 名前・ラベル・スプリントは名前で探す. */
+/**
+ * 取り込む1行. ref は元のID（Jira の課題キーなど. parentRef で親子をつなぐ）. 名前・ラベル・スプリントは名前で探す.
+ * key は元の課題キー（説明の中の課題リンクを、取り込んだタスクへのリンクに差し替えるのに使う. なければ ref がキーの形ならそれを使う）.
+ */
 final case class ImportRow(title: String,
                            ref: Option[String] = None,
                            description: Option[String] = None,
@@ -961,16 +964,47 @@ final case class ImportRow(title: String,
                            parentRef: Option[String] = None,
                            sprint: Option[String] = None,
                            priority: Option[String] = None,
-                           taskType: Option[String] = None) derives Encoder.AsObject
+                           taskType: Option[String] = None,
+                           key: Option[String] = None,
+                           links: List[ImportLink] = Nil) derives Encoder.AsObject
 object ImportRow {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportRow] = ConfiguredDecoder.derived[ImportRow]
 }
 
+/** 課題どうしのリンク. kind は LinkKind のタスクの種類、ref は相手の元の課題キー. inward なら相手からこの課題へのリンク. */
+final case class ImportLink(kind: String, ref: String, inward: Boolean = false) derives Encoder.AsObject
+object ImportLink {
+  private given Configuration = Configuration.default.withDefaults
+  given Decoder[ImportLink] = ConfiguredDecoder.derived[ImportLink]
+
+  private val JiraColumn =
+    """(?i)^\s*(inward|outward|内向き|外向き|インワード|アウトワード)\S*\s*(?:issue\s*link|課題リンク)?\s*\((.+)\)\s*$""".r
+
+  /** Jira の書き出しの「Outward issue link (Blocks)」などの見出しから、リンクの種類と向き. */
+  def jiraColumn(header: String): Option[(String, Boolean)] = header match {
+    case JiraColumn(dir, name) =>
+      val n = name.toLowerCase
+      val kind =
+        if n.contains("block") then LinkKind.Blocks
+        else if n.contains("duplicat") then LinkKind.Duplicates
+        else if n.contains("clon") then LinkKind.Clones
+        else LinkKind.Relates
+      val d = dir.toLowerCase
+      Some((kind, d == "inward" || d.startsWith("内") || d.startsWith("イン")))
+    case _ => None
+  }
+}
+
 /** dryRun なら作らずに確認だけする. */
 final case class ImportReq(rows: List[ImportRow], dryRun: Boolean) derives Encoder.AsObject, Decoder
-final case class ImportResultDto(created: Int, keys: Map[String, String], warnings: List[String])
-  derives Encoder.AsObject, Decoder
+
+/** links は張った課題のリンクの数、rewritten は課題リンクを差し替えた説明の数（前に取り込んだタスクの分も含む）. */
+final case class ImportResultDto(created: Int,
+                                 keys: Map[String, String],
+                                 warnings: List[String],
+                                 links: Int = 0,
+                                 rewritten: Int = 0) derives Encoder.AsObject, Decoder
 
 // ------------------------------------------------------------------ 検索
 

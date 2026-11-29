@@ -562,6 +562,41 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
           values ($id, $taskId, $kind, $target, $url, $title, $by)""".update.run.as(id)
   }
 
+  /** 同じ相手・同じ種類のリンクがすでにあるか（向きも見る）。 */
+  def hasLink(taskId: UUID, kind: String, target: UUID): IO[Boolean] = tx(
+    sql"select exists(select 1 from task_link where task_id = $taskId and kind = $kind and target_task_id = $target)"
+      .query[Boolean].unique
+  )
+
+  // ---------------------------------------------------------------- 取り込み元の課題キー
+
+  /** 取り込んだタスクに、元の課題キーを残す。 */
+  def setImportRefs(refs: List[(UUID, String)]): IO[Unit] =
+    if refs.isEmpty then IO.unit
+    else
+      tx(Update[(String, UUID)]("update task set import_ref = ? where id = ?").updateMany(refs.map(_.swap))).void
+
+  /** プロジェクトの取り込んだタスク（元の課題キー → タスクのID・キー）。 */
+  def importRefs(projectId: UUID): IO[Map[String, (UUID, String)]] = tx(
+    sql"""select import_ref, id, key from task
+          where project_id = $projectId and import_ref is not null and deleted_at is null
+          order by created_at"""
+      .query[(String, UUID, String)].to[List].map(_.map((r, id, k) => r -> (id, k)).toMap)
+  )
+
+  /** プロジェクトの取り込んだタスクのうち、説明があるもの（ID・説明）。 */
+  def importedDescriptions(projectId: UUID): IO[List[(UUID, Json)]] = tx(
+    sql"""select id, description from task
+          where project_id = $projectId and import_ref is not null and deleted_at is null and description is not null"""
+      .query[(UUID, Json)].to[List]
+  )
+
+  /** 説明だけを書き換える（取り込みで課題リンクを差し替えるとき。変更の履歴・通知は出さない）。 */
+  def setDescription(id: UUID, doc: Json, text: String): IO[Unit] = tx(
+    sql"""update task set description = $doc, description_text = $text, version = version + 1, updated_at = now()
+          where id = $id""".update.run
+  ).void
+
   /** リンクを消す（どちらの側からでも）。 */
   def deleteLink(taskId: UUID, linkId: UUID): IO[Boolean] = tx(
     sql"delete from task_link where id = $linkId and (task_id = $taskId or target_task_id = $taskId)".update.run.map(_ >

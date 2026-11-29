@@ -20,6 +20,7 @@ val targets: List[(String, String, List[String])] = List(
   ("title", "タイトル（必須）", List("summary", "タイトル", "title", "概要", "件名")),
   ("ref", "元のID（親子をつなぐ）", List("issue key", "key", "id", "キー", "課題キー")),
   ("parentRef", "親の元のID", List("parent", "parent key", "親", "親課題", "親タスク")),
+  ("key", "課題キー（課題リンクの差し替え）", List("issue key", "課題キー", "キー", "key")),
   ("description", "説明", List("description", "説明", "本文")),
   ("status", "ステータス", List("status", "ステータス", "状態")),
   ("taskType", "種類", List("issue type", "type", "種類", "トラッカー")),
@@ -62,10 +63,15 @@ def pick(s: State, e: dom.Event): Unit = {
 
 def setMap(s: State, key: String, v: String): Unit = s.mapping := (if (v.isEmpty) s.mapping.v - key else s.mapping.v.updated(key, v))
 
+/** Jira の課題リンクの列（「Outward issue link (Blocks)」など）: 列の番号・リンクの種類・向き. */
+def linkColumns(hs: List[String]): List[(Int, String, Boolean)] =
+  hs.zipWithIndex.flatMap((h, i) => ImportLink.jiraColumn(h).map((k, in) => (i, k, in)))
+
 /** 取り込む行（ラベルは同じ見出しの列をすべてまとめ、, ; で区切る）. */
 def build(s: State): List[ImportRow] = {
   val m = s.mapping.v
   val hs = s.headers.v
+  val linkCols = linkColumns(hs)
   val labelCols = m.get("labels").flatMap(_.toIntOption).map(i => hs.indices.filter(j => hs(j).trim.equalsIgnoreCase(hs(i).trim)).toList).getOrElse(Nil)
   s.rows.v.map { r =>
     def get(k: String): Option[String] = m.get(k).flatMap(_.toIntOption).flatMap(r.lift).map(_.trim).filter(_.nonEmpty)
@@ -73,7 +79,8 @@ def build(s: State): List[ImportRow] = {
       assignee = get("assignee"), reporter = get("reporter"),
       labels = labelCols.flatMap(r.lift).flatMap(_.split("[,;、]").map(_.trim)).filter(_.nonEmpty).distinct,
       startDate = get("startDate"), dueDate = get("dueDate"), parentRef = get("parentRef"), sprint = get("sprint"),
-      priority = get("priority"), taskType = get("taskType"))
+      priority = get("priority"), taskType = get("taskType"), key = get("key"),
+      links = linkCols.flatMap((i, k, in) => r.lift(i).toList.flatMap(_.split("[,;\\s]+")).map(_.trim).filter(_.nonEmpty).map(ImportLink(k, _, in))))
   }.filter(r => r.title.nonEmpty || r.ref.nonEmpty)
 }
 
@@ -92,7 +99,12 @@ def preview(s: State) = computed { build(s).take(8) }
 def count(s: State) = computed { build(s).size }
 def headerOpts(s: State) = s.headers.mapC(_.zipWithIndex.map((h, i) => Opt(i.toString, h)))
 def loaded(s: State) = s.headers.mapC(_.nonEmpty)
-def resultTitle(s: State) = s.result.mapC(_.fold("") { (dry, r) => if (dry) s"確認: ${r.created} 件を取り込めます" else s"${r.created} 件を取り込みました" })
+def resultTitle(s: State) = s.result.mapC(_.fold("") { (dry, r) =>
+  if (dry) s"確認: ${r.created} 件を取り込めます"
+  else s"${r.created} 件を取り込みました" + (if (r.links > 0) s"（課題のリンク ${r.links} 件）" else "") +
+    (if (r.rewritten > 0) s"。${r.rewritten} 件の説明の課題リンクを、取り込んだタスクへのリンクにしました" else "")
+})
+def linkCount(s: State) = s.headers.mapC(hs => linkColumns(hs).size)
 def warnings(s: State) = s.result.mapC(_.map(_._2.warnings).getOrElse(Nil))
 def headerIdx(s: State) = s.headers.mapC(_.zipWithIndex)
 def template(): Unit = {
@@ -109,6 +121,8 @@ def template(): Unit = {
     <p class="muted small">CSV のタスクを、このプロジェクトに取り込みます。Jira は「課題の検索 → エクスポート → CSV（すべてのフィールド）」で書き出したファイルをそのまま使えます。
       ステータス・担当者・ラベル・スプリントは名前で探し、見つからないステータスは名前から推した区分（完了・進行中など）にします。ラベルはなければ作ります。
       担当の通知は送りません。</p>
+    <p class="muted small">説明の中の課題へのリンク（課題の URL・課題キー）は、取り込んだタスクへのリンクに差し替えます。前に取り込んだタスクの説明にある、今回取り込む課題へのリンクも差し替えます。
+      Jira の課題リンク（Blocks・Duplicate・Cloners・Relates など）は、相手の課題も取り込まれていればタスクのリンクにします。</p>
     <div class="row">
       <label class="btn primary small">CSV ファイルを選ぶ<input type="file" accept=".csv,text/csv" class="hidden" @change="pick(s, event)"></label>
       <span class="small">{{ s.fileName }}</span>
@@ -124,6 +138,7 @@ def template(): Unit = {
             :onChange="v => setMap(s, t._1, v)" />
         </div>
       </div>
+      <p v-if="linkCount(s).mapC(_ > 0)" class="muted small">課題リンクの列 {{ linkCount(s) }} 個を、タスクのリンクとして取り込みます。</p>
       <h3>先頭の行</h3>
       <div class="table-wrap">
         <table class="list"><thead><tr><th>ID</th><th>タイトル</th><th>ステータス</th><th>担当者</th><th>ラベル</th><th>期日</th><th>親</th></tr></thead>

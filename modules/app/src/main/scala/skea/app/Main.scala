@@ -113,7 +113,7 @@ object Main extends IOApp.Simple {
         tplStore = new TemplateStore(xa)
         emojis = new EmojiStore(xa)
         tplSvc = new TemplateService(tplStore, projects, svc, sess, lock, cfg.api)
-        imports = new ImportService(projects, users, svc, cfg.api)
+        imports = new ImportService(projects, users, tasks, svc, cfg.api)
         files = new Attachments(tasks, users, hub, blobs)
         topic <- Resource.eval(fs2.concurrent.Topic[IO, skea.api.FeedItem])
         feed = new EventFeed(tasks, topic)

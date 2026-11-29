@@ -186,4 +186,90 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(Access.limit(readOnly, Role.Requester), Role.Requester)
     assertEquals(Access.limit(readOnly, Role.Admin), Role.View)
   }
+
+  // ---------------------------------------------------------------- 取り込みの課題リンク
+
+  private def para(nodes: Json*): Json = Json.obj(
+    "type" -> Json.fromString("doc"),
+    "content" -> Json.arr(Json.obj("type" -> Json.fromString("paragraph"), "content" -> Json.fromValues(nodes)))
+  )
+  private def txt(t: String, marks: Json*): Json =
+    Json.obj(("type" -> Json.fromString("text")) :: ("text" -> Json.fromString(t)) ::
+      (if marks.isEmpty then Nil else List("marks" -> Json.fromValues(marks)))*)
+  private def link(href: String): Json =
+    Json.obj("type" -> Json.fromString("link"), "attrs" -> Json.obj("href" -> Json.fromString(href)))
+  private def toTask(t: String, key: String): Json = txt(t, link(s"/tasks/$key"))
+
+  test("ImportLinks: 課題の URL・Jira の記法・課題キーを、取り込んだタスクへのリンクにする") {
+    val keys = Map("ABC-1" -> "SK-10", "ABC-2" -> "SK-11", "ABC-3" -> "SK-12")
+    val doc = para(txt(
+      "見て https://x.atlassian.net/browse/ABC-1. と [仕様|https://x.atlassian.net/browse/ABC-2?focusedCommentId=5] と ABC-3、" +
+        "[ABC-1] と [https://x.atlassian.net/browse/ABC-2|https://x.atlassian.net/browse/ABC-2|smart-link] と ABC-9 と https://example.com/ABC-1"
+    ))
+    assertEquals(
+      ImportLinks.rewrite(doc, keys),
+      Some(para(
+        txt("見て "),
+        toTask("SK-10", "SK-10"),
+        txt("."),
+        txt(" と "),
+        toTask("仕様", "SK-11"),
+        txt(" と "),
+        toTask("SK-12", "SK-12"),
+        txt("、"),
+        toTask("SK-10", "SK-10"),
+        txt(" と "),
+        toTask("SK-11", "SK-11"),
+        txt(" と ABC-9 と https://example.com/ABC-1")
+      ))
+    )
+  }
+
+  test("ImportLinks: リンクのマーク・コード・表にない課題") {
+    val keys = Map("ABC-1" -> "SK-10")
+    // [文字](URL) のリンクは行き先を差し替え、文字が URL ならタスクのキーにする
+    assertEquals(
+      ImportLinks.rewrite(para(txt("仕様", link("https://x/browse/ABC-1"))), keys),
+      Some(para(toTask("仕様", "SK-10")))
+    )
+    assertEquals(
+      ImportLinks.rewrite(
+        para(txt(
+          "https://x/browse/ABC-1",
+          Json.obj("type" -> Json.fromString("bold")),
+          link("https://x/browse/ABC-1")
+        )),
+        keys
+      ),
+      Some(para(txt("SK-10", Json.obj("type" -> Json.fromString("bold")), link("/tasks/SK-10"))))
+    )
+    // ほかの URL へのリンクの中・コードの中・表にない課題はそのまま
+    val same = List(
+      para(txt("ABC-1 の話", link("https://example.com/"))),
+      para(txt("ABC-1", Json.obj("type" -> Json.fromString("code")))),
+      Json.obj(
+        "type" -> Json.fromString("doc"),
+        "content" -> Json.arr(Json.obj("type" -> Json.fromString("codeBlock"), "content" -> Json.arr(txt("ABC-1"))))
+      ),
+      para(txt("ABC-2 と https://x/browse/ABC-2 と XABC-1"))
+    )
+    same.foreach(d => assertEquals(ImportLinks.rewrite(d, keys), None))
+    assertEquals(
+      ImportLinks.keysIn(para(txt("ABC-2 と [a|https://x/browse/ABC-3]"), txt("b", link("https://x/browse/ABC-4")))),
+      Set("ABC-2", "ABC-3", "ABC-4")
+    )
+    // Markdown から作った文書でも同じ
+    assertEquals(
+      ImportLinks.rewrite(RichText.fromMarkdown("[仕様](https://x/browse/ABC-1) を見る"), keys),
+      Some(para(toTask("仕様", "SK-10"), txt(" を見る")))
+    )
+  }
+
+  test("ImportLink: Jira の課題リンクの列の見出し") {
+    assertEquals(skea.shared.ImportLink.jiraColumn("Outward issue link (Blocks)"), Some(("blocks", false)))
+    assertEquals(skea.shared.ImportLink.jiraColumn("Inward issue link (Duplicate)"), Some(("duplicates", true)))
+    assertEquals(skea.shared.ImportLink.jiraColumn("Outward issue link (Cloners)"), Some(("clones", false)))
+    assertEquals(skea.shared.ImportLink.jiraColumn("Inward issue link (Problem/Incident)"), Some(("relates", true)))
+    assertEquals(skea.shared.ImportLink.jiraColumn("Issue key"), None)
+  }
 }
