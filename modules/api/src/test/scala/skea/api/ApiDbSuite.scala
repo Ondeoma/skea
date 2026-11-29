@@ -92,7 +92,7 @@ abstract class ApiDbSuite extends CatsEffectSuite {
         new TemplateRoutes(
           new TemplateStore(xa),
           new TemplateService(new TemplateStore(xa), projects, svc, sess, new JobLock(xa, "test"), apiCfg),
-          new ImportService(projects, users, tasks, svc, apiCfg),
+          new ImportService(projects, users, tasks, svc, access, apiCfg),
           sess,
           access
         ).routes

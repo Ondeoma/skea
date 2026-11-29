@@ -591,6 +591,23 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
       .query[(UUID, Json)].to[List]
   )
 
+  /** 取り込んだコメントを、元の日時で作る（via は import。通知・出来事は出さない）。 */
+  def importComment(taskId: UUID, author: UUID, body: Json, text: String, at: Option[Instant]): IO[Unit] = tx(
+    sql"""insert into comment (id, task_id, author_id, body, body_text, via, created_at, updated_at)
+          values (${UUID.randomUUID()}, $taskId, $author, $body, $text, 'import', coalesce($at, now()), coalesce($at, now()))""".update.run
+  ).void
+
+  /** プロジェクトの取り込んだコメント（ID・タスクのID・本文）。 */
+  def importedComments(projectId: UUID): IO[List[(UUID, UUID, Json)]] = tx(
+    sql"""select c.id, c.task_id, c.body from comment c join task t on t.id = c.task_id
+          where t.project_id = $projectId and c.via = 'import' and c.deleted_at is null and t.deleted_at is null"""
+      .query[(UUID, UUID, Json)].to[List]
+  )
+
+  /** コメントの本文だけを書き換える（取り込みで課題リンクを差し替えるとき。更新日時は変えない）。 */
+  def setCommentBody(id: UUID, body: Json, text: String): IO[Unit] =
+    tx(sql"update comment set body = $body, body_text = $text where id = $id".update.run.void)
+
   /** 説明だけを書き換える（取り込みで課題リンクを差し替えるとき。変更の履歴・通知は出さない）。 */
   def setDescription(id: UUID, doc: Json, text: String): IO[Unit] = tx(
     sql"""update task set description = $doc, description_text = $text, version = version + 1, updated_at = now()

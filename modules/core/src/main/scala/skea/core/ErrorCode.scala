@@ -166,6 +166,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case TemplateNotFoundForCreate extends ErrorCode("SKEA-6104", 400, "テンプレートが見つかりません")
   case RecurringNotFound extends ErrorCode("SKEA-6105", 404, "繰り返しタスクが見つかりません")
   case TemplateTargetProjectRequired extends ErrorCode("SKEA-6106", 400, "作成先のプロジェクトを指定してください")
+  case ImportKeyFieldKind extends ErrorCode("SKEA-6107", 400, "課題キーを残すフィールドは、テキストかテキストエリアにしてください")
+  case ImportKeyFieldNeedsAdmin extends ErrorCode("SKEA-6108", 403, "課題キーを残すフィールドがありません。作るにはプロジェクトの管理者の権限が必要です")
   case AgentAccountNotFound extends ErrorCode("SKEA-7001", 404, "エージェント専用アカウントが見つかりません")
   case TimezoneInvalid extends ErrorCode("SKEA-7002", 400, "タイムゾーンが正しくありません")
   case ImageStorageNotConfigured extends ErrorCode("SKEA-7003", 503, "画像の保存先（S3）が設定されていません")

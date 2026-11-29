@@ -11,6 +11,8 @@ case class State(fileName: RV[String] = RV(""),
                  rows: RV[List[List[String]]] = RV(Nil),
                  mapping: RV[Map[String, String]] = RV(Map.empty),
                  result: RV[Option[(Boolean, ImportResultDto)]] = RV(None),
+                 keepKey: RV[Boolean] = RV(false),
+                 keyField: RV[String] = RV("Jira の課題キー"),
                  act: ActionState)
 
 def initState() = State(act = useAction())
@@ -28,6 +30,7 @@ val targets: List[(String, String, List[String])] = List(
   ("assignee", "担当者（名前かメール）", List("assignee", "担当者", "担当")),
   ("reporter", "報告者（名前かメール）", List("reporter", "報告者", "起票者")),
   ("labels", "ラベル", List("labels", "label", "ラベル")),
+  ("comments", "コメント", List("comment", "comments", "コメント")),
   ("startDate", "開始日", List("start date", "開始日", "start")),
   ("dueDate", "期日", List("due date", "期日", "期限", "期限日", "due")),
   ("sprint", "スプリント", List("sprint", "スプリント"))
@@ -72,7 +75,10 @@ def build(s: State): List[ImportRow] = {
   val m = s.mapping.v
   val hs = s.headers.v
   val linkCols = linkColumns(hs)
-  val labelCols = m.get("labels").flatMap(_.toIntOption).map(i => hs.indices.filter(j => hs(j).trim.equalsIgnoreCase(hs(i).trim)).toList).getOrElse(Nil)
+  // 同じ見出しの列をすべてまとめる（Jira はラベル・コメントを同じ見出しの複数の列に書き出す）
+  def sameCols(k: String): List[Int] = m.get(k).flatMap(_.toIntOption).map(i => hs.indices.filter(j => hs(j).trim.equalsIgnoreCase(hs(i).trim)).toList).getOrElse(Nil)
+  val labelCols = sameCols("labels")
+  val commentCols = sameCols("comments")
   s.rows.v.map { r =>
     def get(k: String): Option[String] = m.get(k).flatMap(_.toIntOption).flatMap(r.lift).map(_.trim).filter(_.nonEmpty)
     ImportRow(title = get("title").getOrElse(""), ref = get("ref"), description = get("description"), status = get("status"),
@@ -80,6 +86,7 @@ def build(s: State): List[ImportRow] = {
       labels = labelCols.flatMap(r.lift).flatMap(_.split("[,;、]").map(_.trim)).filter(_.nonEmpty).distinct,
       startDate = get("startDate"), dueDate = get("dueDate"), parentRef = get("parentRef"), sprint = get("sprint"),
       priority = get("priority"), taskType = get("taskType"), key = get("key"),
+      comments = commentCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty),
       links = linkCols.flatMap((i, k, in) => r.lift(i).toList.flatMap(_.split("[,;\\s]+")).map(_.trim).filter(_.nonEmpty).map(ImportLink(k, _, in))))
   }.filter(r => r.title.nonEmpty || r.ref.nonEmpty)
 }
@@ -88,7 +95,7 @@ def run(s: State, dryRun: Boolean): Unit = {
   val rows = build(s)
   if (rows.isEmpty) Toasts.show("取り込む行がありません（タイトルの列を選んでください）", error = true)
   else {
-    Toasts.report(s.act.run(Api.post[ImportResultDto](s"/api/projects/${Store.pid}/import", ImportReq(rows, dryRun).asJson))) { r =>
+    Toasts.report(s.act.run(Api.post[ImportResultDto](s"/api/projects/${Store.pid}/import", ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty)).asJson))) { r =>
       s.result := Some((dryRun, r))
       if (!dryRun) { Toasts.show(s"${r.created} 件のタスクを取り込みました"); Store.reloadMeta(); Store.changed() }
     }
@@ -101,7 +108,8 @@ def headerOpts(s: State) = s.headers.mapC(_.zipWithIndex.map((h, i) => Opt(i.toS
 def loaded(s: State) = s.headers.mapC(_.nonEmpty)
 def resultTitle(s: State) = s.result.mapC(_.fold("") { (dry, r) =>
   if (dry) s"確認: ${r.created} 件を取り込めます"
-  else s"${r.created} 件を取り込みました" + (if (r.links > 0) s"（課題のリンク ${r.links} 件）" else "") +
+  else s"${r.created} 件を取り込みました" + (if (r.comments > 0) s"（コメント ${r.comments} 件）" else "") +
+    (if (r.links > 0) s"（課題のリンク ${r.links} 件）" else "") +
     (if (r.rewritten > 0) s"。${r.rewritten} 件の説明の課題リンクを、取り込んだタスクへのリンクにしました" else "")
 })
 def linkCount(s: State) = s.headers.mapC(hs => linkColumns(hs).size)
@@ -121,7 +129,8 @@ def template(): Unit = {
     <p class="muted small">CSV のタスクを、このプロジェクトに取り込みます。Jira は「課題の検索 → エクスポート → CSV（すべてのフィールド）」で書き出したファイルをそのまま使えます。
       ステータス・担当者・ラベル・スプリントは名前で探し、見つからないステータスは名前から推した区分（完了・進行中など）にします。ラベルはなければ作ります。
       担当の通知は送りません。</p>
-    <p class="muted small">説明の中の課題へのリンク（課題の URL・課題キー）は、取り込んだタスクへのリンクに差し替えます。前に取り込んだタスクの説明にある、今回取り込む課題へのリンクも差し替えます。
+    <p class="muted small">コメントは元の日時で取り込みます（作成者がメンバーにいなければ、取り込んだ人の名前で作り、先頭に元の作成者を書きます）。
+      説明・コメントの中の課題へのリンク（課題の URL・課題キー）は、取り込んだタスクへのリンクに差し替えます。前に取り込んだタスクの説明にある、今回取り込む課題へのリンクも差し替えます。
       Jira の課題リンク（Blocks・Duplicate・Cloners・Relates など）は、相手の課題も取り込まれていればタスクのリンクにします。</p>
     <div class="row">
       <label class="btn primary small">CSV ファイルを選ぶ<input type="file" accept=".csv,text/csv" class="hidden" @change="pick(s, event)"></label>
@@ -139,6 +148,11 @@ def template(): Unit = {
         </div>
       </div>
       <p v-if="linkCount(s).mapC(_ > 0)" class="muted small">課題リンクの列 {{ linkCount(s) }} 個を、タスクのリンクとして取り込みます。</p>
+      <div class="row">
+        <label class="small"><input type="checkbox" v-model="s.keepKey"> 元の課題キーをカスタムフィールドに残す</label>
+        <input v-if="s.keepKey" type="text" class="small" v-model="s.keyField" placeholder="フィールドの名前">
+      </div>
+      <p v-if="s.keepKey" class="muted small">この名前のテキストのフィールドに、課題キー（「課題キー」の列。なければ「元のID」が課題キーの形のとき）を入れます。フィールドがなければ作ります（プロジェクトの管理者だけ）。</p>
       <h3>先頭の行</h3>
       <div class="table-wrap">
         <table class="list"><thead><tr><th>ID</th><th>タイトル</th><th>ステータス</th><th>担当者</th><th>ラベル</th><th>期日</th><th>親</th></tr></thead>

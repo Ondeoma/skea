@@ -107,4 +107,62 @@ class ImportSpec extends ApiDbSuite {
       )
     } yield ()
   }
+
+  test("Jira の書き出しのコメント「日時;作成者;本文」を分ける") {
+    assertEquals(
+      ImportService.comment("15/Nov/26 10:05 AM;5b10ac8d;本文; セミコロンも本文"),
+      (Some(java.time.LocalDateTime.of(2026, 11, 15, 10, 5)), Some("5b10ac8d"), "本文; セミコロンも本文")
+    )
+    assertEquals(ImportService.comment("2026-11-15 14:30;花子;こんにちは")._1.map(_.getHour), Some(14))
+    assertEquals(ImportService.comment("ただの; 本文"), (None, None, "ただの; 本文"))
+  }
+
+  withEnv("コメントを元の日時で取り込み、課題リンクを差し替え、課題キーをカスタムフィールドに残す") { env =>
+    val pkey = "I" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    for {
+      a <- env.user("取り込み 花子")
+      (adm, at) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      e <- env.user("編集 次郎")
+      (ed, et) = e
+      p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "取り込み", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(ed.id, Roles.Edit).asJson)
+      rows = List(
+        ImportRow(
+          "ログイン",
+          ref = Some("K-1"),
+          comments = List(
+            "15/Nov/26 10:05 AM;編集 次郎;K-2 を先に",
+            "16/Nov/26 9:00 AM;5b10ac8d;見ました"
+          )
+        ),
+        ImportRow("画面", ref = Some("K-2"))
+      )
+      // フィールドがなく、管理者でなければ作れない
+      no <- env.post(et, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true, Some("Jira の課題キー")).asJson)
+      _ = assertEquals((no._1, no._2.hcursor.get[String]("code").toOption), (Status.Forbidden, Some("SKEA-6108")))
+      // 確認では作らない
+      _ <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true, Some("Jira の課題キー")).asJson)
+      f0 <- env.get(at, s"/api/projects/$pid/fields").map(_._2.as[List[CustomFieldDto]].toOption.get)
+      _ = assertEquals(f0, Nil)
+      r <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = false, Some("Jira の課題キー")).asJson)
+      res = r._2.as[ImportResultDto].toOption.get
+      _ = assertEquals((res.created, res.comments, res.rewritten), (2, 2, 1))
+      fs <- env.get(at, s"/api/projects/$pid/fields").map(_._2.as[List[CustomFieldDto]].toOption.get)
+      field = fs.find(_.name == "Jira の課題キー").get
+      _ = assertEquals(field.kind, FieldKind.Text)
+      k1 = res.keys("K-1")
+      k2 = res.keys("K-2")
+      d1 <- env.get(at, s"/api/tasks/$k1").map(_._2.as[TaskDetailDto].toOption.get)
+      _ = assertEquals(d1.fields.get(field.id.toString), Some(Json.fromString("K-1")))
+      cs <- env.get(at, s"/api/tasks/$k1/comments").map(_._2.as[List[CommentDto]].toOption.get)
+      _ = assertEquals(cs.map(_.via), List("import", "import"))
+      // メンバーにいる作成者はその人、いなければ取り込んだ人で、元の作成者を先頭に書く
+      _ = assertEquals(cs.map(_.author.map(_.id)), List(Some(ed.id), Some(adm.id)))
+      _ = assertEquals(cs.map(_.createdAt.toString.take(10)), List("2026-11-15", "2026-11-16"))
+      _ = assertEquals(links(cs.head.body), List(k2 -> s"/tasks/$k2"))
+      _ = assert(cs(1).html.contains("Jira でのコメント（5b10ac8d）"), cs(1).html)
+    } yield ()
+  }
 }

@@ -951,6 +951,7 @@ final case class RecurringReq(templateId: UUID,
 /**
  * 取り込む1行. ref は元のID（Jira の課題キーなど. parentRef で親子をつなぐ）. 名前・ラベル・スプリントは名前で探す.
  * key は元の課題キー（説明の中の課題リンクを、取り込んだタスクへのリンクに差し替えるのに使う. なければ ref がキーの形ならそれを使う）.
+ * comments はコメント（Jira の書き出しの「日時;作成者;本文」か、本文だけ）.
  */
 final case class ImportRow(title: String,
                            ref: Option[String] = None,
@@ -966,7 +967,8 @@ final case class ImportRow(title: String,
                            priority: Option[String] = None,
                            taskType: Option[String] = None,
                            key: Option[String] = None,
-                           links: List[ImportLink] = Nil) derives Encoder.AsObject
+                           links: List[ImportLink] = Nil,
+                           comments: List[String] = Nil) derives Encoder.AsObject
 object ImportRow {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportRow] = ConfiguredDecoder.derived[ImportRow]
@@ -996,15 +998,21 @@ object ImportLink {
   }
 }
 
-/** dryRun なら作らずに確認だけする. */
-final case class ImportReq(rows: List[ImportRow], dryRun: Boolean) derives Encoder.AsObject, Decoder
+/** dryRun なら作らずに確認だけする. keyField は元の課題キーを残すカスタムフィールドの名前（なければ作る）. */
+final case class ImportReq(rows: List[ImportRow], dryRun: Boolean, keyField: Option[String] = None)
+  derives Encoder.AsObject
+object ImportReq {
+  private given Configuration = Configuration.default.withDefaults
+  given Decoder[ImportReq] = ConfiguredDecoder.derived[ImportReq]
+}
 
-/** links は張った課題のリンクの数、rewritten は課題リンクを差し替えた説明の数（前に取り込んだタスクの分も含む）. */
+/** links は張った課題のリンクの数、rewritten は課題リンクを差し替えた説明・コメントの数（前に取り込んだタスクの分も含む）、comments は取り込んだコメントの数. */
 final case class ImportResultDto(created: Int,
                                  keys: Map[String, String],
                                  warnings: List[String],
                                  links: Int = 0,
-                                 rewritten: Int = 0) derives Encoder.AsObject, Decoder
+                                 rewritten: Int = 0,
+                                 comments: Int = 0) derives Encoder.AsObject, Decoder
 
 // ------------------------------------------------------------------ 検索
 
