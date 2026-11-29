@@ -113,8 +113,17 @@ object Main extends IOApp.Simple {
         tplStore = new TemplateStore(xa)
         emojis = new EmojiStore(xa)
         tplSvc = new TemplateService(tplStore, projects, svc, sess, lock, cfg.api)
-        imports = new ImportService(projects, users, tasks, svc, access, cfg.api)
         files = new Attachments(tasks, users, hub, blobs)
+        imports = new ImportService(
+          projects,
+          users,
+          tasks,
+          svc,
+          access,
+          files,
+          new JiraFetch(outHttp, cfg.api.maxUploadBytes),
+          cfg.api
+        )
         topic <- Resource.eval(fs2.concurrent.Topic[IO, skea.api.FeedItem])
         feed = new EventFeed(tasks, topic)
         cache <- Resource.eval(LinkServiceRoutes.newCache)

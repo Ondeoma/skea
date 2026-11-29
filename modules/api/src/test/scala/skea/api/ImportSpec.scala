@@ -2,7 +2,9 @@ package skea.api
 
 import io.circe.Json
 import io.circe.syntax.*
+import cats.effect.IO
 import org.http4s.*
+import org.http4s.headers.{Authorization, `Content-Type`}
 import skea.shared.*
 
 import java.util.UUID
@@ -12,6 +14,18 @@ import java.util.UUID
  * 後から取り込んだ課題へのリンクも、前に取り込んだタスクの説明で差し替える。DB を使う（ApiDbSuite）。
  */
 class ImportSpec extends ApiDbSuite {
+
+  /** Jira の代わり: API トークンが合えば、REST API で添付ファイル 10001 を返す. */
+  override protected def jiraApp: HttpApp[IO] = HttpApp[IO] { req =>
+    val ok = req.headers.get[Authorization].exists(_.credentials ==
+      Authorization(BasicCredentials("me@example.com", "tok")).credentials)
+    (ok, req.uri.path.renderString, req.uri.query.params.get("redirect")) match {
+      case (false, _, _) => IO.pure(Response[IO](Status.Unauthorized))
+      case (true, "/rest/api/3/attachment/content/10001", Some("false")) =>
+        IO.pure(Response[IO](Status.Ok).withEntity("png").withContentType(`Content-Type`(MediaType.image.png)))
+      case _ => IO.pure(Response[IO](Status.NotFound))
+    }
+  }
 
   /** 文書の中のリンク（文字・行き先）. */
   private def links(doc: Json): List[(String, String)] = {
@@ -163,6 +177,103 @@ class ImportSpec extends ApiDbSuite {
       _ = assertEquals(cs.map(_.createdAt.toString.take(10)), List("2026-11-15", "2026-11-16"))
       _ = assertEquals(links(cs.head.body), List(k2 -> s"/tasks/$k2"))
       _ = assert(cs(1).html.contains("Jira でのコメント（5b10ac8d）"), cs(1).html)
+    } yield ()
+  }
+
+  test("Jira の日時と添付ファイル「日時;作成者;名前;URL」を読む") {
+    val zone = java.time.ZoneId.of("Asia/Tokyo")
+    assertEquals(
+      ImportService.dateTime("01/Mar/24 9:30 AM", zone).map(_.toString),
+      Some("2024-03-01T00:30:00Z")
+    )
+    assertEquals(
+      ImportService.dateTime("2024-03-04T12:00:00.000+0900", zone).map(_.toString),
+      Some("2024-03-04T03:00:00Z")
+    )
+    assertEquals(ImportService.dateTime("2024-03-05", zone).map(_.toString), Some("2024-03-04T15:00:00Z"))
+    assertEquals(ImportService.dateTime("きのう", zone), None)
+    assertEquals(
+      ImportService.attachment(
+        "02/Mar/24 10:00 AM;5b10ac8d;画面;1.png;https://x.atlassian.net/secure/attachment/1/a.png"
+      ),
+      Some((
+        Some(java.time.LocalDateTime.of(2024, 3, 2, 10, 0)),
+        Some("5b10ac8d"),
+        "画面;1.png",
+        "https://x.atlassian.net/secure/attachment/1/a.png"
+      ))
+    )
+    assertEquals(
+      ImportService.attachment("https://x.atlassian.net/secure/attachment/1/%E7%94%BB%E9%9D%A2.png").map(_._3),
+      Some("画面.png")
+    )
+    assertEquals(ImportService.attachment("画面.png"), None)
+  }
+
+  withEnv("作成・更新・解決の日時を元の日時にし、添付ファイルを Jira から取って元の日時で付ける") { env =>
+    val pkey = "I" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val site = "https://example.atlassian.net"
+    val zone = java.time.ZoneId.of(apiCfg.timezone)
+    def at(s: String) = ImportService.dateTime(s, zone).get
+    for {
+      a <- env.user("取り込み 花子")
+      (adm, at0) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      e <- env.user("編集 次郎")
+      (ed, _) = e
+      p <- env.post(at0, "/api/projects", CreateProjectReq(pkey, "取り込み", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      _ <- env.put(at0, s"/api/projects/$pid/members", SetMemberReq(ed.id, Roles.Edit).asJson)
+      rows = List(ImportRow(
+        "ログイン",
+        ref = Some("A-1"),
+        status = Some("完了"),
+        created = Some("01/Mar/24 9:30 AM"),
+        updated = Some("2024-03-05 18:00"),
+        resolved = Some("2024-03-04T12:00:00.000+0900"),
+        description = Some("A-1 の説明"),
+        attachments = List(
+          s"02/Mar/24 10:00 AM;編集 次郎;画面.png;$site/secure/attachment/10001/%E7%94%BB%E9%9D%A2.png",
+          "02/Mar/24 10:00 AM;x;外.png;https://evil.example.com/secure/attachment/10002/x.png",
+          s"02/Mar/24 10:00 AM;x;無い.png;$site/secure/attachment/10003/y.png"
+        )
+      ))
+      // 認証がなければ添付は取り込まない（確認で知らせる）
+      d0 <- env.post(at0, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true).asJson)
+      _ = assertEquals(
+        d0._2.as[ImportResultDto].toOption.get.warnings,
+        List("添付ファイル 3 件は、Jira の認証を入れていないため取り込みません")
+      )
+      bad <- env.post(
+        at0,
+        s"/api/projects/$pid/import",
+        ImportReq(rows, dryRun = true, jira = Some(JiraAuth("ftp://x", None, "tok"))).asJson
+      )
+      _ = assertEquals((bad._1, bad._2.hcursor.get[String]("code").toOption), (Status.BadRequest, Some("SKEA-6109")))
+      r <- env.post(
+        at0,
+        s"/api/projects/$pid/import",
+        ImportReq(rows, dryRun = false, jira = Some(JiraAuth(site + "/", Some("me@example.com"), "tok"))).asJson
+      )
+      res = r._2.as[ImportResultDto].toOption.get
+      _ = assertEquals((res.created, res.attachments), (1, 1))
+      _ = assertEquals(
+        res.warnings,
+        List(
+          "1行目: 添付ファイル「外.png」: Jira のサイトと違うホストのため取りません",
+          "1行目: 添付ファイル「無い.png」: 取れませんでした（404）"
+        )
+      )
+      k = res.keys("A-1")
+      d <- env.get(at0, s"/api/tasks/$k").map(_._2.as[TaskDetailDto].toOption.get)
+      _ = assertEquals(
+        (d.task.createdAt, d.task.updatedAt, d.task.resolvedAt),
+        (at("01/Mar/24 9:30 AM"), at("2024-03-05 18:00"), Some(at("2024-03-04T12:00:00.000+0900")))
+      )
+      _ = assertEquals(
+        d.attachments.map(x => (x.fileName, x.size, x.contentType, x.createdBy.map(_.id), x.createdAt)),
+        List(("画面.png", 3L, "image/png", Some(ed.id), at("02/Mar/24 10:00 AM")))
+      )
     } yield ()
   }
 }

@@ -968,7 +968,11 @@ final case class ImportRow(title: String,
                            taskType: Option[String] = None,
                            key: Option[String] = None,
                            links: List[ImportLink] = Nil,
-                           comments: List[String] = Nil) derives Encoder.AsObject
+                           comments: List[String] = Nil,
+                           created: Option[String] = None,
+                           updated: Option[String] = None,
+                           resolved: Option[String] = None,
+                           attachments: List[String] = Nil) derives Encoder.AsObject
 object ImportRow {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportRow] = ConfiguredDecoder.derived[ImportRow]
@@ -998,21 +1002,37 @@ object ImportLink {
   }
 }
 
-/** dryRun なら作らずに確認だけする. keyField は元の課題キーを残すカスタムフィールドの名前（なければ作る）. */
-final case class ImportReq(rows: List[ImportRow], dryRun: Boolean, keyField: Option[String] = None)
-  derives Encoder.AsObject
+/**
+ * 添付ファイルを Jira から取るための認証（保存しない）. site は Jira の URL（https://example.atlassian.net）.
+ * email があれば Basic 認証（Jira Cloud の API トークン）、なければ Bearer（Jira Server・Data Center の個人用アクセストークン）.
+ */
+final case class JiraAuth(site: String, email: Option[String] = None, token: String) derives Encoder.AsObject
+object JiraAuth {
+  private given Configuration = Configuration.default.withDefaults
+  given Decoder[JiraAuth] = ConfiguredDecoder.derived[JiraAuth]
+}
+
+/**
+ * dryRun なら作らずに確認だけする. keyField は元の課題キーを残すカスタムフィールドの名前（なければ作る）.
+ * jira があれば、添付ファイルを Jira から取って付ける.
+ */
+final case class ImportReq(rows: List[ImportRow],
+                           dryRun: Boolean,
+                           keyField: Option[String] = None,
+                           jira: Option[JiraAuth] = None) derives Encoder.AsObject
 object ImportReq {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportReq] = ConfiguredDecoder.derived[ImportReq]
 }
 
-/** links は張った課題のリンクの数、rewritten は課題リンクを差し替えた説明・コメントの数（前に取り込んだタスクの分も含む）、comments は取り込んだコメントの数. */
+/** links は張った課題のリンクの数、rewritten は課題リンクを差し替えた説明・コメントの数（前に取り込んだタスクの分も含む）、comments は取り込んだコメントの数、attachments は取り込んだ添付ファイルの数. */
 final case class ImportResultDto(created: Int,
                                  keys: Map[String, String],
                                  warnings: List[String],
                                  links: Int = 0,
                                  rewritten: Int = 0,
-                                 comments: Int = 0) derives Encoder.AsObject, Decoder
+                                 comments: Int = 0,
+                                 attachments: Int = 0) derives Encoder.AsObject, Decoder
 
 // ------------------------------------------------------------------ 検索
 

@@ -608,11 +608,23 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   def setCommentBody(id: UUID, body: Json, text: String): IO[Unit] =
     tx(sql"update comment set body = $body, body_text = $text where id = $id".update.run.void)
 
-  /** 説明だけを書き換える（取り込みで課題リンクを差し替えるとき。変更の履歴・通知は出さない）。 */
+  /** 説明だけを書き換える（取り込みで課題リンクを差し替えるとき。変更の履歴・通知は出さず、更新日時も変えない）。 */
   def setDescription(id: UUID, doc: Json, text: String): IO[Unit] = tx(
-    sql"""update task set description = $doc, description_text = $text, version = version + 1, updated_at = now()
+    sql"""update task set description = $doc, description_text = $text, version = version + 1
           where id = $id""".update.run
   ).void
+
+  /**
+   * 取り込んだタスクの作成・更新・解決の日時を、元の日時にする（作成の出来事の日時も合わせる）。
+   * 解決の日時は、完了のステータスで作ったタスクだけに入れる。
+   */
+  def setImportDates(ds: List[(UUID, Option[Instant], Option[Instant], Option[Instant])]): IO[Unit] =
+    tx(ds.filter((_, c, u, r) => c.isDefined || u.isDefined || r.isDefined).traverse_ { (id, c, u, r) =>
+      sql"""update task set created_at = coalesce($c, created_at), updated_at = coalesce($u, $c, updated_at),
+                  resolved_at = case when resolved_at is null then null else coalesce($r, $u, resolved_at) end
+            where id = $id""".update.run *>
+        sql"""update task_event set at = coalesce($c, at) where task_id = $id and kind = 'task.created'""".update.run
+    })
 
   /** リンクを消す（どちらの側からでも）。 */
   def deleteLink(taskId: UUID, linkId: UUID): IO[Boolean] = tx(
@@ -745,11 +757,19 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   // ---------------------------------------------------------------- 添付
 
-  def addAttachment(taskId: UUID, key: String, name: String, size: Long, ct: String, sha: String, by: UUID): IO[UUID] =
+  /** 添付を足す（at は取り込みのときの元の日時）。 */
+  def addAttachment(taskId: UUID,
+                    key: String,
+                    name: String,
+                    size: Long,
+                    ct: String,
+                    sha: String,
+                    by: UUID,
+                    at: Option[Instant] = None): IO[UUID] =
     tx {
       val id = UUID.randomUUID()
-      sql"""insert into attachment (id, task_id, s3_key, file_name, size, content_type, sha256, created_by)
-          values ($id, $taskId, $key, $name, $size, $ct, $sha, $by)""".update.run.as(id)
+      sql"""insert into attachment (id, task_id, s3_key, file_name, size, content_type, sha256, created_by, created_at)
+          values ($id, $taskId, $key, $name, $size, $ct, $sha, $by, coalesce($at, now()))""".update.run.as(id)
     }
 
   def attachment(id: UUID): IO[Option[(UUID, String, String, String, Long)]] =

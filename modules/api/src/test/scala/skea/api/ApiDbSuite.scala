@@ -35,6 +35,9 @@ abstract class ApiDbSuite extends CatsEffectSuite {
   override def munitFixtures = if cfg.isDefined then List(xaFixture) else Nil
 
   protected val publicUrl = "http://localhost:8090"
+
+  /** 取り込みで添付ファイルを取りに行く先（Jira の代わり）。 */
+  protected def jiraApp: HttpApp[IO] = HttpApp.notFound[IO]
   protected def apiCfg: ApiConfig = ApiConfig(adminGroups = Set.empty, cookieSecure = false, publicUrl = publicUrl)
 
   /** 本番と同じ組み立てのルート（外部への送信はしない）。 */
@@ -54,6 +57,7 @@ abstract class ApiDbSuite extends CatsEffectSuite {
     val blobs = new HelpdeskApiSpec.MemoryBlobs
     val files = new Attachments(tasks, users, hub, Some(blobs))
     val emoji = new EmojiStore(xa)
+    val jira = Client.fromHttpApp(jiraApp)
     val engine = new AutomationEngine(
       integ,
       tasks,
@@ -92,7 +96,16 @@ abstract class ApiDbSuite extends CatsEffectSuite {
         new TemplateRoutes(
           new TemplateStore(xa),
           new TemplateService(new TemplateStore(xa), projects, svc, sess, new JobLock(xa, "test"), apiCfg),
-          new ImportService(projects, users, tasks, svc, access, apiCfg),
+          new ImportService(
+            projects,
+            users,
+            tasks,
+            svc,
+            access,
+            files,
+            new JiraFetch(jira, apiCfg.maxUploadBytes),
+            apiCfg
+          ),
           sess,
           access
         ).routes

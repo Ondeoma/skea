@@ -13,6 +13,9 @@ case class State(fileName: RV[String] = RV(""),
                  result: RV[Option[(Boolean, ImportResultDto)]] = RV(None),
                  keepKey: RV[Boolean] = RV(false),
                  keyField: RV[String] = RV("Jira の課題キー"),
+                 jiraSite: RV[String] = RV(""),
+                 jiraEmail: RV[String] = RV(""),
+                 jiraToken: RV[String] = RV(""),
                  act: ActionState)
 
 def initState() = State(act = useAction())
@@ -33,7 +36,11 @@ val targets: List[(String, String, List[String])] = List(
   ("comments", "コメント", List("comment", "comments", "コメント")),
   ("startDate", "開始日", List("start date", "開始日", "start")),
   ("dueDate", "期日", List("due date", "期日", "期限", "期限日", "due")),
-  ("sprint", "スプリント", List("sprint", "スプリント"))
+  ("sprint", "スプリント", List("sprint", "スプリント")),
+  ("created", "作成日時", List("created", "作成日", "作成日時")),
+  ("updated", "更新日時", List("updated", "更新日", "更新日時")),
+  ("resolved", "解決日時", List("resolved", "解決日", "解決日時")),
+  ("attachments", "添付ファイル", List("attachment", "attachments", "添付ファイル", "添付"))
 )
 
 /** 見出しから列の対応を推す. Jira で Issue id と Parent id があれば、親子はそれでつなぐ. */
@@ -59,6 +66,9 @@ def pick(s: State, e: dom.Event): Unit = {
       s.rows := all.drop(1)
       s.mapping := guess(all.headOption.getOrElse(Nil))
       s.result := None
+      // Jira のサイトは、添付ファイルの URL から推す
+      if (s.jiraSite.v.isEmpty)
+        build(s).iterator.flatMap(_.attachments).flatMap(a => "https?://[^/;\\s]+".r.findFirstIn(a)).nextOption().foreach(s.jiraSite := _)
     }
     reader.readAsText(file, "UTF-8")
   }
@@ -79,6 +89,7 @@ def build(s: State): List[ImportRow] = {
   def sameCols(k: String): List[Int] = m.get(k).flatMap(_.toIntOption).map(i => hs.indices.filter(j => hs(j).trim.equalsIgnoreCase(hs(i).trim)).toList).getOrElse(Nil)
   val labelCols = sameCols("labels")
   val commentCols = sameCols("comments")
+  val attachCols = sameCols("attachments")
   s.rows.v.map { r =>
     def get(k: String): Option[String] = m.get(k).flatMap(_.toIntOption).flatMap(r.lift).map(_.trim).filter(_.nonEmpty)
     ImportRow(title = get("title").getOrElse(""), ref = get("ref"), description = get("description"), status = get("status"),
@@ -87,6 +98,8 @@ def build(s: State): List[ImportRow] = {
       startDate = get("startDate"), dueDate = get("dueDate"), parentRef = get("parentRef"), sprint = get("sprint"),
       priority = get("priority"), taskType = get("taskType"), key = get("key"),
       comments = commentCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty),
+      created = get("created"), updated = get("updated"), resolved = get("resolved"),
+      attachments = attachCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty),
       links = linkCols.flatMap((i, k, in) => r.lift(i).toList.flatMap(_.split("[,;\\s]+")).map(_.trim).filter(_.nonEmpty).map(ImportLink(k, _, in))))
   }.filter(r => r.title.nonEmpty || r.ref.nonEmpty)
 }
@@ -95,7 +108,11 @@ def run(s: State, dryRun: Boolean): Unit = {
   val rows = build(s)
   if (rows.isEmpty) Toasts.show("取り込む行がありません（タイトルの列を選んでください）", error = true)
   else {
-    Toasts.report(s.act.run(Api.post[ImportResultDto](s"/api/projects/${Store.pid}/import", ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty)).asJson))) { r =>
+    // 添付ファイルがあり、トークンを入れたときだけ Jira の認証を送る（保存しない）
+    val jira = Option.when(rows.exists(_.attachments.nonEmpty) && s.jiraToken.v.trim.nonEmpty)(
+      JiraAuth(s.jiraSite.v.trim, Some(s.jiraEmail.v.trim).filter(_.nonEmpty), s.jiraToken.v.trim))
+    val req = ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty), jira)
+    Toasts.report(s.act.run(Api.post[ImportResultDto](s"/api/projects/${Store.pid}/import", req.asJson))) { r =>
       s.result := Some((dryRun, r))
       if (!dryRun) { Toasts.show(s"${r.created} 件のタスクを取り込みました"); Store.reloadMeta(); Store.changed() }
     }
@@ -109,9 +126,11 @@ def loaded(s: State) = s.headers.mapC(_.nonEmpty)
 def resultTitle(s: State) = s.result.mapC(_.fold("") { (dry, r) =>
   if (dry) s"確認: ${r.created} 件を取り込めます"
   else s"${r.created} 件を取り込みました" + (if (r.comments > 0) s"（コメント ${r.comments} 件）" else "") +
+    (if (r.attachments > 0) s"（添付ファイル ${r.attachments} 件）" else "") +
     (if (r.links > 0) s"（課題のリンク ${r.links} 件）" else "") +
     (if (r.rewritten > 0) s"。${r.rewritten} 件の説明の課題リンクを、取り込んだタスクへのリンクにしました" else "")
 })
+def hasAttach(s: State) = s.mapping.mapC(_.contains("attachments"))
 def linkCount(s: State) = s.headers.mapC(hs => linkColumns(hs).size)
 def warnings(s: State) = s.result.mapC(_.map(_._2.warnings).getOrElse(Nil))
 def headerIdx(s: State) = s.headers.mapC(_.zipWithIndex)
@@ -131,7 +150,8 @@ def template(): Unit = {
       担当の通知は送りません。</p>
     <p class="muted small">コメントは元の日時で取り込みます（作成者がメンバーにいなければ、取り込んだ人の名前で作り、先頭に元の作成者を書きます）。
       説明・コメントの中の課題へのリンク（課題の URL・課題キー）は、取り込んだタスクへのリンクに差し替えます。前に取り込んだタスクの説明にある、今回取り込む課題へのリンクも差し替えます。
-      Jira の課題リンク（Blocks・Duplicate・Cloners・Relates など）は、相手の課題も取り込まれていればタスクのリンクにします。</p>
+      Jira の課題リンク（Blocks・Duplicate・Cloners・Relates など）は、相手の課題も取り込まれていればタスクのリンクにします。
+      作成・更新・解決の日時は、元の日時にします。</p>
     <div class="row">
       <label class="btn primary small">CSV ファイルを選ぶ<input type="file" accept=".csv,text/csv" class="hidden" @change="pick(s, event)"></label>
       <span class="small">{{ s.fileName }}</span>
@@ -153,6 +173,18 @@ def template(): Unit = {
         <input v-if="s.keepKey" type="text" class="small" v-model="s.keyField" placeholder="フィールドの名前">
       </div>
       <p v-if="s.keepKey" class="muted small">この名前のテキストのフィールドに、課題キー（「課題キー」の列。なければ「元のID」が課題キーの形のとき）を入れます。フィールドがなければ作ります（プロジェクトの管理者だけ）。</p>
+      <template v-if="hasAttach(s)">
+        <h3>添付ファイル（Jira から取る）</h3>
+        <p class="muted small">添付ファイルは、Jira にログインしないと取れないため、Jira の API トークンを使ってサーバーが取りに行きます。
+          Jira Cloud はメールアドレスと API トークン（Atlassian のアカウントの「セキュリティ → API トークン」で作れます）、
+          Jira Server・Data Center はメールアドレスを空にして個人用アクセストークンを入れてください。
+          トークンは取り込みの間だけ使い、保存しません。送るのは、このサイトの URL の添付ファイルだけです。入れなければ添付ファイルは取り込みません。</p>
+        <div class="row">
+          <input type="url" class="small grow" v-model="s.jiraSite" placeholder="https://example.atlassian.net">
+          <input type="email" class="small" v-model="s.jiraEmail" placeholder="メールアドレス" autocomplete="off">
+          <input type="password" class="small" v-model="s.jiraToken" placeholder="API トークン" autocomplete="new-password">
+        </div>
+      </template>
       <h3>先頭の行</h3>
       <div class="table-wrap">
         <table class="list"><thead><tr><th>ID</th><th>タイトル</th><th>ステータス</th><th>担当者</th><th>ラベル</th><th>期日</th><th>親</th></tr></thead>

@@ -5,11 +5,12 @@ import sbirds.shared.AppError
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
+import org.http4s.Uri
 import skea.core.*
 import skea.db.*
 import skea.shared.*
 
-import java.time.{LocalDate, LocalDateTime}
+import java.time.{Instant, LocalDate, LocalDateTime, OffsetDateTime, ZoneId}
 import java.time.format.DateTimeFormatter
 import java.util.{Locale, UUID}
 
@@ -18,13 +19,16 @@ import java.util.{Locale, UUID}
  * 説明の中の元の課題へのリンクは、取り込んだタスクへのリンクに差し替え、課題どうしのリンクも張る。
  * 前に取り込んだタスクの説明にある、今回取り込んだ課題へのリンクも差し替える（元の課題キーは task.import_ref に残す）。
  * コメントは元の日時で、通知を出さずに作る（作成者がメンバーにいなければ、取り込んだ人の名前で作り、本文の先頭に元の作成者を書く）。
- * 元の課題キーは、指定があればカスタムフィールドにも残す。
+ * 元の課題キーは、指定があればカスタムフィールドにも残す。作成・更新・解決の日時は元の日時にする。
+ * 添付ファイルは、Jira の認証があれば Jira から取って、元の日時で付ける（JiraFetch）。
  */
 final class ImportService(projects: ProjectStore,
                           users: UserStore,
                           tasks: TaskStore,
                           svc: TaskService,
                           access: Access2,
+                          files: Attachments,
+                          fetch: JiraFetch,
                           cfg: ApiConfig) {
 
   private val jiraDate =
@@ -98,12 +102,25 @@ final class ImportService(projects: ProjectStore,
   def run(op: Op, projectId: UUID, req: ImportReq): Res[ImportResultDto] =
     if req.rows.size > 2000 then IO.pure(Left(AppError(ErrorCode.TemplateImportTooMany)))
     else
-      keyField(op, projectId, req.keyField, req.dryRun).flatMap {
-        case Left(f) => IO.pure(Left(f))
-        case Right(kf) => runWith(op, projectId, req, kf)
+      req.jira.traverse(j => fetch.site(j).map(j -> _)) match {
+        case Left(e) => IO.pure(Left(e))
+        case Right(jira) => keyField(op, projectId, req.keyField, req.dryRun).flatMap {
+            case Left(f) => IO.pure(Left(f))
+            case Right(kf) => runWith(op, projectId, req, kf, jira)
+          }
       }
 
-  private def runWith(op: Op, projectId: UUID, req: ImportReq, keyFieldId: Option[UUID]): Res[ImportResultDto] =
+  /** 作成・更新・解決の日時. */
+  private def stamps(r: ImportRow, zone: ZoneId): (Option[Instant], Option[Instant], Option[Instant]) = {
+    def at(v: Option[String]) = v.flatMap(ImportService.dateTime(_, zone))
+    (at(r.created), at(r.updated), at(r.resolved))
+  }
+
+  private def runWith(op: Op,
+                      projectId: UUID,
+                      req: ImportReq,
+                      keyFieldId: Option[UUID],
+                      jira: Option[(JiraAuth, Uri)]): Res[ImportResultDto] =
     (
       projects.statuses(projectId),
       projects.sprints(projectId, includeClosed = false),
@@ -114,6 +131,7 @@ final class ImportService(projects: ProjectStore,
       (sts, sprints, audience, all, imported) =>
         val members = audience.map(_.id).toSet
         val warnings = List.newBuilder[String]
+        val zone = Op.zone(cfg.timezone)
 
         /** 名前かメールでメンバーを探す（警告は出さない）。 */
         def member(v: String): Option[UUID] = {
@@ -152,6 +170,14 @@ final class ImportService(projects: ProjectStore,
               r.taskType.filter(t => TaskType.parse(t).isEmpty).foreach(t =>
                 warnings += s"${row}行目: 種類「$t」を読めないため「タスク」にしました"
               )
+              List("作成日時" -> r.created, "更新日時" -> r.updated, "解決日時" -> r.resolved).foreach((w, v) =>
+                v.map(_.trim).filter(d => d.nonEmpty && ImportService.dateTime(d, zone).isEmpty).foreach(d =>
+                  warnings += s"${row}行目: ${w}「$d」を読めないため、取り込んだ日時にしました"
+                )
+              )
+              r.attachments.filter(a => ImportService.attachment(a).isEmpty).foreach(a =>
+                warnings += s"${row}行目: 添付ファイル「${a.take(80)}」の URL を読めません"
+              )
               (
                 row,
                 r,
@@ -173,6 +199,11 @@ final class ImportService(projects: ProjectStore,
             warnings += s"${p._1}行目: リンクの相手「$r」は取り込まれていないため、リンクを張りません"
           )
         }
+        val attachCount = prepared.filterNot(p => bad.contains(p._1)).map(_._2.attachments.size).sum
+        if attachCount > 0 && jira.isEmpty then
+          warnings += s"添付ファイル $attachCount 件は、Jira の認証を入れていないため取り込みません"
+        else if attachCount > 0 && !files.available then
+          warnings += s"添付ファイルの保存先が設定されていないため、添付ファイル $attachCount 件は取り込みません"
         // 警告は行の順に並べる
         def sorted() = warnings.result().sortBy(_.takeWhile(_.isDigit).toIntOption.getOrElse(0))
         val created = List.newBuilder[(Int, ImportRow, UUID)]
@@ -215,7 +246,6 @@ final class ImportService(projects: ProjectStore,
           }.flatMap { (keys, n) =>
             val done = created.result()
             val refs = done.flatMap((_, r, id) => keyOf(r).map(id -> _))
-            val zone = Op.zone(cfg.timezone)
             for {
               _ <- tasks.setImportRefs(refs)
               comments <- done.flatTraverse { (_, r, id) =>
@@ -238,13 +268,20 @@ final class ImportService(projects: ProjectStore,
               fresh = refs.map(_._2).toSet
               rewritten <- relink(projectId, all, fresh)
               links <- link(op, done, all)
+              attached <- attach(op, done, jira, member, zone, w => warnings += w)
+              // 最後に日時を元に戻す（ここまでの書き換えで更新日時が変わらないように）
+              _ <- tasks.setImportDates(done.map { (_, r, id) =>
+                val (c, u, x) = stamps(r, zone)
+                (id, c, u, x)
+              })
             } yield Right(ImportResultDto(
               n,
               keys.view.mapValues(_._2).toMap,
               sorted(),
               links,
               rewritten,
-              comments.sum
+              comments.sum,
+              attached
             ))
           }
     }
@@ -270,6 +307,41 @@ final class ImportService(projects: ProjectStore,
             .map(_.fold(0)(_ => 1))
         })
       ).mapN(_.sum + _.sum)
+    }
+
+  /** 添付ファイルを Jira から取って、元の日時で付ける（作成者がメンバーにいなければ、取り込んだ人が付けたことにする）。 */
+  private def attach(op: Op,
+                     done: List[(Int, ImportRow, UUID)],
+                     jira: Option[(JiraAuth, Uri)],
+                     member: String => Option[UUID],
+                     zone: ZoneId,
+                     warn: String => Unit): IO[Int] =
+    jira.filter(_ => files.available) match {
+      case None => IO.pure(0)
+      case Some((auth, site)) =>
+        done.flatTraverse { (row, r, id) =>
+          r.attachments.flatMap(ImportService.attachment).traverse { (at, author, name, url) =>
+            fetch.fetch(auth, site, url, name) { up =>
+              val key = s"tasks/$id/${UUID.randomUUID()}"
+              files.put(key, up).flatMap(_.traverse(sha =>
+                tasks.addAttachment(
+                  id,
+                  key,
+                  up.name,
+                  up.size,
+                  up.contentType,
+                  sha,
+                  author.flatMap(member).getOrElse(op.userId),
+                  at.map(_.atZone(zone).toInstant)
+                )
+              ))
+            }.map {
+              case Right(Some(_)) => 1
+              case Right(None) => 0
+              case Left(e) => warn(s"${row}行目: 添付ファイル「$name」: $e"); 0
+            }
+          }
+        }.map(_.sum)
     }
 
   /** 課題どうしのリンクを張る（両方の課題に書かれた同じリンクは 1 本にする。すでにあるリンクは張らない）。 */
@@ -305,6 +377,47 @@ object ImportService {
   private val jiraDateTime =
     List("d/MMM/yy h:mm a", "d/MMM/yy H:mm", "yyyy-MM-dd H:mm", "yyyy/MM/dd H:mm", "yyyy-MM-dd'T'HH:mm[:ss]")
       .map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH))
+
+  /** 日時（Jira の 15/Nov/26 10:05 AM、2026-11-15 10:05、Jira の API の 2026-11-15T10:05:00.000+0900、日付だけなど）。 */
+  def dateTime(s: String, zone: ZoneId): Option[Instant] = {
+    val t = s.trim
+    val offset = List("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX", "yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX")
+      .map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH))
+    if t.isEmpty then None
+    else
+      offset.iterator.flatMap(f => scala.util.Try(OffsetDateTime.parse(t, f).toInstant).toOption).nextOption()
+        .orElse(jiraDateTime.iterator.flatMap(f => scala.util.Try(LocalDateTime.parse(t, f)).toOption).nextOption()
+          .map(_.atZone(zone).toInstant))
+        .orElse(
+          List("d/MMM/yy", "yyyy/MM/dd", "yyyy-MM-dd").map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH)).iterator
+            .flatMap(f => scala.util.Try(LocalDate.parse(t, f)).toOption).nextOption()
+            .map(_.atStartOfDay(zone).toInstant)
+        )
+  }
+
+  /**
+   * Jira の書き出しの添付ファイル「日時;作成者;名前;URL」を分ける（URL だけでもよい。名前がなければ URL の最後の部分）。
+   * URL がなければ None.
+   */
+  def attachment(raw: String): Option[(Option[LocalDateTime], Option[String], String, String)] = {
+    val t = raw.trim
+    def nameOf(url: String) = scala.util.Try(java.net.URLDecoder.decode(
+      url.takeWhile(c => c != '?' && c != '#').split('/').lastOption.getOrElse(""),
+      "UTF-8"
+    )).getOrElse("")
+    val i = math.max(t.lastIndexOf(";https://"), t.lastIndexOf(";http://"))
+    if i >= 0 then {
+      val url = t.substring(i + 1).trim
+      t.substring(0, i).split(";", 3) match {
+        case Array(d, a, name) =>
+          val at =
+            jiraDateTime.iterator.flatMap(f => scala.util.Try(LocalDateTime.parse(d.trim, f)).toOption).nextOption()
+          Some((at, Some(a.trim).filter(_.nonEmpty), Some(name.trim).filter(_.nonEmpty).getOrElse(nameOf(url)), url))
+        case parts => Some((None, None, Some(parts.last.trim).filter(_.nonEmpty).getOrElse(nameOf(url)), url))
+      }
+    } else if t.startsWith("https://") || t.startsWith("http://") then Some((None, None, nameOf(t), t))
+    else None
+  }
 
   /** Jira の書き出しのコメント「日時;作成者;本文」を分ける（日時が読めなければ、全体を本文にする）。 */
   def comment(raw: String): (Option[LocalDateTime], Option[String], String) =
