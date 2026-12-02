@@ -407,6 +407,15 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
           returning id""".query[UUID].unique.flatMap(id => sprintC(id).map(_.get))
   )
 
+  /** 完了済みのスプリントを作る（取り込みで、元のツールの終わったスプリントを残す）. 完了の日時は終わりの日（なければ今） */
+  def createClosedSprint(projectId: UUID, name: String, start: Option[LocalDate], end: Option[LocalDate]): IO[UUID] = tx(
+    sql"""insert into sprint (id, project_id, name, state, start_date, end_date, position, completed_at)
+          values (${UUID.randomUUID()}, $projectId, ${name.trim}, 'closed', $start, $end,
+                  coalesce((select max(position) + 1 from sprint where project_id = $projectId), 0),
+                  coalesce(${end}::date::timestamptz, now()))
+          returning id""".query[UUID].unique
+  )
+
   def updateSprint(id: UUID, r: SprintReq, start: Option[LocalDate], end: Option[LocalDate]): IO[Unit] = tx(
     sql"update sprint set name = ${r.name.trim}, goal = ${r.goal.getOrElse("")}, start_date = $start, end_date = $end where id = $id".update.run.void
   )

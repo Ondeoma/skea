@@ -571,6 +571,11 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- 取り込み元の課題キー
 
   /** 取り込んだタスクに、元の課題キーを残す。 */
+  /** 取り込んだタスクをスプリントに入れる（完了済みのスプリントにも. 取り込みで、元のツールの過去のスプリントを残すため） */
+  def setSprints(items: List[(UUID, UUID)]): IO[Unit] =
+    if items.isEmpty then IO.unit
+    else tx(items.traverse_((task, sprint) => sql"update task set sprint_id = $sprint where id = $task".update.run))
+
   def setImportRefs(refs: List[(UUID, String)]): IO[Unit] =
     if refs.isEmpty then IO.unit
     else

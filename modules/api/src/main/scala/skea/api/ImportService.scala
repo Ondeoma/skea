@@ -33,7 +33,7 @@ final class ImportService(projects: ProjectStore,
 
   private val jiraDate =
     List("d/MMM/yy h:mm a", "d/MMM/yy H:mm", "d/MMM/yy", "yyyy/MM/dd", "yyyy-MM-dd", "M/d/yyyy", "yyyy年M月d日")
-      .map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH))
+      .map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH)) ++ ImportService.jiraJa
 
   /**
    * 元の課題キーを残すカスタムフィールド（名前で探し、なければ作る。作るのはプロジェクトの管理者だけ）。
@@ -59,7 +59,7 @@ final class ImportService(projects: ProjectStore,
         })
     }
 
-  /** 日付（2026-11-15、2026/11/15、Jira の 15/Nov/26 10:00 AM など。時刻は捨てる）。 */
+  /** 日付（2026-11-15、2026/11/15、Jira の 15/Nov/26 10:00 AM・30/11/26 10:00 午後 など。時刻は捨てる）。 */
   def date(s: String): Option[LocalDate] = {
     val t = s.trim
     if t.isEmpty then None
@@ -106,9 +106,31 @@ final class ImportService(projects: ProjectStore,
         case Left(e) => IO.pure(Left(e))
         case Right(jira) => keyField(op, projectId, req.keyField, req.dryRun).flatMap {
             case Left(f) => IO.pure(Left(f))
-            case Right(kf) => runWith(op, projectId, req, kf, jira)
+            case Right(kf) => (if req.dryRun then IO.unit else closedSprints(projectId, req)) *> runWith(op, projectId, req, kf, jira)
           }
       }
+
+  /** 取り込む行のスプリントのうち、プロジェクトにない名前（完了済みのものも探す）. */
+  private def missingSprints(req: ImportReq, sprints: List[SprintDto]): List[String] =
+    req.rows.flatMap(_.sprint.map(_.trim).filter(_.nonEmpty)).distinct.filterNot(n => sprints.exists(_.name == n))
+
+  /**
+   * ないスプリントを、完了済みのスプリントとして作る（元のツールの過去のスプリントを残す）.
+   * 期間は、そのスプリントのタスクの作成日の最初から、解決日（なければ更新日）の最後まで.
+   */
+  private def closedSprints(projectId: UUID, req: ImportReq): IO[Unit] = {
+    val zone = Op.zone(cfg.timezone)
+    projects.sprints(projectId, includeClosed = true).flatMap { sprints =>
+      missingSprints(req, sprints).traverse_ { n =>
+        val rows = req.rows.filter(_.sprint.exists(_.trim == n))
+        def days(f: ImportRow => Option[String]) =
+          rows.flatMap(r => f(r).flatMap(ImportService.dateTime(_, zone))).map(_.atZone(zone).toLocalDate)
+        val start = days(_.created).minOption
+        val end = days(r => r.resolved.orElse(r.updated)).maxOption.filter(e => start.forall(!e.isBefore(_)))
+        projects.createClosedSprint(projectId, n, start, end)
+      }
+    }
+  }
 
   /** 作成・更新・解決の日時. */
   private def stamps(r: ImportRow, zone: ZoneId): (Option[Instant], Option[Instant], Option[Instant]) = {
@@ -123,7 +145,7 @@ final class ImportService(projects: ProjectStore,
                       jira: Option[(JiraAuth, Uri)]): Res[ImportResultDto] =
     (
       projects.statuses(projectId),
-      projects.sprints(projectId, includeClosed = false),
+      projects.sprints(projectId, includeClosed = true),
       projects.audience(projectId, cfg.adminGroups),
       users.list(None, includeDisabled = false, 5000),
       tasks.importRefs(projectId)
@@ -132,6 +154,8 @@ final class ImportService(projects: ProjectStore,
         val members = audience.map(_.id).toSet
         val warnings = List.newBuilder[String]
         val zone = Op.zone(cfg.timezone)
+        // 確認では作らず、作るスプリントを知らせる（取り込みでは run で作ってある）
+        missingSprints(req, sprints).foreach(n => warnings += s"スプリント「$n」を、完了済みのスプリントとして作ります")
 
         /** 名前かメールでメンバーを探す（警告は出さない）。 */
         def member(v: String): Option[UUID] = {
@@ -151,17 +175,22 @@ final class ImportService(projects: ProjectStore,
         // 親を先に作る（ref が取り込みの中にある親子だけをつなぐ）
         val refs = req.rows.flatMap(_.ref).toSet
         val (parents, children) = req.rows.zipWithIndex.partition((r, _) => !r.parentRef.exists(refs))
+        // 完了済みのスプリントには、タスクを作ってから入れる（完了済みのスプリントへは作れないため）. 行 → スプリント
+        val closedFor = scala.collection.mutable.Map.empty[Int, UUID]
         val prepared = (parents ++ children).map {
           (r, i) =>
             {
               val row = i + 1
               val (st, sw) = r.status.fold((None: Option[UUID], None: Option[String]))(statusFor(sts, _))
               sw.foreach(w => warnings += s"${row}行目: $w")
-              val sp = r.sprint.map(_.trim).filter(_.nonEmpty).flatMap(n =>
-                sprints.find(_.name == n).map(_.id).orElse {
-                  warnings += s"${row}行目: スプリント「$n」がないためバックログに入れました"; None
-                }
-              )
+              // 完了済みのスプリントには終わったタスクだけを入れ、終わっていないものはバックログへ（スプリントを完了したときと同じ）.
+              // 確認のときは、作るスプリントがまだないので入れない（作ることは上でまとめて知らせる）
+              val finished = st.flatMap(id => sts.find(_.id == id)).exists(_.category == StatusCategory.Done)
+              val sp = r.sprint.map(_.trim).filter(_.nonEmpty).flatMap(n => sprints.find(_.name == n)).flatMap { x =>
+                if x.state != "closed" then Some(x.id)
+                else if finished then { closedFor(row) = x.id; None }
+                else { warnings += s"${row}行目: 終わっていないため、完了済みのスプリント「${x.name}」ではなくバックログに入れました"; None }
+              }
               val start = r.startDate.flatMap(d => date(d).orElse { warnings += s"${row}行目: 開始日「$d」を読めません"; None })
               val due = r.dueDate.flatMap(d => date(d).orElse { warnings += s"${row}行目: 期日「$d」を読めません"; None })
               r.priority.filter(p => Priority.parse(p).isEmpty).foreach(p =>
@@ -269,6 +298,7 @@ final class ImportService(projects: ProjectStore,
               rewritten <- relink(projectId, all, fresh)
               links <- link(op, done, all)
               attached <- attach(op, done, jira, member, zone, w => warnings += w)
+              _ <- tasks.setSprints(done.flatMap((row, _, id) => closedFor.get(row).map(id -> _)))
               // 最後に日時を元に戻す（ここまでの書き換えで更新日時が変わらないように）
               _ <- tasks.setImportDates(done.map { (_, r, id) =>
                 val (c, u, x) = stamps(r, zone)
@@ -374,11 +404,15 @@ final class ImportService(projects: ProjectStore,
 
 object ImportService {
 
+  /** 日本語の画面の Jira の書き出し（30/11/26 10:00 午後. 日/月/年の下2桁）. 日付だけのものは最後 */
+  private[api] val jiraJa =
+    List("d/M/yy h:mm a", "d/M/yy H:mm", "d/M/yy").map(p => DateTimeFormatter.ofPattern(p, Locale.JAPANESE))
+
   private val jiraDateTime =
     List("d/MMM/yy h:mm a", "d/MMM/yy H:mm", "yyyy-MM-dd H:mm", "yyyy/MM/dd H:mm", "yyyy-MM-dd'T'HH:mm[:ss]")
-      .map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH))
+      .map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH)) ++ jiraJa.take(2)
 
-  /** 日時（Jira の 15/Nov/26 10:05 AM、2026-11-15 10:05、Jira の API の 2026-11-15T10:05:00.000+0900、日付だけなど）。 */
+  /** 日時（Jira の 15/Nov/26 10:05 AM・30/11/26 10:05 午後、2026-11-15 10:05、Jira の API の 2026-11-15T10:05:00.000+0900、日付だけなど）。 */
   def dateTime(s: String, zone: ZoneId): Option[Instant] = {
     val t = s.trim
     val offset = List("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX", "yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX")
@@ -389,7 +423,7 @@ object ImportService {
         .orElse(jiraDateTime.iterator.flatMap(f => scala.util.Try(LocalDateTime.parse(t, f)).toOption).nextOption()
           .map(_.atZone(zone).toInstant))
         .orElse(
-          List("d/MMM/yy", "yyyy/MM/dd", "yyyy-MM-dd").map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH)).iterator
+          (List("d/MMM/yy", "yyyy/MM/dd", "yyyy-MM-dd").map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH)) ++ jiraJa.drop(2)).iterator
             .flatMap(f => scala.util.Try(LocalDate.parse(t, f)).toOption).nextOption()
             .map(_.atStartOfDay(zone).toInstant)
         )

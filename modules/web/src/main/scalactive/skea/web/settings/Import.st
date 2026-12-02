@@ -22,19 +22,21 @@ def initState() = State(act = useAction())
 
 /** 取り込む項目と、その見出しの候補（大文字小文字は区別しない）. */
 val targets: List[(String, String, List[String])] = List(
-  ("title", "タイトル（必須）", List("summary", "タイトル", "title", "概要", "件名")),
+  ("title", "タイトル（必須）", List("summary", "要約", "タイトル", "title", "概要", "件名")),
   ("ref", "元のID（親子をつなぐ）", List("issue key", "key", "id", "キー", "課題キー")),
-  ("parentRef", "親の元のID", List("parent", "parent key", "親", "親課題", "親タスク")),
+  // Jira の「Parent」「親」は親の課題 ID なので、課題キーと突き合わせる「Parent key」「親キー」を先に探す
+  ("parentRef", "親の元のID", List("parent key", "親キー", "parent", "親", "親課題", "親タスク")),
   ("key", "課題キー（課題リンクの差し替え）", List("issue key", "課題キー", "キー", "key")),
   ("description", "説明", List("description", "説明", "本文")),
   ("status", "ステータス", List("status", "ステータス", "状態")),
-  ("taskType", "種類", List("issue type", "type", "種類", "トラッカー")),
+  ("taskType", "種類", List("issue type", "課題タイプ", "type", "種類", "トラッカー")),
   ("priority", "優先度", List("priority", "優先度")),
   ("assignee", "担当者（名前かメール）", List("assignee", "担当者", "担当")),
   ("reporter", "報告者（名前かメール）", List("reporter", "報告者", "起票者")),
   ("labels", "ラベル", List("labels", "label", "ラベル")),
   ("comments", "コメント", List("comment", "comments", "コメント")),
-  ("startDate", "開始日", List("start date", "開始日", "start")),
+  ("startDate", "開始日", List("start date", "開始日", "start", "custom field (start date)", "カスタム フィールド (開始日)",
+    "custom field (start date (migrated))", "カスタム フィールド (start date (migrated))")),
   ("dueDate", "期日", List("due date", "期日", "期限", "期限日", "due")),
   ("sprint", "スプリント", List("sprint", "スプリント")),
   ("created", "作成日時", List("created", "作成日", "作成日時")),
@@ -43,18 +45,48 @@ val targets: List[(String, String, List[String])] = List(
   ("attachments", "添付ファイル", List("attachment", "attachments", "添付ファイル", "添付"))
 )
 
-/** 見出しから列の対応を推す. Jira で Issue id と Parent id があれば、親子はそれでつなぐ. */
-def guess(headers: List[String]): Map[String, String] = {
-  val low = headers.map(_.trim.toLowerCase)
-  def idx(names: List[String]): Option[Int] = names.iterator.map(n => low.indexOf(n)).find(_ >= 0)
+/**
+ * 見出しから列の対応を推す. 候補の見出しが複数あれば、値の入っている列を先に選ぶ（Jira は使っていないフィールドの列も書き出す）.
+ * Jira で親の課題キーの列がなく、Issue id と Parent id があれば、親子はそれでつなぐ.
+ */
+def guess(headers: List[String], rows: List[List[String]]): Map[String, String] = {
+  val low = headers.map(_.replace("\uFEFF", "").trim.toLowerCase) // 先頭の BOM は外す
+  def filled(i: Int) = rows.exists(_.lift(i).exists(_.trim.nonEmpty))
+  def idx(names: List[String]): Option[Int] = {
+    val found = names.map(n => low.indexOf(n)).filter(_ >= 0)
+    found.find(filled).orElse(found.headOption)
+  }
   val base = targets.flatMap((k, _, names) => idx(names).map(i => k -> i.toString)).toMap
-  (idx(List("issue id")), idx(List("parent id"))) match {
-    case (Some(i), Some(p)) => base ++ Map("ref" -> i.toString, "parentRef" -> p.toString)
-    case _                  => base
+  (idx(List("issue id", "課題 id")), idx(List("parent id")), idx(List("parent key", "親キー"))) match {
+    case (Some(i), Some(p), None) => base ++ Map("ref" -> i.toString, "parentRef" -> p.toString)
+    case _                        => base
   }
 }
 
-def isJira(s: State) = s.headers.mapC(h => h.exists(_.trim.equalsIgnoreCase("Issue key")))
+def isJira(s: State) = s.headers.mapC(h => h.exists(x => Set("issue key", "課題キー").contains(x.trim.toLowerCase)))
+
+/**
+ * Jira の書き出しの「担当者」「担当者 ID」のような列の組から、アカウント ID → 名前を作る
+ * （コメントの作成者は ID で書き出されるため、名前に直してメンバーと突き合わせる）.
+ */
+def accountNames(hs: List[String], rows: List[List[String]]): Map[String, String] = {
+  val norm = hs.map(_.trim.toLowerCase)
+  def at(h: String) = norm.zipWithIndex.collect { case (x, i) if x == h => i }
+  // 同じ見出しが複数あれば（ウォッチャーなど）、n 番目どうしを組にする
+  val pairs = norm.distinct.flatMap(h => "^(.+?)\\s*id$".r.findFirstMatchIn(h).map(m => at(m.group(1).trim).zip(at(h)))).flatten
+  (for {
+    r <- rows
+    (n, i) <- pairs
+    name <- r.lift(n).map(_.trim).filter(_.nonEmpty)
+    id <- r.lift(i).map(_.trim).filter(_.nonEmpty)
+  } yield id -> name).toMap
+}
+
+/** コメント「日時;作成者;本文」の作成者が ID なら名前にする */
+def renameAuthor(c: String, names: Map[String, String]): String = c.split(";", 3) match {
+  case Array(d, a, body) => names.get(a.trim).fold(c)(n => s"$d;$n;$body")
+  case _ => c
+}
 
 def pick(s: State, e: dom.Event): Unit = {
   Dom.takeFiles(e).headOption.foreach { file =>
@@ -64,7 +96,7 @@ def pick(s: State, e: dom.Event): Unit = {
       s.fileName := file.name
       s.headers := all.headOption.getOrElse(Nil)
       s.rows := all.drop(1)
-      s.mapping := guess(all.headOption.getOrElse(Nil))
+      s.mapping := guess(all.headOption.getOrElse(Nil), all.drop(1))
       s.result := None
       // Jira のサイトは、添付ファイルの URL から推す
       if (s.jiraSite.v.isEmpty)
@@ -90,14 +122,18 @@ def build(s: State): List[ImportRow] = {
   val labelCols = sameCols("labels")
   val commentCols = sameCols("comments")
   val attachCols = sameCols("attachments")
+  val sprintCols = sameCols("sprint")
+  val names = accountNames(hs, s.rows.v)
   s.rows.v.map { r =>
     def get(k: String): Option[String] = m.get(k).flatMap(_.toIntOption).flatMap(r.lift).map(_.trim).filter(_.nonEmpty)
     ImportRow(title = get("title").getOrElse(""), ref = get("ref"), description = get("description"), status = get("status"),
       assignee = get("assignee"), reporter = get("reporter"),
       labels = labelCols.flatMap(r.lift).flatMap(_.split("[,;、]").map(_.trim)).filter(_.nonEmpty).distinct,
-      startDate = get("startDate"), dueDate = get("dueDate"), parentRef = get("parentRef"), sprint = get("sprint"),
+      startDate = get("startDate"), dueDate = get("dueDate"), parentRef = get("parentRef"),
+      // スプリントの列が複数あれば（Jira は過去のスプリントも書き出す）、最後のもの
+      sprint = sprintCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty).lastOption.orElse(get("sprint")),
       priority = get("priority"), taskType = get("taskType"), key = get("key"),
-      comments = commentCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty),
+      comments = commentCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty).map(renameAuthor(_, names)),
       created = get("created"), updated = get("updated"), resolved = get("resolved"),
       attachments = attachCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty),
       links = linkCols.flatMap((i, k, in) => r.lift(i).toList.flatMap(_.split("[,;\\s]+")).map(_.trim).filter(_.nonEmpty).map(ImportLink(k, _, in))))

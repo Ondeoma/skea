@@ -115,7 +115,7 @@ object TaskType {
     case "bug" | "バグ" | "不具合" | "defect" => Some(Bug)
     case "story" | "ストーリー" | "user story" => Some(Story)
     case "epic" | "エピック" => Some(Epic)
-    case "improvement" | "改善" | "enhancement" | "new feature" | "feature" => Some(Improvement)
+    case "improvement" | "改善" | "enhancement" | "new feature" | "feature" | "新機能" | "機能" => Some(Improvement)
     case _ => None
   }
 }

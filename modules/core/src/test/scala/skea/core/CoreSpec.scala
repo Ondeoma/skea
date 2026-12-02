@@ -126,6 +126,11 @@ class CoreSpec extends munit.FunSuite {
       """<h1>見出し</h1><ul><li><p>a</p></li><li><p><strong>b</strong></p></li></ul><p>本文 <a href="https://example.com" target="_blank" rel="noopener noreferrer nofollow">リンク</a></p>"""
     )
     assert(RichText.isBlank(RichText.fromPlain("  ")))
+    // 見出しの形でない「#」で始まる行で止まらない（以前は同じ行を繰り返してメモリを使い果たした）
+    assertEquals(
+      RichText.toHtml(RichText.fromMarkdown("#123 の続き\n#!/bin/sh\n####### 7つ\n本文")),
+      "<p>#123 の続き</p><p>#!/bin/sh</p><p>####### 7つ</p><p>本文</p>"
+    )
   }
 
   test("Automation: 条件とスマート値") {

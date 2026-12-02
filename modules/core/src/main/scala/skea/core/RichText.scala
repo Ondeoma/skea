@@ -100,10 +100,12 @@ object RichText {
         rest = after
       } else if l.trim.isEmpty then rest = rest.tail
       else {
-        val (ps, after) = rest.span(x =>
+        val (ps0, after0) = rest.span(x =>
           x.trim.nonEmpty && !x.startsWith("#") && !x.trim.startsWith("```") && !x.matches("^\\s*([-*]|\\d+\\.) .*") &&
             !x.startsWith(">")
         )
+        // 見出しの形でない「#」で始まる行（#123・#!/bin/sh など）は、どの形にも当たらないので、1 行の段落にして先へ進む
+        val (ps, after) = if ps0.isEmpty then (List(rest.head), rest.tail) else (ps0, after0)
         blocks += Json.obj(
           "type" -> Json.fromString("paragraph"),
           "content" -> Json.fromValues(

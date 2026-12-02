@@ -180,6 +180,41 @@ class ImportSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("ないスプリントは完了済みで作り、終わっていないタスクはバックログに入れる") { env =>
+    val pkey = "S" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    for {
+      a <- env.user("取り込み 三郎")
+      (adm, at) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "スプリントの取り込み", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      rows = List(
+        ImportRow("済んだ作業", ref = Some("Q-1"), status = Some("完了"), sprint = Some("202104-202106"),
+          created = Some("05/4/21 10:00 午前"), resolved = Some("20/6/21 3:00 午後")),
+        ImportRow("残った作業", ref = Some("Q-2"), status = Some("To Do"), sprint = Some("202104-202106"),
+          created = Some("10/4/21 10:00 午前"))
+      )
+      // 確認では作らず、作ることを知らせる
+      dry <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true, None).asJson)
+      _ = assert(dry._2.as[ImportResultDto].toOption.get.warnings.exists(_.contains("「202104-202106」を、完了済みのスプリントとして作ります")))
+      s0 <- env.get(at, s"/api/projects/$pid/sprints?closed=true").map(_._2.as[List[SprintDto]].toOption.get)
+      _ = assertEquals(s0, Nil)
+      r <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = false, None).asJson)
+      res = r._2.as[ImportResultDto].toOption.get
+      _ = assert(res.warnings.exists(_.contains("2行目: 終わっていないため")), res.warnings)
+      ss <- env.get(at, s"/api/projects/$pid/sprints?closed=true").map(_._2.as[List[SprintDto]].toOption.get)
+      _ = assertEquals(ss.map(x => (x.name, x.state, x.startDate, x.endDate)),
+        List(("202104-202106", "closed", Some("2021-04-05"), Some("2021-06-20"))))
+      t1 <- env.get(at, s"/api/tasks/${res.keys("Q-1")}").map(_._2.as[TaskDetailDto].toOption.get)
+      t2 <- env.get(at, s"/api/tasks/${res.keys("Q-2")}").map(_._2.as[TaskDetailDto].toOption.get)
+      _ = assertEquals((t1.task.sprintId, t2.task.sprintId), (Some(ss.head.id), None))
+      // もう一度取り込んでも、同じ名前の完了済みのスプリントを使い、増やさない
+      _ <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows.take(1).map(_.copy(ref = Some("Q-3"))), dryRun = false, None).asJson)
+      ss2 <- env.get(at, s"/api/projects/$pid/sprints?closed=true").map(_._2.as[List[SprintDto]].toOption.get)
+      _ = assertEquals(ss2.size, 1)
+    } yield ()
+  }
+
   test("Jira の日時と添付ファイル「日時;作成者;名前;URL」を読む") {
     val zone = java.time.ZoneId.of("Asia/Tokyo")
     assertEquals(
@@ -192,6 +227,19 @@ class ImportSpec extends ApiDbSuite {
     )
     assertEquals(ImportService.dateTime("2024-03-05", zone).map(_.toString), Some("2024-03-04T15:00:00Z"))
     assertEquals(ImportService.dateTime("きのう", zone), None)
+    // 日本語の画面で書き出したもの（日/月/年の下2桁・午前午後）
+    assertEquals(ImportService.dateTime("30/11/26 10:00 午後", zone).map(_.toString), Some("2026-11-30T13:00:00Z"))
+    assertEquals(ImportService.dateTime("28/1/19 12:00 午前", zone).map(_.toString), Some("2019-01-27T15:00:00Z"))
+    assertEquals(ImportService.dateTime("3/7/25", zone).map(_.toString), Some("2025-07-02T15:00:00Z"))
+    assertEquals(
+      ImportService.comment("25/9/26 9:44 午前;5b1a89d7;遅れました"),
+      (Some(java.time.LocalDateTime.of(2026, 9, 25, 9, 44)), Some("5b1a89d7"), "遅れました")
+    )
+    assertEquals(
+      ImportService.attachment("25/9/26 9:44 午前;ug:0f2b;画面.png;https://x.atlassian.net/secure/attachment/1/a.png")
+        .flatMap(_._1),
+      Some(java.time.LocalDateTime.of(2026, 9, 25, 9, 44))
+    )
     assertEquals(
       ImportService.attachment(
         "02/Mar/24 10:00 AM;5b10ac8d;画面;1.png;https://x.atlassian.net/secure/attachment/1/a.png"
