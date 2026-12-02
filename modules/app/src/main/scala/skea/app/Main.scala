@@ -191,7 +191,7 @@ object Main extends IOApp.Simple {
             new PushRoutes(pushStore, push, sess, access).routes
         app = rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl).routes
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
-        all = cfg.staticDir.fold(app)(d => app <+> Spa.routes(d, Spa.startsWith(apiPaths*)))
+        all = cfg.staticDir.fold(app)(d => app <+> Spa.routes(d, Spa.startsWith(apiPaths*), appNames = sess.appNames))
         httpApp <- HttpTelemetry(
           Errors.handle(secured(rateLimited(all, rate), cfg.api.maxUploadBytes).orNotFound, ErrorCode.Unexpected),
           apiPaths.map("/" + _)
