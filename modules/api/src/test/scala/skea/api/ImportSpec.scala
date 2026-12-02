@@ -180,6 +180,33 @@ class ImportSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("画面で対応付けた人を、担当者・報告者・コメントの作成者にする") { env =>
+    val pkey = "P" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    for {
+      a <- env.user("取り込み 四郎")
+      (adm, at) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      e <- env.user("影長 五郎")
+      (ed, _) = e
+      p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "人の対応", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(ed.id, Roles.Edit).asJson)
+      rows = List(ImportRow("作業", ref = Some("R-1"), assignee = Some("Goro Kagenaga"), reporter = Some("Automation for Jira"),
+        comments = List("15/Nov/26 10:05 AM;Goro Kagenaga;見ました", "16/Nov/26 9:00 AM;Automation for Jira;自動")))
+      people = Map("Goro Kagenaga" -> ed.id.toString, "Automation for Jira" -> "")
+      r <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = false, None, None, people).asJson)
+      res = r._2.as[ImportResultDto].toOption.get
+      // 対応付けた人には「メンバーにいない」の警告を出さない
+      _ = assertEquals(res.warnings.filter(_.contains("メンバーにいない")), Nil)
+      t <- env.get(at, s"/api/tasks/${res.keys("R-1")}").map(_._2.as[TaskDetailDto].toOption.get)
+      // 報告者を空にすると、取り込んだ人になる（タスクを作るときと同じ）
+      _ = assertEquals((t.task.assignee.map(_.id), t.task.reporter.map(_.id)), (Some(ed.id), Some(adm.id)))
+      cs <- env.get(at, s"/api/tasks/${res.keys("R-1")}/comments").map(_._2.as[List[CommentDto]].toOption.get)
+      _ = assertEquals(cs.map(_.author.map(_.id)), List(Some(ed.id), Some(adm.id)))
+      _ = assert(cs(1).html.contains("Jira でのコメント（Automation for Jira）"), cs(1).html)
+    } yield ()
+  }
+
   withEnv("ないスプリントは完了済みで作り、終わっていないタスクはバックログに入れる") { env =>
     val pkey = "S" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
     for {

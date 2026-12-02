@@ -157,19 +157,23 @@ final class ImportService(projects: ProjectStore,
         // 確認では作らず、作るスプリントを知らせる（取り込みでは run で作ってある）
         missingSprints(req, sprints).foreach(n => warnings += s"スプリント「$n」を、完了済みのスプリントとして作ります")
 
-        /** 名前かメールでメンバーを探す（警告は出さない）。 */
+        // 画面で対応付けた人（元の名前 → メンバー. 空文字・メンバーでない ID は空にする）
+        val people = req.people.map((k, v) => k.trim.toLowerCase -> scala.util.Try(UUID.fromString(v.trim)).toOption.filter(members))
+        def byName(n: String): Option[UUID] =
+          all.filter(u => members(u.id)).find(u => u.name.toLowerCase == n || u.email.exists(_.toLowerCase == n)).map(_.id)
+
+        /** 対応付けた人か、名前かメールでメンバーを探す（警告は出さない）。 */
         def member(v: String): Option[UUID] = {
           val n = v.trim.toLowerCase
-          all.filter(u => members(u.id)).find(u => u.name.toLowerCase == n || u.email.exists(_.toLowerCase == n))
-            .map(_.id)
+          people.getOrElse(n, byName(n))
         }
         def who(row: Int, v: Option[String]): Option[UUID] = v.map(_.trim).filter(_.nonEmpty).flatMap { name =>
           val n = name.toLowerCase
-          all.filter(u => members(u.id)).find(u =>
-            u.name.toLowerCase == n || u.email.exists(_.toLowerCase == n)
-          ) match {
-            case Some(u) => Some(u.id)
-            case None => warnings += s"${row}行目: 「$name」はプロジェクトのメンバーにいないため空にしました"; None
+          people.get(n) match {
+            case Some(id) => id
+            case None => byName(n).orElse {
+                warnings += s"${row}行目: 「$name」はプロジェクトのメンバーにいないため空にしました"; None
+              }
           }
         }
         // 親を先に作る（ref が取り込みの中にある親子だけをつなぐ）

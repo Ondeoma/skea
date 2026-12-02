@@ -3,6 +3,7 @@ import skea.web.*
 import skea.web.parts.*
 import io.circe.syntax.*
 import org.scalajs.dom
+import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import skea.shared.*
 
 // CSV・Jira（課題を CSV で書き出したもの）からの取り込み. 列の対応は見出しから推し、画面で直せる.
@@ -16,9 +17,13 @@ case class State(fileName: RV[String] = RV(""),
                  jiraSite: RV[String] = RV(""),
                  jiraEmail: RV[String] = RV(""),
                  jiraToken: RV[String] = RV(""),
+                 people: RV[Map[String, String]] = RV(Map.empty),
+                 members: RV[List[UserBrief]] = RV(Nil),
                  act: ActionState)
 
 def initState() = State(act = useAction())
+
+def mounted(s: State): Unit = Store.audience(Store.pid).foreach(s.members := _)
 
 /** 取り込む項目と、その見出しの候補（大文字小文字は区別しない）. */
 val targets: List[(String, String, List[String])] = List(
@@ -98,6 +103,7 @@ def pick(s: State, e: dom.Event): Unit = {
       s.rows := all.drop(1)
       s.mapping := guess(all.headOption.getOrElse(Nil), all.drop(1))
       s.result := None
+      s.people := Map.empty
       // Jira のサイトは、添付ファイルの URL から推す
       if (s.jiraSite.v.isEmpty)
         build(s).iterator.flatMap(_.attachments).flatMap(a => "https?://[^/;\\s]+".r.findFirstIn(a)).nextOption().foreach(s.jiraSite := _)
@@ -147,13 +153,29 @@ def run(s: State, dryRun: Boolean): Unit = {
     // 添付ファイルがあり、トークンを入れたときだけ Jira の認証を送る（保存しない）
     val jira = Option.when(rows.exists(_.attachments.nonEmpty) && s.jiraToken.v.trim.nonEmpty)(
       JiraAuth(s.jiraSite.v.trim, Some(s.jiraEmail.v.trim).filter(_.nonEmpty), s.jiraToken.v.trim))
-    val req = ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty), jira)
+    val people = names(s).map(n => n -> personOf(s, n)).toMap
+    val req = ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty), jira, people)
     Toasts.report(s.act.run(Api.post[ImportResultDto](s"/api/projects/${Store.pid}/import", req.asJson))) { r =>
       s.result := Some((dryRun, r))
       if (!dryRun) { Toasts.show(s"${r.created} 件のタスクを取り込みました"); Store.reloadMeta(); Store.changed() }
     }
   }
 }
+
+/** 取り込む元の人の名前（担当者・報告者・コメントの作成者. 出てくる順） */
+def names(s: State): List[String] =
+  build(s).flatMap(r => r.assignee.toList ++ r.reporter.toList ++ r.comments.flatMap(c => c.split(";", 3) match {
+    case Array(_, a, _) => Some(a.trim).filter(_.nonEmpty)
+    case _ => None
+  })).map(_.trim).filter(_.nonEmpty).distinct
+
+/** その名前の人をどのメンバーにするか（選んでいなければ、同じ名前のメンバー. いなければ空） */
+def personOf(s: State, n: String): String =
+  s.people.v.getOrElse(n, s.members.v.find(_.name.equalsIgnoreCase(n)).fold("")(_.id.toString))
+
+def peopleList(s: State) = computed { names(s) }
+def memberOpts(s: State) = s.members.mapC(_.map(u => Opt(u.id.toString, u.name)))
+def personShows(s: State, n: String) = computed { personOf(s, n) }
 
 def preview(s: State) = computed { build(s).take(8) }
 def count(s: State) = computed { build(s).size }
@@ -203,6 +225,17 @@ def template(): Unit = {
             :onChange="v => setMap(s, t._1, v)" />
         </div>
       </div>
+      <template v-if="peopleList(s).mapC(_.nonEmpty)">
+        <h3>人の対応</h3>
+        <p class="muted small">担当者・報告者・コメントの作成者を、このプロジェクトのメンバーに対応付けます。同じ名前のメンバーがいれば、最初からその人にしてあります。
+          「（空にする）」の人は、担当者・報告者を空にし、コメントは取り込んだ人の名前で作って先頭に元の作成者を書きます。</p>
+        <div class="maps">
+          <div v-for="n in peopleList(s)" class="field"><span>{{ n }}</span>
+            <Combo :live="Some(memberOpts(s))" :shows="Some(personShows(s, n))" clearLabel="（空にする）" :small="true"
+              :onChange="v => s.people := s.people.v.updated(n, v)" />
+          </div>
+        </div>
+      </template>
       <p v-if="linkCount(s).mapC(_ > 0)" class="muted small">課題リンクの列 {{ linkCount(s) }} 個を、タスクのリンクとして取り込みます。</p>
       <div class="row">
         <label class="small"><input type="checkbox" v-model="s.keepKey"> 元の課題キーをカスタムフィールドに残す</label>
