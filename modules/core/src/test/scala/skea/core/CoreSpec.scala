@@ -154,6 +154,12 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(html("上\n----\n下"), "<p>上</p><hr><p>下</p>")
     // 色は外して文字だけ、行の途中の \\ は改行、[~人] は @ の文字
     assertEquals(html("{color:#ff0000}赤い{color}文字\\\\次の行 [~accountid:5b1a]"), "<p>赤い文字<br>次の行 @5b1a</p>")
+    // 区切りが 2 つ: カードの表示の指定は捨てる. 文字に | を含むものは、最後の区切りの後が行き先
+    assertEquals(
+      html("[https://x.example.com/a|https://x.example.com/a|smart-link] と [Re: A-7: 決算 | Comment|https://x.atlassian.net/browse/A-7?focusedCommentId=1]"),
+      """<p><a href="https://x.example.com/a" target="_blank" rel="noopener noreferrer nofollow">https://x.example.com/a</a> と """ +
+        """<a href="https://x.atlassian.net/browse/A-7?focusedCommentId=1" target="_blank" rel="noopener noreferrer nofollow">Re: A-7: 決算 | Comment</a></p>"""
+    )
     // 「!」だけ・拡張子のないものは画像にしない
     assertEquals(html("見ました! ありがとう!"), "<p>見ました! ありがとう!</p>")
   }

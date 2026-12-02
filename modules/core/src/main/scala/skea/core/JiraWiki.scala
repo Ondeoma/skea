@@ -205,7 +205,7 @@ object JiraWiki {
 
   private val Inline =
     ("""\{\{(.+?)\}\}""" + // 1 等幅
-      """|\[([^\]|\n]*)\|([^\]\n]+)\]""" + // 2,3 [文字|行き先]
+      """|\[([^\]|\n]*)\|([^\]\n]+)\]""" + // 2,3 [文字|行き先]（区切りが 2 つ以上のものも. 下で分ける）
       """|\[([\^~][^\]\n]+)\]""" + // 4 [^添付]・[~人]
       """|\[((?:https?|mailto|ftp):[^\]\s]+)\]""" + // 5 [URL]
       """|!([^!\n|]+?\.[A-Za-z0-9]{2,5})(\|[^!\n]*)?!""" + // 6,7 !画像|設定!
@@ -233,8 +233,11 @@ object JiraWiki {
       def g(i: Int) = Option(m.group(i))
       if g(1).isDefined then out += Left(textNode(g(1).get, marks :+ mark("code")))
       else if g(3).isDefined then {
-        val label = g(2).get.trim
-        val target = g(3).get.trim
+        // [文字|行き先]・[文字|行き先|smart-link]（カードの表示の指定は捨てる）・[文字に | を含む|行き先]（行き先は最後の区切り）
+        val parts = (g(2).get + "|" + g(3).get).split("\\|", -1).toList.reverse
+          .dropWhile(x => x.trim.matches("(?i)smart-(link|card|embed)")).reverse
+        val target = parts.lastOption.getOrElse("").trim
+        val label = parts.dropRight(1).mkString("|").trim
         val href =
           if target.startsWith("^") then AttachmentScheme + target.drop(1).trim
           else if target.startsWith("~") then ""
@@ -260,7 +263,11 @@ object JiraWiki {
         ))
       } else if g(8).isDefined then out ++= inlines(g(8).get, marks :+ mark("bold"))
       else if g(9).isDefined then out ++= inlines(g(9).get, marks :+ mark("italic"))
-      else if g(10).isDefined then out += Left(textNode(g(10).get, marks :+ linkMark(g(10).get)))
+      else if g(10).isDefined then {
+        // リンクの文字の中の URL は、もう一度リンクにしない
+        if marks.exists(_.hcursor.get[String]("type").contains("link")) then plain(g(10).get)
+        else out += Left(textNode(g(10).get, marks :+ linkMark(g(10).get)))
+      }
       else if m.matched == "\\\\" then out += Left(hardBreak)
       // {color} は外すだけ
     }
