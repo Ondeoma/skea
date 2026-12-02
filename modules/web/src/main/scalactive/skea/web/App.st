@@ -114,6 +114,7 @@ def hasPortals = Store.helpProjects.mapC(_.nonEmpty)
         <RouterLink to="/notifications">通知</RouterLink>
         <RouterLink to="/settings">個人設定・APIキー</RouterLink>
         <RouterLink v-if="Store.isAdmin" to="/admin">管理</RouterLink>
+        <AccountSwitcher />
         <a href="#" @click.prevent="logout()">ログアウト</a>
       </div>
     </div>
