@@ -55,8 +55,9 @@ final class AutomationEngine(integ: IntegrationStore,
         IO.realTimeInstant.flatMap { now =>
           integ.scheduledRules.flatMap(_.traverse_ { r =>
             parseTrigger(r.trigger).toOption match {
-              case Some((t: Trigger.Scheduled, _)) if scheduledDue(t, r.lastRunAt.getOrElse(r.createdAt), now, zone) =>
-                integ.touchRule(r.id, now) *>
+              case Some((t: Trigger.Scheduled, _))
+                  if scheduledDue(t, r.lastRunAt.getOrElse(r.createdAt), now, zone, r.createdAt, r.scheduledRuns) =>
+                integ.touchRule(r.id, now, scheduled = true) *>
                   fireFor(r, t.query, Json.obj("event" -> "scheduled".asJson, "at" -> now.asJson))
               case _ => IO.unit
             }

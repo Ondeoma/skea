@@ -1140,7 +1140,13 @@ final case class RuleDto(id: UUID,
                          runAs: Option[UserBrief],
                          incomingUrl: Option[String],
                          lastRunAt: Option[Timestamp],
-                         createdAt: Timestamp) derives Encoder.AsObject, Decoder
+                         createdAt: Timestamp,
+                         nextRunAt: Option[Timestamp] = None,
+                         scheduledRuns: Int = 0) derives Encoder.AsObject, Decoder
+/** 定期トリガーの次の実行の一覧（画面の「次の 10 回」）. schedule はトリガーの schedule と同じ形 */
+final case class SchedulePreviewReq(schedule: Json, ruleId: Option[UUID] = None) derives Encoder.AsObject, Decoder
+final case class SchedulePreviewDto(runs: List[Timestamp], zone: String, error: Option[String] = None)
+  derives Encoder.AsObject, Decoder
 final case class RuleReq(name: String, enabled: Boolean, trigger: Json, actions: Json, runAs: Option[UUID])
   derives Encoder.AsObject, Decoder
 final case class RunDto(id: UUID,

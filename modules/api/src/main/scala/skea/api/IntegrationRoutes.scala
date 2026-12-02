@@ -45,6 +45,8 @@ final class IntegrationRoutes(integ: IntegrationStore,
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "automations" => getProjectAutomations(req, pid)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "automations" => postProjectAutomations(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "automation-runs" => getProjectAutomationRuns(req, pid)
+    case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "automations" / "schedule-preview" =>
+      postSchedulePreview(req, pid)
     case req @ PUT -> Root / "api" / "automations" / UuidVar(id) => putAutomation(req, id)
     case req @ DELETE -> Root / "api" / "automations" / UuidVar(id) => deleteAutomation(req, id)
     case req @ POST -> Root / "hooks" / "automation" / token => postHooksAutomation(req, token)
@@ -147,8 +149,36 @@ final class IntegrationRoutes(integ: IntegrationStore,
 
   private def dropHook(d: Option[(UUID, String)]): IO[Unit] = d.traverse_((owner, hid) => stui.deleteHook(owner, hid))
 
+  private def zone = Op.zone(cfg.timezone)
+
+  /** 定期トリガーの次の実行（止まっていれば None）. */
+  private def nextRun(r: RuleRow): IO[Option[java.time.Instant]] =
+    IO.realTimeInstant.map { now =>
+      Automation.parseTrigger(r.trigger).toOption.collect { case (t: Automation.Trigger.Scheduled, _) => t }.filter(_ => r.enabled).flatMap { t =>
+        t.schedule.upcoming(r.lastRunAt.getOrElse(r.createdAt), r.createdAt, zone, 1, r.scheduledRuns).headOption
+      }
+    }
+
+  /** 画面で入力中のスケジュールの、次の 10 回. */
+  private def postSchedulePreview(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withProject(req, pid, Role.Admin)((_, _) =>
+      body[SchedulePreviewReq](req)(r =>
+        r.ruleId.flatTraverse(integ.rule).flatMap { rule =>
+          IO.realTimeInstant.flatMap { now =>
+            Schedule.parse(r.schedule.hcursor) match {
+              case Left(e) => Ok(SchedulePreviewDto(Nil, zone.getId, Some(e)))
+              case Right(sc) =>
+                val anchor = rule.filter(_.projectId == pid).map(_.createdAt).getOrElse(now)
+                val runs = sc.upcoming(now, anchor, zone, 10, rule.filter(_.projectId == pid).fold(0)(_.scheduledRuns))
+                Ok(SchedulePreviewDto(runs, sc.zone.getOrElse(zone).getId))
+            }
+          }
+        }
+      )
+    )
+
   private def ruleDto(r: RuleRow): IO[RuleDto] =
-    r.runAs.flatTraverse(users.find).map(u =>
+    nextRun(r).flatMap(next => r.runAs.flatTraverse(users.find).map(u =>
       RuleDto(
         r.id,
         r.name,
@@ -158,9 +188,11 @@ final class IntegrationRoutes(integ: IntegrationStore,
         u.map(x => UserBrief(x.id, x.name, x.avatarUrl)),
         r.incomingToken.map(t => s"${cfg.publicUrl}/hooks/automation/$t"),
         r.lastRunAt,
-        r.createdAt
+        r.createdAt,
+        next,
+        r.scheduledRuns
       )
-    )
+    ))
 
   private def repoDto(r: RepoRow) =
     RepoDto(

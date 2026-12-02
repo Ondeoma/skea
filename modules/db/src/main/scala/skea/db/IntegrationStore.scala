@@ -48,7 +48,8 @@ final case class RuleRow(id: UUID,
                          createdBy: Option[UUID],
                          incomingToken: Option[String],
                          lastRunAt: Option[Instant],
-                         createdAt: Instant)
+                         createdAt: Instant,
+                         scheduledRuns: Int = 0)
 final case class QueueRow(id: UUID,
                           ruleId: UUID,
                           taskId: Option[UUID],
@@ -144,7 +145,7 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- 自動化
 
   private val ruleCols =
-    fr"select id, project_id, name, enabled, trigger, actions, run_as, created_by, incoming_token, last_run_at, created_at from automation_rule"
+    fr"select id, project_id, name, enabled, trigger, actions, run_as, created_by, incoming_token, last_run_at, created_at, scheduled_runs from automation_rule"
 
   def rules(projectId: UUID): IO[List[RuleRow]] =
     tx((ruleCols ++ fr"where project_id = $projectId order by name").query[RuleRow].to[List])
@@ -171,13 +172,17 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def updateRule(id: UUID, r: RuleReq, token: Option[String]): IO[Unit] = tx(
     sql"""update automation_rule set name = ${r.name}, enabled = ${r.enabled}, trigger = ${r.trigger}, actions = ${r.actions},
-          run_as = ${r.runAs}, incoming_token = coalesce(incoming_token, $token), updated_at = now() where id = $id""".update.run.void
+          run_as = ${r.runAs}, incoming_token = coalesce(incoming_token, $token),
+          scheduled_runs = case when trigger is distinct from ${r.trigger} then 0 else scheduled_runs end,
+          updated_at = now() where id = $id""".update.run.void
   )
 
   def deleteRule(id: UUID): IO[Unit] = tx(sql"delete from automation_rule where id = $id".update.run.void)
 
-  def touchRule(id: UUID, at: Instant): IO[Unit] =
-    tx(sql"update automation_rule set last_run_at = $at where id = $id".update.run.void)
+  /** 前回の実行の時刻を記録する（定期トリガーなら動いた回数も数える）. */
+  def touchRule(id: UUID, at: Instant, scheduled: Boolean = false): IO[Unit] =
+    tx(sql"""update automation_rule set last_run_at = $at,
+            scheduled_runs = scheduled_runs + ${if scheduled then 1 else 0} where id = $id""".update.run.void)
 
   def enqueueRun(ruleId: UUID, taskId: Option[UUID], actor: Option[UUID], event: Json, depth: Int): IO[Unit] = tx(
     sql"""insert into automation_queue (id, rule_id, task_id, actor_id, event, depth)

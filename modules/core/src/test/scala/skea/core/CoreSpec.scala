@@ -321,4 +321,53 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(skea.shared.ImportLink.jiraColumn("Inward issue link (Problem/Incident)"), Some(("relates", true)))
     assertEquals(skea.shared.ImportLink.jiraColumn("Issue key"), None)
   }
+
+  test("Schedule: Jira の自動化と同じスケジュール（毎日・毎週・平日・毎月・カスタム・開始・終了・回数）") {
+    import java.time.*
+    val tokyo = ZoneId.of("Asia/Tokyo")
+    def at(s: String) = LocalDateTime.parse(s).atZone(tokyo).toInstant
+    def fmt(i: Instant) = i.atZone(tokyo).toLocalDateTime.toString
+    def sc(js: String) = Schedule.parse(parse(js).toOption.get.hcursor).fold(e => fail(e), identity)
+    def runs(js: String, from: String, n: Int = 3, anchor: String = "2026-12-01T09:00", done: Int = 0) =
+      sc(js).upcoming(at(from), at(anchor), tokyo, n, done).map(fmt)
+    // 2026-12-03 は木曜日
+    assertEquals(runs("""{"freq":"daily","time":"22:00","zone":"Asia/Tokyo"}""", "2026-12-03T08:00"),
+      List("2026-12-03T22:00", "2026-12-04T22:00", "2026-12-05T22:00"))
+    assertEquals(runs("""{"freq":"weekly","time":"22:00","days":[4]}""", "2026-12-03T22:00"),
+      List("2026-12-10T22:00", "2026-12-17T22:00", "2026-12-24T22:00"))
+    // 平日: 金曜のあとは月曜
+    assertEquals(runs("""{"freq":"weekdays","time":"09:30"}""", "2026-12-04T10:00", 2), List("2026-12-07T09:30", "2026-12-08T09:30"))
+    // 毎月 31 日: 31 日のない月は末日
+    assertEquals(runs("""{"freq":"monthly","time":"10:00","monthly":"day","dayOfMonth":31}""", "2027-01-31T11:00", 3),
+      List("2027-02-28T10:00", "2027-03-31T10:00", "2027-04-30T10:00"))
+    // 第 2 火曜・最終金曜
+    assertEquals(runs("""{"freq":"monthly","time":"10:00","monthly":"weekday","nth":2,"weekday":2}""", "2026-12-01T00:00", 2),
+      List("2026-12-08T10:00", "2027-01-12T10:00"))
+    assertEquals(runs("""{"freq":"monthly","time":"18:00","monthly":"weekday","nth":-1,"weekday":5}""", "2026-12-01T00:00", 2),
+      List("2026-12-25T18:00", "2027-01-29T18:00"))
+    // カスタム: 2 週ごとの月・水（数えはじめの週から）、3 日ごと、2 か月ごとの 15 日、6 時間ごと
+    assertEquals(runs("""{"freq":"custom","time":"08:00","every":2,"unit":"week","days":[1,3]}""", "2026-12-01T00:00", 4),
+      List("2026-12-02T08:00", "2026-12-14T08:00", "2026-12-16T08:00", "2026-12-28T08:00"))
+    assertEquals(runs("""{"freq":"custom","time":"07:00","every":3,"unit":"day"}""", "2026-12-01T08:00", 2),
+      List("2026-12-04T07:00", "2026-12-07T07:00"))
+    assertEquals(runs("""{"freq":"custom","time":"09:00","every":2,"unit":"month","monthly":"day","dayOfMonth":15}""", "2026-12-01T00:00", 2),
+      List("2026-12-15T09:00", "2027-02-15T09:00"))
+    assertEquals(runs("""{"freq":"custom","every":6,"unit":"hour"}""", "2026-12-01T10:00", 2), List("2026-12-01T15:00", "2026-12-01T21:00"))
+    // 開始日時より前は動かない、終了日の翌日以降も動かない、N 回で終わる（残りの回数）
+    assertEquals(runs("""{"freq":"daily","time":"09:00","start":"2026-12-10T00:00","endDate":"2026-12-11"}""", "2026-12-01T00:00", 5),
+      List("2026-12-10T09:00", "2026-12-11T09:00"))
+    assertEquals(runs("""{"freq":"daily","time":"09:00","maxRuns":3}""", "2026-12-01T00:00", 10, done = 1), List("2026-12-01T09:00", "2026-12-02T09:00"))
+    // 入力の誤り
+    assert(Schedule.parse(parse("""{"freq":"weekly","time":"09:00","days":[]}""").toOption.get.hcursor).isLeft)
+    assert(Schedule.parse(parse("""{"freq":"daily","time":"9時"}""").toOption.get.hcursor).isLeft)
+    assert(Schedule.parse(parse("""{"freq":"custom","every":1,"unit":"minute"}""").toOption.get.hcursor).isLeft)
+    // 以前の形（毎日の time・intervalMinutes）も読み、止まっていた間の分は 1 回だけ動く
+    val daily = Automation.parseTrigger(parse("""{"type":"scheduled","time":"09:00"}""").toOption.get).toOption.get._1
+      .asInstanceOf[Automation.Trigger.Scheduled]
+    assert(Automation.scheduledDue(daily, at("2026-12-02T09:00"), at("2026-12-03T09:01"), tokyo, at("2026-12-01T00:00")))
+    assert(!Automation.scheduledDue(daily, at("2026-12-03T09:01"), at("2026-12-03T20:00"), tokyo, at("2026-12-01T00:00")))
+    val limited = Automation.parseTrigger(parse("""{"type":"scheduled","schedule":{"freq":"daily","time":"09:00","maxRuns":2}}""").toOption.get)
+      .toOption.get._1.asInstanceOf[Automation.Trigger.Scheduled]
+    assert(!Automation.scheduledDue(limited, at("2026-12-02T09:00"), at("2026-12-03T09:01"), tokyo, at("2026-12-01T00:00"), runs = 2))
+  }
 }

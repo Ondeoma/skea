@@ -29,10 +29,9 @@ object Automation {
     case CommitLinked
     case WorklogAdded
 
-    /** 毎日 time に（daily）、または intervalMinutes ごとに。query を指定すると一致したタスクごとに実行する。 */
+    /** schedule のとおりに（以前の形の time・intervalMinutes も読む）。query を指定すると一致したタスクごとに実行する。 */
     case Scheduled(
-      daily: Option[LocalTime],
-      intervalMinutes: Option[Int],
+      schedule: Schedule,
       query: Option[String])
     case Manual
     case IncomingWebhook(
@@ -91,10 +90,14 @@ object Automation {
         case "commit_linked" => Right(Trigger.CommitLinked)
         case "worklog_added" => Right(Trigger.WorklogAdded)
         case "scheduled" =>
-          val daily = c.get[String]("time").toOption.flatMap(t => scala.util.Try(LocalTime.parse(t)).toOption)
-          val every = c.get[Int]("intervalMinutes").toOption.filter(_ >= 5)
-          if daily.isEmpty && every.isEmpty then Left("定期トリガーには time（HH:MM）か intervalMinutes（5以上）が必要です")
-          else Right(Trigger.Scheduled(daily, every, c.get[String]("query").toOption.filter(_.trim.nonEmpty)))
+          val query = c.get[String]("query").toOption.filter(_.trim.nonEmpty)
+          if c.downField("schedule").succeeded then Schedule.parse(c.downField("schedule")).map(Trigger.Scheduled(_, query))
+          else {
+            val daily = c.get[String]("time").toOption.flatMap(t => scala.util.Try(LocalTime.parse(t)).toOption)
+            val every = c.get[Int]("intervalMinutes").toOption.filter(_ >= 5)
+            Schedule.legacy(daily, every).map(Trigger.Scheduled(_, query))
+              .toRight("定期トリガーには schedule（または time（HH:MM）か intervalMinutes（5以上））が必要です")
+          }
         case "manual" => Right(Trigger.Manual)
         case "incoming_webhook" =>
           Right(Trigger.IncomingWebhook(c.get[String]("query").toOption.filter(_.trim.nonEmpty)))
@@ -438,17 +441,15 @@ object Automation {
       _ <- if a.isEmpty then Left("アクションを1つ以上指定してください") else Right(())
     } yield ()
 
-  /** 定期トリガーを今動かすべきか。last は前回の実行（なければ作成時刻）。 */
+  /**
+   * 定期トリガーを今動かすべきか。last は前回の実行（なければ作成時刻）、anchor は数えはじめ（ルールを作った時刻）、
+   * runs はこれまでに動いた回数（「N 回実行したら終了」）。止まっていた間の分は、まとめて 1 回だけ動く。
+   */
   def scheduledDue(t: Trigger.Scheduled,
                    last: java.time.Instant,
                    now: java.time.Instant,
-                   zone: java.time.ZoneId): Boolean =
-    t.intervalMinutes match {
-      case Some(m) => !last.plusSeconds(m.toLong * 60).isAfter(now)
-      case None =>
-        t.daily.exists { time =>
-          val todayAt = now.atZone(zone).toLocalDate.atTime(time).atZone(zone).toInstant
-          !todayAt.isAfter(now) && last.isBefore(todayAt)
-        }
-    }
+                   zone: java.time.ZoneId,
+                   anchor: java.time.Instant,
+                   runs: Int = 0): Boolean =
+    t.schedule.maxRuns.forall(runs < _) && t.schedule.next(last, anchor, zone).exists(at => !at.isAfter(now))
 }
