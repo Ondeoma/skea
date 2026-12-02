@@ -154,7 +154,7 @@ def run(s: State, dryRun: Boolean): Unit = {
     val jira = Option.when(rows.exists(_.attachments.nonEmpty) && s.jiraToken.v.trim.nonEmpty)(
       JiraAuth(s.jiraSite.v.trim, Some(s.jiraEmail.v.trim).filter(_.nonEmpty), s.jiraToken.v.trim))
     val people = names(s).map(n => n -> personOf(s, n)).toMap
-    val req = ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty), jira, people)
+    val req = ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty), jira, people, isJira(s).v)
     Toasts.report(s.act.run(Api.post[ImportResultDto](s"/api/projects/${Store.pid}/import", req.asJson))) { r =>
       s.result := Some((dryRun, r))
       if (!dryRun) { Toasts.show(s"${r.created} 件のタスクを取り込みました"); Store.reloadMeta(); Store.changed() }

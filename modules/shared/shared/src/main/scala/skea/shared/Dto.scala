@@ -1016,12 +1016,16 @@ object JiraAuth {
  * dryRun なら作らずに確認だけする. keyField は元の課題キーを残すカスタムフィールドの名前（なければ作る）.
  * jira があれば、添付ファイルを Jira から取って付ける.
  */
-/** people: 取り込む元の人の名前（担当者・報告者・コメントの作成者）→ メンバーのユーザー ID（空文字なら空にする）. 載っていない名前は、名前かメールで探す */
+/**
+ * people: 取り込む元の人の名前（担当者・報告者・コメントの作成者）→ メンバーのユーザー ID（空文字なら空にする）. 載っていない名前は、名前かメールで探す.
+ * jiraMarkup: 説明・コメントを Jira の記法として読む（Jira の書き出し. false なら Markdown 風）
+ */
 final case class ImportReq(rows: List[ImportRow],
                            dryRun: Boolean,
                            keyField: Option[String] = None,
                            jira: Option[JiraAuth] = None,
-                           people: Map[String, String] = Map.empty) derives Encoder.AsObject
+                           people: Map[String, String] = Map.empty,
+                           jiraMarkup: Boolean = false) derives Encoder.AsObject
 object ImportReq {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportReq] = ConfiguredDecoder.derived[ImportReq]

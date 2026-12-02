@@ -133,6 +133,44 @@ class CoreSpec extends munit.FunSuite {
     )
   }
 
+  test("JiraWiki: Jira の記法を本文にする") {
+    def html(s: String) = RichText.toHtml(JiraWiki.toDoc(s))
+    assertEquals(html("h2. 手順\n*太字* と _斜体_ と {{ls -l}}"), "<h2>手順</h2><p><strong>太字</strong> と <em>斜体</em> と <code>ls -l</code></p>")
+    // コード・整形済みは中身をそのまま（中の記号も解釈しない）
+    assertEquals(html("{code:java}\nval *a* = 1\n{code}"), """<pre><code class="language-java">val *a* = 1</code></pre>""")
+    assertEquals(html("前\n{noformat}\n|a|b|\n{noformat}\n後"), "<p>前</p><pre><code>|a|b|</code></pre><p>後</p>")
+    assertEquals(html("{quote}\n引用 1\n引用 2\n{quote}"), "<blockquote><p>引用 1<br>引用 2</p></blockquote>")
+    assertEquals(html("bq. ひとこと"), "<blockquote><p>ひとこと</p></blockquote>")
+    // 入れ子の箇条書き・番号付き
+    assertEquals(
+      html("* 一\n** 一の一\n* 二\n# 手順1\n# 手順2"),
+      "<ul><li><p>一</p><ul><li><p>一の一</p></li></ul></li><li><p>二</p></li></ul><ol><li><p>手順1</p></li><li><p>手順2</p></li></ol>"
+    )
+    // 表（リンクの中の | では区切らない）
+    assertEquals(
+      html("||名前||URL||\n|社内|[Wiki|https://wiki.example.com]|"),
+      """<table><tbody><tr><th><p>名前</p></th><th><p>URL</p></th></tr><tr><td><p>社内</p></td><td><p><a href="https://wiki.example.com" target="_blank" rel="noopener noreferrer nofollow">Wiki</a></p></td></tr></tbody></table>"""
+    )
+    assertEquals(html("上\n----\n下"), "<p>上</p><hr><p>下</p>")
+    // 色は外して文字だけ、行の途中の \\ は改行、[~人] は @ の文字
+    assertEquals(html("{color:#ff0000}赤い{color}文字\\\\次の行 [~accountid:5b1a]"), "<p>赤い文字<br>次の行 @5b1a</p>")
+    // 「!」だけ・拡張子のないものは画像にしない
+    assertEquals(html("見ました! ありがとう!"), "<p>見ました! ありがとう!</p>")
+  }
+
+  test("JiraWiki: 添付の画像・リンクを、取り込んだ添付の URL にする") {
+    val doc = JiraWiki.toDoc("画面は\n!スクリーンショット 1.png|thumbnail!\nです。資料は [^仕様.pdf]、[こちら|^手順.docx]、!無い.png!")
+    val urls = Map("スクリーンショット 1.png" -> "/api/attachments/a1", "仕様.pdf" -> "/api/attachments/a2")
+    val html = RichText.toHtml(JiraWiki.resolveAttachments(doc, urls).get)
+    assertEquals(
+      html,
+      """<p>画面は</p><img src="/api/attachments/a1" alt="スクリーンショット 1.png" loading="lazy"><p>です。資料は """ +
+        """<a href="/api/attachments/a2" target="_blank" rel="noopener noreferrer nofollow">仕様.pdf</a>、こちら、</p><p>📎 無い.png</p>"""
+    )
+    // 添付がなければ書き換えない
+    assertEquals(JiraWiki.resolveAttachments(JiraWiki.toDoc("ただの文"), urls), None)
+  }
+
   test("Automation: 条件とスマート値") {
     val ctx =
       parse("""{"task":{"key":"SKEA-1","status":{"name":"完了","category":"done"},"labels":["バグ","UI"],"spentMinutes":30,

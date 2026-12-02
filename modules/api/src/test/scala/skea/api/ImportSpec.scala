@@ -23,6 +23,9 @@ class ImportSpec extends ApiDbSuite {
       case (false, _, _) => IO.pure(Response[IO](Status.Unauthorized))
       case (true, "/rest/api/3/attachment/content/10001", Some("false")) =>
         IO.pure(Response[IO](Status.Ok).withEntity("png").withContentType(`Content-Type`(MediaType.image.png)))
+      // redirect=false がないと、本物は別のホストへ転送し、その先は中身の空の応答になる
+      case (true, "/rest/api/3/attachment/content/10001", None) =>
+        IO.pure(Response[IO](Status.Ok).withContentType(`Content-Type`(MediaType.text.html)))
       case _ => IO.pure(Response[IO](Status.NotFound))
     }
   }
@@ -306,18 +309,20 @@ class ImportSpec extends ApiDbSuite {
         created = Some("01/Mar/24 9:30 AM"),
         updated = Some("2024-03-05 18:00"),
         resolved = Some("2024-03-04T12:00:00.000+0900"),
-        description = Some("A-1 の説明"),
+        description = Some("A-1 の説明\n!画面.png|thumbnail!\n*太字* と [^図.png]"),
         attachments = List(
           s"02/Mar/24 10:00 AM;編集 次郎;画面.png;$site/secure/attachment/10001/%E7%94%BB%E9%9D%A2.png",
           "02/Mar/24 10:00 AM;x;外.png;https://evil.example.com/secure/attachment/10002/x.png",
-          s"02/Mar/24 10:00 AM;x;無い.png;$site/secure/attachment/10003/y.png"
+          s"02/Mar/24 10:00 AM;x;無い.png;$site/secure/attachment/10003/y.png",
+          // 日本語の画面の書き出しの形（REST API の URL）
+          s"02/Mar/24 10:00 AM;編集 次郎;図.png;$site/rest/api/3/attachment/content/10001"
         )
       ))
       // 認証がなければ添付は取り込まない（確認で知らせる）
       d0 <- env.post(at0, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true).asJson)
       _ = assertEquals(
         d0._2.as[ImportResultDto].toOption.get.warnings,
-        List("添付ファイル 3 件は、Jira の認証を入れていないため取り込みません")
+        List("添付ファイル 4 件は、Jira の認証を入れていないため取り込みません")
       )
       bad <- env.post(
         at0,
@@ -328,10 +333,10 @@ class ImportSpec extends ApiDbSuite {
       r <- env.post(
         at0,
         s"/api/projects/$pid/import",
-        ImportReq(rows, dryRun = false, jira = Some(JiraAuth(site + "/", Some("me@example.com"), "tok"))).asJson
+        ImportReq(rows, dryRun = false, jira = Some(JiraAuth(site + "/", Some("me@example.com"), "tok")), jiraMarkup = true).asJson
       )
       res = r._2.as[ImportResultDto].toOption.get
-      _ = assertEquals((res.created, res.attachments), (1, 1))
+      _ = assertEquals((res.created, res.attachments), (1, 2))
       _ = assertEquals(
         res.warnings,
         List(
@@ -347,8 +352,18 @@ class ImportSpec extends ApiDbSuite {
       )
       _ = assertEquals(
         d.attachments.map(x => (x.fileName, x.size, x.contentType, x.createdBy.map(_.id), x.createdAt)),
-        List(("画面.png", 3L, "image/png", Some(ed.id), at("02/Mar/24 10:00 AM")))
+        List(
+          ("画面.png", 3L, "image/png", Some(ed.id), at("02/Mar/24 10:00 AM")),
+          ("図.png", 3L, "image/png", Some(ed.id), at("02/Mar/24 10:00 AM"))
+        )
       )
+      // Jira の記法で読み、本文の画像・添付へのリンクを取り込んだ添付につなぐ
+      _ = {
+        val img = d.attachments.find(_.fileName == "画面.png").get.url
+        val fig = d.attachments.find(_.fileName == "図.png").get.url
+        assert(d.descriptionHtml.contains(s"""<img src="$img" alt="画面.png""""), d.descriptionHtml)
+        assert(d.descriptionHtml.contains("<strong>太字</strong>") && d.descriptionHtml.contains(s"""<a href="$fig""""), d.descriptionHtml)
+      }
     } yield ()
   }
 }

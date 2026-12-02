@@ -132,6 +132,40 @@ final class ImportService(projects: ProjectStore,
     }
   }
 
+  /** 説明・コメントの本文（Jira の書き出しなら Jira の記法、ほかは Markdown 風）. */
+  private def toDoc(req: ImportReq, text: String): Json =
+    if req.jiraMarkup then JiraWiki.toDoc(text) else RichText.fromMarkdown(text)
+
+  /** 先頭に斜体の 1 行（元のコメントの作成者など）を足す. */
+  private def withHead(head: Option[String], doc: Json): Json = head.fold(doc) { h =>
+    val p = Json.obj(
+      "type" -> Json.fromString("paragraph"),
+      "content" -> Json.arr(Json.obj(
+        "type" -> Json.fromString("text"),
+        "text" -> Json.fromString(h),
+        "marks" -> Json.arr(Json.obj("type" -> Json.fromString("italic")))
+      ))
+    )
+    doc.mapObject(o => o.add("content", Json.fromValues(p :: o("content").flatMap(_.asArray).toList.flatten)))
+  }
+
+  /**
+   * 取り込んだタスクの説明・コメントの添付ファイルの画像・リンク（jira-attachment:名前）を、取り込んだ添付の URL にする
+   * （そのタスクの添付を先に探し、なければ今回取り込んだほかのタスクの添付. 取れなかったものは名前の文字にする）.
+   */
+  private def resolveAttachments(projectId: UUID, ids: Set[UUID], urls: Map[UUID, Map[String, String]]): IO[Unit] = {
+    val every = urls.values.foldLeft(Map.empty[String, String])(_ ++ _)
+    def forTask(id: UUID) = every ++ urls.getOrElse(id, Map.empty)
+    (
+      tasks.importedDescriptions(projectId).flatMap(_.filter((id, _) => ids(id)).traverse_ { (id, doc) =>
+        JiraWiki.resolveAttachments(doc, forTask(id)).traverse_(d => tasks.setDescription(id, d, RichText.toPlain(d)))
+      }),
+      tasks.importedComments(projectId).flatMap(_.filter((_, t, _) => ids(t)).traverse_ { (id, t, doc) =>
+        JiraWiki.resolveAttachments(doc, forTask(t)).traverse_(d => tasks.setCommentBody(id, d, RichText.toPlain(d)))
+      })
+    ).tupled.void
+  }
+
   /** 作成・更新・解決の日時. */
   private def stamps(r: ImportRow, zone: ZoneId): (Option[Instant], Option[Instant], Option[Instant]) = {
     def at(v: Option[String]) = v.flatMap(ImportService.dateTime(_, zone))
@@ -248,7 +282,7 @@ final class ImportService(projects: ProjectStore,
                 labels <- r.labels.map(_.trim).filter(_.nonEmpty).distinct.traverse(l =>
                   projects.ensureLabel(projectId, l, None).map(_.id)
                 )
-                desc = r.description.map(_.trim).filter(_.nonEmpty).map(RichText.fromMarkdown)
+                desc = r.description.map(_.trim).filter(_.nonEmpty).map(toDoc(req, _))
                 parent = r.parentRef.flatMap(keys.get).map(_._1)
                 res <- svc.create(
                   op,
@@ -285,8 +319,7 @@ final class ImportService(projects: ProjectStore,
                 r.comments.map(ImportService.comment).filter(_._3.nonEmpty).traverse { (at, author, body) =>
                   val by = author.flatMap(member)
                   // 作成者がメンバーにいなければ、取り込んだ人の名前で作り、元の作成者を先頭に書く
-                  val head = author.filter(_ => by.isEmpty).fold("")(a => s"*Jira でのコメント（$a）*\n\n")
-                  val doc = RichText.fromMarkdown(head + body)
+                  val doc = withHead(author.filter(_ => by.isEmpty).map(a => s"Jira でのコメント（$a）"), toDoc(req, body))
                   tasks.importComment(
                     id,
                     by.getOrElse(op.userId),
@@ -301,7 +334,9 @@ final class ImportService(projects: ProjectStore,
               fresh = refs.map(_._2).toSet
               rewritten <- relink(projectId, all, fresh)
               links <- link(op, done, all)
-              attached <- attach(op, done, jira, member, zone, w => warnings += w)
+              got <- attach(op, done, jira, member, zone, w => warnings += w)
+              (attached, urls) = got
+              _ <- resolveAttachments(projectId, done.map(_._3).toSet, urls)
               _ <- tasks.setSprints(done.flatMap((row, _, id) => closedFor.get(row).map(id -> _)))
               // 最後に日時を元に戻す（ここまでの書き換えで更新日時が変わらないように）
               _ <- tasks.setImportDates(done.map { (_, r, id) =>
@@ -343,17 +378,20 @@ final class ImportService(projects: ProjectStore,
       ).mapN(_.sum + _.sum)
     }
 
-  /** 添付ファイルを Jira から取って、元の日時で付ける（作成者がメンバーにいなければ、取り込んだ人が付けたことにする）。 */
+  /**
+   * 添付ファイルを Jira から取って、元の日時で付ける（作成者がメンバーにいなければ、取り込んだ人が付けたことにする）。
+   * 付けた数と、タスクごとの添付の名前 → URL を返す（本文の画像・リンクの差し替えに使う）。
+   */
   private def attach(op: Op,
                      done: List[(Int, ImportRow, UUID)],
                      jira: Option[(JiraAuth, Uri)],
                      member: String => Option[UUID],
                      zone: ZoneId,
-                     warn: String => Unit): IO[Int] =
+                     warn: String => Unit): IO[(Int, Map[UUID, Map[String, String]])] =
     jira.filter(_ => files.available) match {
-      case None => IO.pure(0)
+      case None => IO.pure((0, Map.empty))
       case Some((auth, site)) =>
-        done.flatTraverse { (row, r, id) =>
+        done.traverse { (row, r, id) =>
           r.attachments.flatMap(ImportService.attachment).traverse { (at, author, name, url) =>
             fetch.fetch(auth, site, url, name) { up =>
               val key = s"tasks/$id/${UUID.randomUUID()}"
@@ -370,12 +408,12 @@ final class ImportService(projects: ProjectStore,
                 )
               ))
             }.map {
-              case Right(Some(_)) => 1
-              case Right(None) => 0
-              case Left(e) => warn(s"${row}行目: 添付ファイル「$name」: $e"); 0
+              case Right(Some(aid)) => Some(name -> s"/api/attachments/$aid")
+              case Right(None) => None
+              case Left(e) => warn(s"${row}行目: 添付ファイル「$name」: $e"); None
             }
-          }
-        }.map(_.sum)
+          }.map(got => id -> got.flatten.toMap)
+        }.map(xs => (xs.map(_._2.size).sum, xs.toMap))
     }
 
   /** 課題どうしのリンクを張る（両方の課題に書かれた同じリンクは 1 本にする。すでにあるリンクは張らない）。 */

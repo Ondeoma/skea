@@ -13,12 +13,13 @@ import skea.shared.*
 /**
  * 取り込みで、Jira の添付ファイルを取る. 認証は取り込みのたびに受け取り、保存しない.
  * 認証を送るのは、指定した Jira のサイトと同じホスト・スキームの URL だけ（CSV に別のホストの URL があっても送らない）.
- * Jira Cloud の …/secure/attachment/<ID>/<名前> は、REST API（/rest/api/3/attachment/content/<ID>?redirect=false）で取る
- * （そのままの URL は別のホストへ転送されるが、http はリダイレクトを追わないため）.
+ * Jira Cloud の …/secure/attachment/<ID>/<名前>・…/rest/api/3/attachment/content/<ID>（日本語の画面の書き出しはこちら）は、
+ * REST API（/rest/api/3/attachment/content/<ID>?redirect=false）で取る
+ * （redirect=false を付けないと別のホストへ転送され、中身の空の応答になるため）. 中身が空なら取れなかったことにする.
  */
 final class JiraFetch(http: Client[IO], maxBytes: Long) {
 
-  private val AttachmentId = """/secure/attachment/(\d+)(?:/|$)""".r
+  private val AttachmentId = """/(?:secure/attachment|rest/api/[23]/attachment/content)/(\d+)(?:/|$)""".r
 
   /** 認証の確認（サイトの URL が http・https で、トークンがある）. */
   def site(auth: JiraAuth): Either[AppError, Uri] =
@@ -57,6 +58,7 @@ final class JiraFetch(http: Client[IO], maxBytes: Long) {
               resp.body.take(maxBytes + 1).through(Files[IO].writeAll(tmp)).compile.drain *>
                 Files[IO].size(tmp).flatMap { size =>
                   if size > maxBytes then IO.pure(Left(s"大きすぎます（上限 ${math.max(1, maxBytes / 1024 / 1024)}MB）"))
+                  else if size == 0 then IO.pure(Left("中身が空でした"))
                   else {
                     val ct = resp.contentType.map(c => s"${c.mediaType.mainType}/${c.mediaType.subType}")
                       .getOrElse("application/octet-stream")
