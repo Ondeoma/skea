@@ -34,6 +34,7 @@ final class TaskRoutes(tasks: TaskStore,
     case req @ DELETE -> Root / "api" / "tasks" / id => deleteTask(req, id)
     case req @ POST -> Root / "api" / "tasks" / id / "move" => postTaskMove(req, id)
     case req @ POST -> Root / "api" / "tasks" / "bulk" => postTasksBulk(req)
+    case req @ POST -> Root / "api" / "tasks" / "bulk-delete" => postTasksBulkDelete(req)
     case req @ GET -> Root / "api" / "tasks" / id / "history" => getTaskHistory(req, id)
     case req @ POST -> Root / "api" / "tasks" / id / "watch" => postTaskWatch(req, id)
     case req @ DELETE -> Root / "api" / "tasks" / id / "watch" => deleteTaskWatch(req, id)
@@ -153,7 +154,17 @@ final class TaskRoutes(tasks: TaskStore,
     authed(req)(s =>
       body[BulkUpdateReq](req)(r =>
         if r.taskIds.size > 500 then err(ErrorCode.TaskBulkTooMany)
-        else respond(svc.bulk(Op(s), r.taskIds, r.patch))(n => Ok(Json.obj("updated" -> n.asJson)))
+        else if r.taskIds.isEmpty then err(ErrorCode.TaskBulkEmpty)
+        else respond(svc.bulk(Op(s), r.taskIds, r.patch, r.addLabelIds, r.removeLabelIds))(n => Ok(Json.obj("updated" -> n.asJson)))
+      )
+    )
+
+  private def postTasksBulkDelete(req: Request[IO]): IO[Response[IO]] =
+    authed(req)(s =>
+      body[BulkDeleteReq](req)(r =>
+        if r.taskIds.size > 500 then err(ErrorCode.TaskBulkTooMany)
+        else if r.taskIds.isEmpty then err(ErrorCode.TaskBulkEmpty)
+        else respond(svc.bulkDelete(Op(s), r.taskIds))(n => Ok(Json.obj("deleted" -> n.asJson)))
       )
     )
 

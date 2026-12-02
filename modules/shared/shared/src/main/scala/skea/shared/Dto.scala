@@ -551,7 +551,18 @@ final case class MoveTaskReq(statusId: Option[UUID],
                              afterId: Option[UUID],
                              beforeId: Option[UUID]) derives Encoder.AsObject, Decoder
 
-final case class BulkUpdateReq(taskIds: List[UUID], patch: Json) derives Encoder.AsObject, Decoder
+/** 一括更新. patch は全タスクに同じ変更（TaskPatch）. addLabelIds・removeLabelIds は、各タスクのラベルに足す・外す（ほかのラベルは残す） */
+final case class BulkUpdateReq(taskIds: List[UUID],
+                               patch: Json = Json.obj(),
+                               addLabelIds: List[UUID] = Nil,
+                               removeLabelIds: List[UUID] = Nil) derives Encoder.AsObject
+object BulkUpdateReq {
+  private given Configuration = Configuration.default.withDefaults
+  given Decoder[BulkUpdateReq] = ConfiguredDecoder.derived[BulkUpdateReq]
+}
+
+/** 一括削除（子タスクも消える. 1 件ずつ消すときと同じ） */
+final case class BulkDeleteReq(taskIds: List[UUID]) derives Encoder.AsObject, Decoder
 
 final case class BoardDto(sprint: Option[SprintDto], tasks: List[TaskDto]) derives Encoder.AsObject, Decoder
 final case class BacklogDto(sprints: List[SprintDto], tasks: List[TaskDto]) derives Encoder.AsObject, Decoder

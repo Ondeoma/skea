@@ -76,7 +76,8 @@ object ApiCatalog {
       "/api/tasks/{taskId}/move",
       "カンバン・バックログでの移動 {statusId?, sprintId?, toBacklog?, afterId?, beforeId?}"
     ),
-    Endpoint("POST", "/api/tasks/bulk", "一括更新 {taskIds, patch}"),
+    Endpoint("POST", "/api/tasks/bulk", "一括更新 {taskIds, patch, addLabelIds?, removeLabelIds?}"),
+    Endpoint("POST", "/api/tasks/bulk-delete", "一括削除 {taskIds}（子タスクも消える）"),
     Endpoint("GET", "/api/tasks/{taskId}/history", "変更履歴"),
     Endpoint("POST", "/api/tasks/{taskId}/watch", "ウォッチする（DELETE で解除）"),
     Endpoint("POST", "/api/tasks/{taskId}/watchers", "ウォッチャーを追加 {userId}"),

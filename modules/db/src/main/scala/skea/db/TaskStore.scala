@@ -514,6 +514,10 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   )
 
   /** 論理削除する（子孫も一緒に）。削除したタスクの ID を返す。 */
+  /** タスクのラベル（一括でラベルを足す・外すとき） */
+  def labelIdsOf(id: UUID): IO[List[UUID]] =
+    tx(sql"select label_id from task_label where task_id = $id".query[UUID].to[List])
+
   def delete(id: UUID): IO[List[UUID]] = tx(
     descendantIdsC(id).flatMap { ds =>
       val all = id :: ds

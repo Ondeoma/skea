@@ -134,8 +134,8 @@ def removeSaved(s: State, f: SavedFilterDto): Unit = Toasts.report(Api.delete(s"
 def toggle(s: State, id: UUID, on: Boolean): Unit = s.selected := (if (on) s.selected.v + id else s.selected.v - id)
 def toggleAll(s: State, on: Boolean): Unit = s.selected := (if (on) s.result.v.toList.flatMap(_.hits.map(_.task.id)).toSet else Set.empty)
 
-def bulk(s: State, props: Props, patch: Json): Unit =
-  Toasts.report(Api.post[Json]("/api/tasks/bulk", BulkUpdateReq(s.selected.v.toList, patch).asJson)) { r =>
+def bulk(s: State, props: Props, patch: Json, add: List[UUID] = Nil, remove: List[UUID] = Nil): Unit =
+  Toasts.report(Api.post[Json]("/api/tasks/bulk", BulkUpdateReq(s.selected.v.toList, patch, add, remove).asJson)) { r =>
     Toasts.show(s"${r.hcursor.get[Int]("updated").getOrElse(0)} 件を更新しました")
     Store.changed()
     run(s, props)
@@ -162,6 +162,32 @@ def bulkAssignee(s: State, props: Props): Unit = if (s.bulkAssignee.v.nonEmpty) 
   bulk(s, props, Json.obj("assigneeId" -> (if (s.bulkAssignee.v == "none") Json.Null else Json.fromString(s.bulkAssignee.v))))
   s.bulkAssignee := ""
 }
+
+/** 一括編集の選んだ値を当てる（key: 更新のキー. "none" は空にする） */
+def bulkSet(s: State, props: Props, key: String, v: String): Unit =
+  if (v.nonEmpty) bulk(s, props, Json.obj(key -> (if (v == "none") Json.Null else Json.fromString(v))))
+
+def bulkLabel(s: State, props: Props, v: String, add: Boolean): Unit = if (v.nonEmpty) {
+  val id = UUID.fromString(v)
+  if (add) bulk(s, props, Json.obj(), add = List(id)) else bulk(s, props, Json.obj(), remove = List(id))
+}
+
+/** 選んだタスクをまとめて削除する（確かめてから. 子タスクも消える） */
+def bulkDelete(s: State, props: Props): Unit = {
+  val n = s.selected.v.size
+  Dialog.confirm(s"選んだ $n 件のタスクを削除しますか？（子タスクも一緒に消えます。元に戻せません）") {
+    Toasts.report(Api.post[Json]("/api/tasks/bulk-delete", BulkDeleteReq(s.selected.v.toList).asJson)) { r =>
+      Toasts.show(s"${r.hcursor.get[Int]("deleted").getOrElse(0)} 件を削除しました")
+      Store.changed()
+      run(s, props)
+    }
+  }
+}
+
+val priorityOpts = Priority.all.map(p => Opt(p, Priority.label(p)))
+val typeOpts = TaskType.all.map(t => Opt(t, TaskType.label(t)))
+def sprintOpts = Store.meta.mapC(_.map(m => Opt("none", "バックログ") :: m.sprints.filter(_.state != "closed").map(x => Opt(x.id.toString, x.name))).getOrElse(Nil))
+def labelOpts = Store.meta.mapC(_.map(_.labels.map(l => Opt(l.id.toString, l.name))).getOrElse(Nil))
 
 /** 表示中の結果を CSV（Excel で開けるよう BOM 付き）で保存する. */
 def csv(s: State): Unit = {
@@ -351,6 +377,17 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
         :onChange="v => { s.bulkStatus := v; bulkStatus(s, props) }" />
       <Combo :live='Some(members.mapC(us => Opt("none", "未割り当て") :: Opts.users(us)))' :keep="false" :small="true" placeholder="担当者を変更…"
         :onChange="v => { s.bulkAssignee := v; bulkAssignee(s, props) }" />
+      <Combo :options="priorityOpts" :keep="false" :small="true" placeholder="優先度を変更…" :onChange='v => bulkSet(s, props, "priority", v)' />
+      <Combo :options="typeOpts" :keep="false" :small="true" placeholder="種類を変更…" :onChange='v => bulkSet(s, props, "taskType", v)' />
+      <template v-if="props.projectKey.isDefined">
+        <Combo :live="Some(sprintOpts)" :keep="false" :small="true" placeholder="スプリントを変更…" :onChange='v => bulkSet(s, props, "sprintId", v)' />
+        <Combo :live="Some(labelOpts)" :keep="false" :small="true" placeholder="ラベルを足す…" :onChange="v => bulkLabel(s, props, v, true)" />
+        <Combo :live="Some(labelOpts)" :keep="false" :small="true" placeholder="ラベルを外す…" :onChange="v => bulkLabel(s, props, v, false)" />
+      </template>
+      <label class="small bulk-due">期日: <input type="date" data-testid="bulk-due" @change='bulkSet(s, props, "dueDate", Dom.value(event))'></label>
+      <button class="small ghost" @click='bulkSet(s, props, "dueDate", "none")'>期日を空に</button>
+      <span class="grow"></span>
+      <button class="small danger" data-testid="bulk-delete" @click="bulkDelete(s, props)">🗑 削除</button>
     </div>
     <p class="muted small">{{ total(s) }} {{ s.loading.mapC(l => if (l) "検索中…" else "") }}</p>
     <div class="row view-row small">
@@ -430,7 +467,8 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
 .chips-row { margin-bottom: .5rem; }
 .saved { margin-bottom: .5rem; gap: .3rem; }
 .saved-item { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 0 .2rem 0 .6rem; }
-.bulk { background: var(--accent-weak); border-radius: 8px; padding: .4rem .6rem; margin-bottom: .5rem; }
+.bulk { background: var(--accent-weak); border-radius: 8px; padding: .4rem .6rem; margin-bottom: .5rem; flex-wrap: wrap; gap: .4rem; }
+.bulk-due input { font: inherit; }
 .view-row { margin: .2rem 0 .5rem; gap: .6rem; }
 .cols-wrap { position: relative; }
 .cols-menu { position: absolute; top: 2rem; left: 0; z-index: 50; background: var(--surface); border: 1px solid var(--line); border-radius: 9px;

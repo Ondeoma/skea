@@ -480,15 +480,35 @@ final class TaskService(tasks: TaskStore,
 
   // ---------------------------------------------------------------- 一括
 
-  def bulk(op: Op, ids: List[UUID], patch: Json): Res[Int] =
+  /**
+   * 一括更新（編集できるタスクだけ. 更新した数を返す）. add・remove はラベルを足す・外す（タスクごとに今のラベルに対して）.
+   * patch に labelIds があれば、それを先に当てる.
+   */
+  def bulk(op: Op, ids: List[UUID], patch: Json, add: List[UUID] = Nil, remove: List[UUID] = Nil): Res[Int] =
     parsePatch(patch) match {
       case Left(f) => IO.pure(Left(f))
       case Right(ch) =>
         ids.distinct.traverse { id =>
           access.task(op.s, id.toString, Role.Edit).flatMap {
             case Left(_) => IO.pure(0)
-            case Right((t, _)) => update(op, t, ch.copy(expectedVersion = None)).map(_.fold(_ => 0, _ => 1))
+            case Right((t, _)) =>
+              val labels =
+                if add.isEmpty && remove.isEmpty then IO.pure(ch.labelIds)
+                else ch.labelIds.fold(tasks.labelIdsOf(t.id))(IO.pure).map(cur => Some((cur ++ add).distinct.filterNot(remove.contains)))
+              labels.flatMap { ls =>
+                val c = ch.copy(expectedVersion = None, labelIds = ls)
+                if c.isEmpty then IO.pure(0) else update(op, t, c).map(_.fold(_ => 0, _ => 1))
+              }
           }
         }.map(n => Right(n.sum))
     }
+
+  /** 一括削除（編集できるタスクだけ. 子タスクも消える. 消した数（選んだタスクのうち）を返す）. */
+  def bulkDelete(op: Op, ids: List[UUID]): Res[Int] =
+    ids.distinct.traverse { id =>
+      access.task(op.s, id.toString, Role.Edit).flatMap {
+        case Left(_) => IO.pure(0)
+        case Right((t, _)) => delete(op, t).map(_.fold(_ => 0, _ => 1))
+      }
+    }.map(n => Right(n.sum))
 }
