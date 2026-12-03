@@ -50,7 +50,7 @@ case class State(rules: RV[List[RuleDto]] = RV(Nil),
                  condRows: RV[List[(String, String, String)]] = RV(Nil),
                  condComplex: RV[Boolean] = RV(false),
                  sel: RV[String] = RV("trigger"),
-                 adding: RV[Option[Int]] = RV(None),
+                 adding: RV[Option[String]] = RV(None),
                  jsonMode: RV[Boolean] = RV(false))
 
 def initState() = State()
@@ -296,9 +296,8 @@ val actionSpecs: List[(String, String, String, List[Field])] = List(
   ("web_request", "Web リクエストを送る", "🌐", List(Field("method", "メソッド", "method"), Field("url", "URL", "text"), Field("headers", "ヘッダー（JSON）", "json"),
     Field("body", "本文（JSON か文字）", "json"), Field("saveAs", "結果を入れる変数", "text", "例: res → {{res.status}}・{{res.body.xxx}}"))),
   ("set_var", "変数を決める", "📦", List(Field("name", "変数の名前", "text"), Field("value", "値", "text"))),
-  ("if", "条件で分ける", "⑂", List(Field("condition", "条件（JSON）", "json"), Field("then", "当てはまるとき（アクションの JSON の配列）", "json"),
-    Field("else", "当てはまらないとき（アクションの JSON の配列）", "json"))),
-  ("for_each", "関連するタスクごとに", "🔁", List(Field("target", "対象", "foreach"), Field("actions", "アクション（JSON の配列）", "json"))),
+  ("if", "条件で分ける（If / Else）", "⑂", Nil),
+  ("for_each", "関連するタスクごとに繰り返す", "🔁", List(Field("target", "対象", "foreach"))),
   ("log", "ログに残す", "📝", List(Field("message", "メッセージ", "text")))
 )
 def specOf(t: String) = actionSpecs.find(_._1 == t)
@@ -341,8 +340,23 @@ def clearLabelFor(kind: String): String = kind match {
   case _ => "（選ぶ）"
 }
 
-def selIdx(s: State): Option[Int] = Option(s.sel.v).filter(_.startsWith("a")).flatMap(_.drop(1).toIntOption)
-def selStep(s: State): Option[Json] = selIdx(s).flatMap(s.steps.v.lift)
+/** 選んでいるアクションの位置（sel = "a:0"・"a:0/then/1" のような、配列の番号と枝の名前の並び） */
+def selPath(s: State): Option[List[String]] = Option(s.sel.v).filter(_.startsWith("a:")).map(_.drop(2).split("/").toList)
+private def branchOf(j: Json, br: String): List[Json] = j.hcursor.downField(br).focus.flatMap(_.asArray).map(_.toList).getOrElse(Nil)
+private def stepAt(list: List[Json], path: List[String]): Option[Json] = path match {
+  case List(i) => i.toIntOption.flatMap(list.lift)
+  case i :: br :: rest => i.toIntOption.flatMap(list.lift).flatMap(j => stepAt(branchOf(j, br), rest))
+  case _ => None
+}
+/** 入れ物（cont: Nil は一番上、"0" :: "then" :: … は枝の中）の配列を f で変える */
+private def mapList(list: List[Json], cont: List[String], f: List[Json] => List[Json]): List[Json] = cont match {
+  case i :: br :: rest =>
+    list.zipWithIndex.map((j, n) => if (i.toIntOption.contains(n)) j.mapObject(_.add(br, Json.fromValues(mapList(branchOf(j, br), rest, f)))) else j)
+  case _ => f(list)
+}
+private def contOf(path: String): List[String] = if (path.isEmpty) Nil else path.split("/").toList
+def selStep(s: State): Option[Json] = selPath(s).flatMap(stepAt(s.steps.v, _))
+def isIfSel(s: State) = computed { selStep(s).exists(_.hcursor.get[String]("type").contains("if")) }
 def fieldsOf(s: State) = computed { selStep(s).flatMap(j => specOf(j.hcursor.get[String]("type").getOrElse(""))).map(_._4).getOrElse(Nil) }
 def selTitle(s: State) = computed { selStep(s).map(stepTitle).getOrElse("") }
 
@@ -361,7 +375,7 @@ def stepShows(s: State, f: Field) = computed {
 }
 
 private def updateSel(s: State)(f: io.circe.JsonObject => io.circe.JsonObject): Unit =
-  selIdx(s).foreach(i => s.steps := s.steps.v.zipWithIndex.map((j, n) => if (n == i) j.mapObject(f) else j))
+  selPath(s).foreach(p => s.steps := mapList(s.steps.v, p.init, _.zipWithIndex.map((j, n) => if (p.last.toIntOption.contains(n)) j.mapObject(f) else j)))
 def setStep(s: State, k: String, v: String): Unit = updateSel(s)(o => if (v.isEmpty) o.remove(k) else o.add(k, v.asJson))
 def appendStep(s: State, k: String, v: String): Unit = if (v.nonEmpty) setStep(s, k, stepStr(s, k) + v)
 /** JSON の欄（読めなければ、本文だけは文字として残す） */
@@ -394,41 +408,68 @@ def stepSummary(j: Json): String = {
     case "notify" => g("message").toList
     case "web_request" => List(g("method").getOrElse("POST") + " " + g("url").getOrElse(""))
     case "set_var" => List(g("name").getOrElse("") + " = " + g("value").getOrElse(""))
-    case "for_each" => g("target").toList
+    case "for_each" => g("target").map(t => optsFor("foreach").v.find(_.value == t).map(_.label).getOrElse(t)).toList
+    case "if" => List(c.downField("condition").focus.flatMap(condRowsOf).fold("（JSON の条件）")((m, rs) => if (rs.isEmpty) "（条件なし）" else condText(m, rs)))
     case "log" => g("message").toList
     case _ => Nil
   }
   parts.mkString(" ・ ").take(120)
 }
 
-def stepsIndexed(s: State) = computed { s.steps.v.zipWithIndex }
+/** 流れの表示の 1 行（kind: step・branch（枝の見出し）・add（足すボタン））. path は step なら位置、branch・add なら入れ物 */
+case class FlowRow(kind: String, depth: Int, path: String, json: Json, label: String)
+private def flowOf(list: List[Json], cont: List[String], depth: Int): List[FlowRow] =
+  list.zipWithIndex.flatMap { (j, i) =>
+    val p = cont :+ i.toString
+    def branch(br: String, label: String) = {
+      val c = (p :+ br).mkString("/")
+      FlowRow("branch", depth + 1, c, Json.Null, label) :: (flowOf(branchOf(j, br), p :+ br, depth + 1) :+ FlowRow("add", depth + 1, c, Json.Null, ""))
+    }
+    FlowRow("step", depth, p.mkString("/"), j, "") :: (j.hcursor.get[String]("type").getOrElse("") match {
+      case "if" => branch("then", "IF 当てはまるとき") ++ branch("else", "ELSE それ以外のとき")
+      case "for_each" => branch("actions", "繰り返し（対象のタスクごとに）")
+      case _ => Nil
+    })
+  }
+def flowRows(s: State) = computed { flowOf(s.steps.v, Nil, 0) :+ FlowRow("add", 0, "", Json.Null, "") }
+def rowStyle(r: FlowRow): String = s"margin-left: ${r.depth * 1.8}rem"
+def lineStyle(r: FlowRow): String = s"margin-left: ${r.depth * 1.8 + 1.6}rem"
 def cardCls(s: State, key: String): String = if (s.sel.v == key) "card on" else "card"
+def stepCls(s: State, r: FlowRow): String = cardCls(s, "a:" + r.path) + (if (r.json.hcursor.get[String]("type").contains("if")) " branchy" else "")
+def isAdding(s: State, cont: String) = s.adding.mapC(_.contains(cont))
 
-def startAdd(s: State, at: Int): Unit = s.adding := (if (s.adding.v.contains(at)) None else Some(at))
+def startAdd(s: State, cont: String): Unit = s.adding := (if (s.adding.v.contains(cont)) None else Some(cont))
 def addStep(s: State, t: String): Unit = if (t.nonEmpty) {
-  val at = s.adding.v.getOrElse(s.steps.v.size)
+  val cont = contOf(s.adding.v.getOrElse(""))
   val base = Json.obj("type" -> t.asJson).deepMerge(t match {
     case "comment" => Json.obj("text" -> "".asJson)
     case "web_request" => Json.obj("method" -> "POST".asJson)
     case "notify" => Json.obj("users" -> "assignee".asJson)
     case "for_each" => Json.obj("target" -> "subtasks".asJson, "actions" -> Json.arr())
-    case "if" => Json.obj("condition" -> Json.obj("field" -> "task.status.name".asJson, "op" -> "eq".asJson, "value" -> "".asJson), "then" -> Json.arr(), "else" -> Json.arr())
+    case "if" => Json.obj("condition" -> Json.obj("all" -> Json.arr(Json.obj("field" -> "task.reporter.name".asJson, "op" -> "empty".asJson))),
+      "then" -> Json.arr(), "else" -> Json.arr())
     case _ => Json.obj()
   })
-  val (a, b) = s.steps.v.splitAt(at)
-  s.steps := a ++ (base :: b)
+  var at = 0
+  s.steps := mapList(s.steps.v, cont, l => { at = l.size; l :+ base })
   s.adding := None
-  s.sel := s"a$at"
+  s.sel := "a:" + (cont :+ at.toString).mkString("/")
 }
-def moveStep(s: State, i: Int, d: Int): Unit = {
-  val j = i + d
-  if (j >= 0 && j < s.steps.v.size) {
-    val v = s.steps.v.toVector
-    s.steps := v.updated(i, v(j)).updated(j, v(i)).toList
-    s.sel := s"a$j"
-  }
+def moveStep(s: State, path: String, d: Int): Unit = {
+  val p = contOf(path)
+  val i = p.last.toInt
+  var moved = false
+  s.steps := mapList(s.steps.v, p.init, l => {
+    val j = i + d
+    if (j >= 0 && j < l.size) { moved = true; val v = l.toVector; v.updated(i, v(j)).updated(j, v(i)).toList } else l
+  })
+  if (moved) s.sel := "a:" + (p.init :+ (i + d).toString).mkString("/")
 }
-def removeStep(s: State, i: Int): Unit = { s.steps := s.steps.v.patch(i, Nil, 1); s.sel := "trigger" }
+def removeStep(s: State, path: String): Unit = {
+  val p = contOf(path)
+  s.steps := mapList(s.steps.v, p.init, _.patch(p.last.toInt, Nil, 1))
+  s.sel := "trigger"
+}
 
 // ---- 条件（行: 項目・比較・値. 入れ子などの複雑な条件は JSON で）
 
@@ -446,12 +487,48 @@ def condIndexed(s: State) = computed { s.condRows.v.zipWithIndex }
 def setRow(s: State, i: Int, f: ((String, String, String)) => (String, String, String)): Unit =
   s.condRows := s.condRows.v.zipWithIndex.map((r, n) => if (n == i) f(r) else r)
 def rowShows(s: State, i: Int, which: Int) = computed { s.condRows.v.lift(i).map(r => if (which == 0) r._1 else r._2).getOrElse("") }
+/** 条件の行を文にする（「ステータス が「完了」と等しい かつ …」） */
+def condText(mode: String, rows: List[(String, String, String)]): String =
+  rows.map((f, o, v) => condFields.find(_._1 == f).map(_._2).getOrElse(f.stripPrefix("task.fields.")) + " " +
+    condOps.find(_._1 == o).map(_._2).getOrElse(o).replace("次", if (noValue(o)) "" else s"「$v」")).mkString(if (mode == "any") " または " else " かつ ")
 def condSummary(s: State) = computed {
   if (s.condComplex.v) "（JSON の条件）"
   else if (s.condRows.v.isEmpty) "条件なし（いつも実行）"
-  else s.condRows.v.map((f, o, v) => condFields.find(_._1 == f).map(_._2).getOrElse(f.stripPrefix("task.fields.")) + " " +
-    condOps.find(_._1 == o).map(_._2).getOrElse(o).replace("次", if (noValue(o)) "" else s"「$v」")).mkString(if (s.condMode.v == "any") " または " else " かつ ")
+  else condText(s.condMode.v, s.condRows.v)
 }
+
+/** 条件の JSON を「すべて／どれか」と行にする（入れ子などで表せなければ None. null は条件なし） */
+def condRowsOf(j: Json): Option[(String, List[(String, String, String)])] = {
+  def row(x: Json): Option[(String, String, String)] = {
+    val c = x.hcursor
+    c.get[String]("field").toOption.map(f => (f, c.get[String]("op").getOrElse("eq"),
+      c.downField("value").focus.map(v => v.asString.getOrElse(v.noSpaces)).getOrElse("")))
+  }
+  val c = j.hcursor
+  if (j.isNull) Some(("all", Nil))
+  else List("all", "any").flatMap(k => c.downField(k).focus.flatMap(_.asArray).map(k -> _.toList)).headOption match {
+    case Some((k, xs)) => if (xs.forall(row(_).isDefined)) Some((k, xs.flatMap(row))) else None
+    case None => if (c.downField("not").succeeded) None else row(j).map(r => ("all", List(r)))
+  }
+}
+def rowsCond(mode: String, rows: List[(String, String, String)]): Json = Json.obj(mode -> Json.fromValues(rows.filter(_._1.nonEmpty).map(rowJson)))
+
+// ---- 分岐（If）の条件の欄（選んでいる分岐のアクションの condition を直す）
+private def ifCond(s: State) = selStep(s).flatMap(_.hcursor.downField("condition").focus).flatMap(condRowsOf)
+def ifComplex(s: State) = computed { selStep(s).exists(j => j.hcursor.downField("condition").focus.exists(condRowsOf(_).isEmpty)) }
+def ifMode(s: State) = computed { ifCond(s).map(_._1).getOrElse("all") }
+def ifRows(s: State) = computed { ifCond(s).map(_._2.zipWithIndex).getOrElse(Nil) }
+private def setIf(s: State, f: (String, List[(String, String, String)]) => (String, List[(String, String, String)])): Unit = {
+  val (m, rs) = f.tupled(ifCond(s).getOrElse(("all", Nil)))
+  updateSel(s)(_.add("condition", rowsCond(m, rs)))
+}
+def setIfMode(s: State, m: String): Unit = setIf(s, (_, rs) => (m, rs))
+def addIfRow(s: State): Unit = setIf(s, (m, rs) => (m, rs :+ (("task.status.name", "eq", ""))))
+def removeIfRow(s: State, i: Int): Unit = setIf(s, (m, rs) => (m, rs.patch(i, Nil, 1)))
+def setIfRow(s: State, i: Int, f: ((String, String, String)) => (String, String, String)): Unit =
+  setIf(s, (m, rs) => (m, rs.zipWithIndex.map((r, n) => if (n == i) f(r) else r)))
+def ifRowShows(s: State, i: Int, which: Int) = computed { ifCond(s).flatMap(_._2.lift(i)).map(r => if (which == 0) r._1 else r._2).getOrElse("") }
+def ifModeCls(s: State, m: String) = computed { if (ifMode(s).v == m) "chip on" else "chip" }
 
 private def rowJson(r: (String, String, String)): Json =
   Json.obj("field" -> r._1.asJson, "op" -> r._2.asJson).deepMerge(if (noValue(r._2)) Json.obj() else Json.obj("value" -> r._3.asJson))
@@ -474,22 +551,9 @@ def fromText(s: State): Boolean = {
   val acts = parse(s.actions.v).toOption.flatMap(_.asArray).map(_.toList)
   acts.foreach(s.steps := _)
   val cond = if (s.condition.v.trim.isEmpty) Some(Json.Null) else parse(s.condition.v).toOption
-  def row(j: Json): Option[(String, String, String)] = {
-    val c = j.hcursor
-    c.get[String]("field").toOption.map(f => (f, c.get[String]("op").getOrElse("eq"),
-      c.downField("value").focus.map(v => v.asString.getOrElse(v.noSpaces)).getOrElse("")))
-  }
-  cond match {
-    case Some(j) if j.isNull => s.condRows := Nil; s.condComplex := false; s.condMode := "all"
-    case Some(j) =>
-      val c = j.hcursor
-      val listed = List("all", "any").flatMap(k => c.downField(k).focus.flatMap(_.asArray).map(k -> _.toList)).headOption
-      listed match {
-        case Some((k, xs)) if xs.forall(row(_).isDefined) => s.condMode := k; s.condRows := xs.flatMap(row); s.condComplex := false
-        case None if row(j).isDefined && !c.downField("not").succeeded => s.condMode := "all"; s.condRows := row(j).toList; s.condComplex := false
-        case _ => s.condComplex := true
-      }
-    case None => s.condComplex := true
+  cond.map(condRowsOf) match {
+    case Some(Some((m, rs))) => s.condMode := m; s.condRows := rs; s.condComplex := false
+    case _ => s.condComplex := true
   }
   acts.isDefined && cond.isDefined
 }
@@ -587,22 +651,30 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
                 <div class="grow"><div class="ttl">条件</div><div class="sub">{{ condSummary(s) }}</div></div>
               </div>
               <div class="line"></div>
-              <template v-for="x in stepsIndexed(s)" :key="x._2">
-                <div :class='cardCls(s, "a" + x._2)' data-testid="card-step" @click='s.sel := "a" + x._2'>
-                  <span class="ico">{{ stepIcon(x._1) }}</span>
-                  <div class="grow"><div class="ttl">{{ stepTitle(x._1) }}</div><div class="sub">{{ stepSummary(x._1) }}</div></div>
-                  <div class="ops">
-                    <button type="button" class="ghost small" title="上へ" @click.stop="moveStep(s, x._2, -1)">↑</button>
-                    <button type="button" class="ghost small" title="下へ" @click.stop="moveStep(s, x._2, 1)">↓</button>
-                    <button type="button" class="ghost small" title="削除" @click.stop="removeStep(s, x._2)">✕</button>
+              <template v-for="r in flowRows(s)" :key='r.kind + ":" + r.path'>
+                <template v-if='r.kind == "step"'>
+                  <div :class="stepCls(s, r)" :style="rowStyle(r)" data-testid="card-step" @click='s.sel := "a:" + r.path'>
+                    <span class="ico">{{ stepIcon(r.json) }}</span>
+                    <div class="grow"><div class="ttl">{{ stepTitle(r.json) }}</div><div class="sub">{{ stepSummary(r.json) }}</div></div>
+                    <div class="ops">
+                      <button type="button" class="ghost small" title="上へ" @click.stop="moveStep(s, r.path, -1)">↑</button>
+                      <button type="button" class="ghost small" title="下へ" @click.stop="moveStep(s, r.path, 1)">↓</button>
+                      <button type="button" class="ghost small" title="削除" @click.stop="removeStep(s, r.path)">✕</button>
+                    </div>
                   </div>
-                </div>
-                <div class="line"></div>
+                  <div class="line" :style="lineStyle(r)"></div>
+                </template>
+                <div v-if='r.kind == "branch"' class="branch" :style="rowStyle(r)"><span class="pill">{{ r.label }}</span></div>
+                <template v-if='r.kind == "add"'>
+                  <div class="addrow" :style="rowStyle(r)">
+                    <button type="button" class="add" data-testid="add-step" :title='if (r.depth == 0) "アクションを足す" else "この枝にアクションを足す"' @click="startAdd(s, r.path)">{{ if (r.depth == 0) "＋ アクションを足す" else "＋" }}</button>
+                    <div v-if="isAdding(s, r.path)" class="picker">
+                      <Combo :options="actionTypeOpts" :keep="false" placeholder="アクションを選ぶ…" :onChange="v => addStep(s, v)" />
+                    </div>
+                  </div>
+                  <div v-if="r.depth > 0" class="line" :style="lineStyle(r)"></div>
+                </template>
               </template>
-              <button type="button" class="add" data-testid="add-step" title="アクションを足す" @click="startAdd(s, s.steps.v.size)">＋ アクションを足す</button>
-              <div v-if="s.adding.mapC(_.isDefined)" class="picker">
-                <Combo :options="actionTypeOpts" :keep="false" placeholder="アクションを選ぶ…" :onChange="v => addStep(s, v)" />
-              </div>
             </div>
 
             <div class="side panel">
@@ -673,8 +745,27 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
                 </template>
               </template>
 
-              <template v-if='s.sel.mapC(_.startsWith("a"))'>
+              <template v-if='s.sel.mapC(_.startsWith("a:"))'>
                 <h3>{{ selTitle(s) }}</h3>
+                <template v-if="isIfSel(s)">
+                  <p class="muted small">条件に当てはまれば「IF」の枝のアクションを、当てはまらなければ「ELSE」の枝のアクションを実行します。枝の中の「＋」でアクションを足します。</p>
+                  <template v-if="ifComplex(s).mapC(!_)">
+                    <span class="small">次の場合に IF の枝を実行…</span>
+                    <div class="row">
+                      <button type="button" :class='ifModeCls(s, "all")' data-testid="if-all" @click='setIfMode(s, "all")'>すべての条件が一致する</button>
+                      <button type="button" :class='ifModeCls(s, "any")' data-testid="if-any" @click='setIfMode(s, "any")'>少なくとも 1 つの条件が一致する</button>
+                    </div>
+                    <div v-for="x in ifRows(s)" :key="x._2" class="cond-row" data-testid="if-row">
+                      <Combo :live="Some(condFieldOpts)" :shows="Some(ifRowShows(s, x._2, 0))" :small="true" placeholder="項目" :onChange="v => setIfRow(s, x._2, y => (v, y._2, y._3))" />
+                      <Combo :options="Opt.of(condOps)" :shows="Some(ifRowShows(s, x._2, 1))" :small="true" :onChange="v => setIfRow(s, x._2, y => (y._1, v, y._3))" />
+                      <input v-if="noValue(x._1._2) == false" type="text" class="small grow" :value="x._1._3" placeholder="値（スマート値も可）" @change="setIfRow(s, x._2, y => (y._1, y._2, Dom.value(event)))">
+                      <button type="button" class="ghost small" title="削除" @click="removeIfRow(s, x._2)">✕</button>
+                    </div>
+                    <button type="button" class="small" data-testid="add-if-row" @click="addIfRow(s)">＋ 条件を足す</button>
+                  </template>
+                  <label v-if="ifComplex(s)" class="field"><span>条件（JSON）</span>
+                    <textarea class="code small-code" :value='stepJsonText(s, "condition")' @change='setStepJson(s, "condition", Dom.value(event))'></textarea></label>
+                </template>
                 <div v-for="f in fieldsOf(s)" :key="f.key" class="field">
                   <span>{{ f.label }}</span>
                   <div v-if='f.kind == "text"' class="textrow">
@@ -799,6 +890,12 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
 .card .ops { display: flex; gap: 2px; opacity: .5; }
 .card:hover .ops, .card.on .ops { opacity: 1; }
 .line { width: 2px; height: 14px; background: var(--line); margin-left: 1.6rem; }
+.branch { display: flex; align-items: center; gap: .4rem; padding: .1rem 0 .3rem 1.2rem; border-left: 2px solid var(--line); margin-top: .1rem; }
+.pill { font-size: .72rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--hover, #eef2f7); color: var(--muted); letter-spacing: .02em; }
+.addrow { display: flex; flex-direction: column; align-items: flex-start; }
+.card.branchy .ico { background: #fff4d6; }
+.chip { border-radius: 8px; }
+.chip.on { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
 .add { align-self: flex-start; border-style: dashed; }
 .picker { margin-top: .4rem; }
 .side { display: flex; flex-direction: column; gap: .5rem; position: sticky; top: 0; }
