@@ -49,6 +49,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
       postSchedulePreview(req, pid)
     case req @ PUT -> Root / "api" / "automations" / UuidVar(id) => putAutomation(req, id)
     case req @ DELETE -> Root / "api" / "automations" / UuidVar(id) => deleteAutomation(req, id)
+    case req @ POST -> Root / "api" / "automations" / UuidVar(id) / "run" => postAutomationRun(req, id)
     case req @ POST -> Root / "hooks" / "automation" / token => postHooksAutomation(req, token)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "repos" => getProjectRepos(req, pid)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "repos" => postProjectRepos(req, pid)
@@ -363,6 +364,14 @@ final class IntegrationRoutes(integ: IntegrationStore,
   private def deleteAutomation(req: Request[IO], id: UUID): IO[Response[IO]] =
     withItem(req, integ.rule(id), "ルール")(_.projectId)((s, r) =>
       integ.deleteRule(id) *> audit(s, "automation.delete", r.projectId) *> NoContent()
+    )
+
+  /** 定期トリガーのルールを今すぐ 1 回動かす（試すため）. */
+  private def postAutomationRun(req: Request[IO], id: UUID): IO[Response[IO]] =
+    withItem(req, integ.rule(id), "ルール")(_.projectId)((s, r) =>
+      respond(automation.runNow(Op(s), id, r.projectId))(n =>
+        audit(s, "automation.run_now", r.projectId, Json.obj("name" -> r.name.asJson)) *> Accepted(Json.obj("queued" -> n.asJson))
+      )
     )
 
   private def postHooksAutomation(req: Request[IO], token: String): IO[Response[IO]] =

@@ -73,8 +73,27 @@ abstract class ApiDbSuite extends CatsEffectSuite {
       new JobLock(xa, "test"),
       apiCfg
     )
+    // 自動化・Webhook・リポジトリ連携（外部への送信はしない）
+    private val noHttp = Client.fromHttpApp(HttpApp.notFound[IO])
+    private val box = skea.auth.SecretBox("test-secret-0123456789")
+    private val stuiCh = new StuiChannels(new sbirds.links.IntegrationTokenStore(xa), noHttp, box, apiCfg)
+    private val integration = new IntegrationRoutes(
+      integ,
+      projects,
+      users,
+      activity,
+      new WebhookService(integ, noHttp, apiCfg, stuiCh),
+      stuiCh,
+      engine,
+      new ScmService(integ, tasks, projects, hub, new skea.integrations.ScmApi(noHttp), box, new JobLock(xa, "test-scm")),
+      box,
+      sess,
+      access,
+      apiCfg
+    )
     val rest: HttpRoutes[IO] =
       new ProjectRoutes(projects, tasks, users, activity, svc, hub, sess, access, apiCfg).routes <+>
+        integration.routes <+>
         new TaskRoutes(
           tasks,
           users,

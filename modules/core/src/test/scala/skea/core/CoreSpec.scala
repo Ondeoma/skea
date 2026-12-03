@@ -370,4 +370,19 @@ class CoreSpec extends munit.FunSuite {
       .toOption.get._1.asInstanceOf[Automation.Trigger.Scheduled]
     assert(!Automation.scheduledDue(limited, at("2026-12-02T09:00"), at("2026-12-03T09:01"), tokyo, at("2026-12-01T00:00"), runs = 2))
   }
+
+  test("Automation: 日付の書式（date:）と、create_task のスプリント・種類・優先度・Jira の記法") {
+    val today = LocalDate.of(2026, 12, 31)
+    assertEquals(Automation.render("月次処理：{{today+1 | date:yyyy-MM}}月分", Json.obj(), today), "月次処理：2027-01月分")
+    assertEquals(Automation.render("{{today | date:yyyy年M月d日}}", Json.obj(), today), "2026年12月31日")
+    // 月・週・年の単位（月末から 1 か月後は翌月の末日）
+    assertEquals(Automation.render("{{today+1m}} {{today-1w}} {{today+1y}} {{today+2d}}", Json.obj(), today), "2027-01-31 2026-12-24 2027-12-31 2027-01-02")
+    assertEquals(Automation.render("{{today+2m}}", Json.obj(), today), "2027-02-28")
+    // 日時の書式は指定のタイムゾーンで（UTC の 15 時は日本の翌日 0 時）
+    val ctx = Json.obj("at" -> Json.fromString("2026-12-31T15:00:00Z"))
+    assertEquals(Automation.render("{{at | date:yyyy-MM-dd HH:mm}}", ctx, today, java.time.ZoneId.of("Asia/Tokyo")), "2027-01-01 00:00")
+    assertEquals(Automation.render("{{task.title | date:yyyy}}", Json.obj("task" -> Json.obj("title" -> Json.fromString("日付でない"))), today), "日付でない")
+    val a = Automation.parseActions(parse("""[{"type":"create_task","title":"t","sprint":"active","taskType":"タスク","priority":"high","markup":"jira"}]""").toOption.get)
+    assertEquals(a.map(_.head), Right(Automation.Action.CreateTask("t", None, None, None, None, Some("active"), Some("タスク"), Some("high"), Some("jira"))))
+  }
 }

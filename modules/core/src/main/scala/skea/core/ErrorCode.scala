@@ -140,6 +140,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case ScmApiUrlInvalid extends ErrorCode("SKEA-5006", 400, "API の URL は http(s):// で始めてください")
   case UrlSchemeInvalid extends ErrorCode("SKEA-5007", 400, "URL は http(s):// で始めてください")
   case AutomationRuleNotFound extends ErrorCode("SKEA-5008", 404, "ルールが見つかりません")
+  case AutomationRunNowNotScheduled extends ErrorCode("SKEA-5022", 400, "今すぐ実行できるのは、スケジュールのルールだけです")
   case OAuthKeysTooMany extends ErrorCode("SKEA-5009", 400, "keys は100件までです")
   case WebhookUrlInvalid extends ErrorCode("SKEA-5010", 400, "URL が正しくありません")
   case WebhookUrlScheme extends ErrorCode("SKEA-5011", 400, "WebhookUrlScheme")

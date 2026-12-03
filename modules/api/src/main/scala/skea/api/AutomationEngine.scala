@@ -66,6 +66,27 @@ final class AutomationEngine(integ: IntegrationStore,
       }
     )
 
+  /**
+   * スプリントの指定（active・backlog・名前か ID）を、プロジェクトのスプリントにする。
+   * None: 見つからない（ログに残す）、Some(None): バックログ、Some(Some(id)): そのスプリント。
+   */
+  private def sprintFor(run: Run, pid: java.util.UUID, value: String): IO[Option[Option[java.util.UUID]]] = {
+    val v = value.trim
+    projects.sprints(pid, includeClosed = false).map { ss =>
+      v match {
+        case "backlog" | "none" | "バックログ" => Some(None)
+        case "active" | "アクティブ" =>
+          val a = ss.find(_.state == "active")
+          if a.isEmpty then run.add("warn", "進行中のスプリントがありません")
+          a.map(s => Some(s.id))
+        case name =>
+          val f = ss.find(s => s.name == name || s.id.toString == name)
+          if f.isEmpty then run.add("error", s"スプリント「$name」がありません")
+          f.map(s => Some(s.id))
+      }
+    }
+  }
+
   /** query に一致するタスクごとに（query がなければタスクなしで1回）実行待ちに積む。 */
   private def fireFor(r: RuleRow, query: Option[String], event: Json): IO[Int] =
     query match {
@@ -98,6 +119,22 @@ final class AutomationEngine(integ: IntegrationStore,
           Json.obj("event" -> "manual".asJson, "actor" -> op.s.user.name.asJson),
           op.depth
         ).as(Right(()))
+      case _ => IO.pure(Left(AppError(ErrorCode.AutomationRuleNotFound)))
+    }
+
+  /**
+   * 定期トリガーのルールを、時刻を待たずに 1 回動かす（試すため。前回の実行の時刻・回数は変えない）。
+   * 検索条件があれば一致したタスクごとに。積んだ実行の数を返す。
+   */
+  def runNow(op: Op, ruleId: UUID, projectId: UUID): Res[Int] =
+    integ.rule(ruleId).flatMap {
+      case Some(r) if r.projectId == projectId =>
+        parseTrigger(r.trigger) match {
+          case Right((t: Trigger.Scheduled, _)) =>
+            fireFor(r, t.query, Json.obj("event" -> "scheduled".asJson, "manualRun" -> true.asJson, "actor" -> op.s.user.name.asJson))
+              .map(Right(_))
+          case _ => IO.pure(Left(AppError(ErrorCode.AutomationRunNowNotScheduled)))
+        }
       case _ => IO.pure(Left(AppError(ErrorCode.AutomationRuleNotFound)))
     }
 
@@ -144,7 +181,7 @@ final class AutomationEngine(integ: IntegrationStore,
   private final class Run(val rule: RuleRow, val op: Op, var ctx: Json, var log: Vector[Json], var steps: Int) {
     def add(level: String, msg: String): Unit = log = log :+ Json.obj("level" -> level.asJson, "message" -> msg.asJson)
     def today: LocalDate = LocalDate.now(zone)
-    def render(s: String): String = Automation.render(s, ctx, today)
+    def render(s: String): String = Automation.render(s, ctx, today, zone)
     def taskId: Option[UUID] = ctx.hcursor.downField("task").get[UUID]("id").toOption
     def setVar(name: String, v: Json): Unit = {
       val vars =
@@ -231,12 +268,39 @@ final class AutomationEngine(integ: IntegrationStore,
       status <-
         if !matched then IO.pure("no_match")
         else
-          runActions(run, actions).as(if run.log.exists(_.hcursor.get[String]("level").contains("error")) then "error"
-          else "success")
+          // 結果はアクションを動かしたあとのログで決める（.as だと動かす前に決まってしまう）
+          runActions(run, actions).map(_ =>
+            if run.log.exists(_.hcursor.get[String]("level").contains("error")) then "error" else "success"
+          )
             .handleError { e => run.add("error", s"実行に失敗しました: ${e.getMessage}"); "error" }
+      before <- if status == "error" then integ.lastRunStatus(r.id) else IO.pure(None)
       _ <- IO.whenA(status != "no_match")(integ.saveRun(r.id, taskId, status, Json.fromValues(run.log), started) *>
         sbirds.observe.Metrics.count("skea.automation.runs", "status" -> status))
+      _ <- IO.whenA(status == "error" && !before.contains("error"))(notifyFailure(r, run, proj))
     } yield ()
+  }
+
+  /**
+   * ルールの実行が失敗したら、ルールの作成者（と実行するユーザー）に知らせる。続けて失敗している間は知らせない
+   * （Jira の「最初のエラーで通知」と同じ）。
+   */
+  private def notifyFailure(r: RuleRow, run: Run, proj: Option[Project]): IO[Unit] = {
+    val to = (r.createdBy.toList ++ r.runAs.toList).toSet
+    val msg = run.log.flatMap(l => l.hcursor.get[String]("level").toOption.filter(_ == "error").flatMap(_ => l.hcursor.get[String]("message").toOption))
+      .headOption.getOrElse("")
+    IO.whenA(to.nonEmpty)(
+      notifier.send(
+        NotificationKind.Automation,
+        to,
+        None,
+        r.projectId,
+        run.taskId,
+        None,
+        s"自動化「${r.name}」が失敗しました",
+        msg.take(300),
+        proj.fold("/")(p => s"/p/${p.key}/settings/automations")
+      ).handleError(_ => ())
+    )
   }
 
   private def changedFields(event: Json): List[String] =
@@ -362,7 +426,7 @@ final class AutomationEngine(integ: IntegrationStore,
   private def step(run: Run, a: Action): IO[Unit] = a match {
     case Action.SetField(field, value) =>
       val v =
-        value.asString.map(run.render).map(Json.fromString).getOrElse(Automation.renderJson(value, run.ctx, run.today))
+        value.asString.map(run.render).map(Json.fromString).getOrElse(Automation.renderJson(value, run.ctx, run.today, zone))
       val s = v.asString.map(_.trim)
       def date(what: String) = s.filter(_.nonEmpty) match {
         case None => Right(None)
@@ -473,7 +537,7 @@ final class AutomationEngine(integ: IntegrationStore,
           ))
         } *> refresh(run)
       }
-    case Action.CreateTask(title, projectKey, assignee, description, status) =>
+    case Action.CreateTask(title, projectKey, assignee, description, status, sprint, taskType, priority, markup) =>
       val pidF = projectKey.map(run.render).filter(_.nonEmpty) match {
         case Some(k) => projects.findByKey(k).map(_.map(_.id))
         case None => IO.pure(Some(run.rule.projectId))
@@ -485,6 +549,8 @@ final class AutomationEngine(integ: IntegrationStore,
             a <- assignee.traverse(userOf(run, _)).map(_.flatten)
             st <-
               status.traverse(s => projects.statuses(pid).map(_.find(_.name == run.render(s)).map(_.id))).map(_.flatten)
+            sp <- sprint.map(run.render).filter(_.trim.nonEmpty).traverse(v => sprintFor(run, pid, v)).map(_.flatten.flatten)
+            doc = description.map(run.render).map(d => if markup.contains("jira") then JiraWiki.toDoc(d) else RichText.fromMarkdown(d))
             r <- svc.create(
               run.op,
               pid,
@@ -492,7 +558,10 @@ final class AutomationEngine(integ: IntegrationStore,
                 title = run.render(title),
                 assigneeId = a,
                 statusId = st,
-                description = description.map(d => RichText.fromMarkdown(run.render(d)))
+                sprintId = sp,
+                description = doc,
+                taskType = taskType.map(run.render).flatMap(TaskType.parse),
+                priority = priority.map(run.render).flatMap(Priority.parse)
               )
             )
             _ <- IO(r match {
@@ -505,20 +574,10 @@ final class AutomationEngine(integ: IntegrationStore,
       }
     case Action.SetSprint(sprint) =>
       withTask(run, "スプリントを設定") { t =>
-        val v = run.render(sprint).trim
-        projects.sprints(t.projectId, includeClosed = false).flatMap { ss =>
-          v match {
-            case "backlog" | "none" | "バックログ" => update(run, "バックログへ移動", TaskChanges(sprintId = Some(None)))
-            case "active" | "アクティブ" =>
-              ss.find(_.state == "active").fold(IO(run.add("warn", "進行中のスプリントがありません")))(s =>
-                update(run, s"スプリント「${s.name}」へ移動", TaskChanges(sprintId = Some(Some(s.id))))
-              )
-            case name =>
-              ss.find(s => s.name == name || s.id.toString == name).fold(IO(run.add("error", s"スプリント「$name」がありません")))(
-                s =>
-                  update(run, s"スプリント「${s.name}」へ移動", TaskChanges(sprintId = Some(Some(s.id))))
-              )
-          }
+        sprintFor(run, t.projectId, run.render(sprint)).flatMap {
+          case None => IO.unit
+          case Some(None) => update(run, "バックログへ移動", TaskChanges(sprintId = Some(None)))
+          case Some(Some(id)) => update(run, "スプリントへ移動", TaskChanges(sprintId = Some(Some(id))))
         }
       }
     case Action.SendEmail(to, subject, body) =>
@@ -582,7 +641,7 @@ final class AutomationEngine(integ: IntegrationStore,
           val m = Method.fromString(method).getOrElse(Method.POST)
           val hs = headers.toList.map((k, v) => Header.Raw(org.typelevel.ci.CIString(k), run.render(v)))
           val b =
-            body.map(j => j.asString.map(run.render).getOrElse(Automation.renderJson(j, run.ctx, run.today).noSpaces))
+            body.map(j => j.asString.map(run.render).getOrElse(Automation.renderJson(j, run.ctx, run.today, zone).noSpaces))
           val req0 = Request[IO](m, uri).putHeaders(hs).putHeaders("User-Agent" -> "skea-automation")
           val req = b.fold(req0)(x => req0.withEntity(x).withContentType(`Content-Type`(MediaType.application.json)))
           NetGuard.check(uri).flatMap {

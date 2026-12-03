@@ -243,8 +243,11 @@ object Automation {
 
   private val Tpl = """\{\{\s*([^}|]+?)\s*(?:\|\s*([^}]*?))?\s*\}\}""".r
 
-  /** `{{task.key}}`・`{{task.assignee.name | default:未割り当て}}`・`{{today+7}}`・`{{now}}` を展開する。 */
-  def render(s: String, ctx: Json, today: LocalDate): String =
+  /**
+   * `{{task.key}}`・`{{task.assignee.name | default:未割り当て}}`・`{{today+7}}`（日。w: 週・m: 月・y: 年も）・`{{now}}` を展開する。
+   * zone は日時の書式（`| date:`）のタイムゾーン。
+   */
+  def render(s: String, ctx: Json, today: LocalDate, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
     Tpl.replaceAllIn(
       s,
       m => {
@@ -255,23 +258,30 @@ object Automation {
           case Some(a) => a.map(str).filter(_.nonEmpty).mkString(", ")
           case None => str(v)
         }
-        val out = filt.foldLeft(s0)(applyFilter)
+        val out = filt.foldLeft(s0)(applyFilter(zone))
         scala.util.matching.Regex.quoteReplacement(out)
       }
     )
 
   private def special(path: String, today: LocalDate): Option[Json] = {
-    val re = """^today\s*([+-])\s*(\d+)$""".r
+    val re = """^today\s*([+-])\s*(\d+)\s*([dwmy]?)$""".r
     path match {
       case "today" => Some(Json.fromString(today.toString))
       case "now" => Some(Json.fromString(java.time.Instant.now().toString))
-      case re(sign, n) =>
-        Some(Json.fromString((if sign == "+" then today.plusDays(n.toLong) else today.minusDays(n.toLong)).toString))
+      case re(sign, n, u) =>
+        val k = if sign == "+" then n.toLong else -n.toLong
+        val d = u match {
+          case "w" => today.plusWeeks(k)
+          case "m" => today.plusMonths(k)
+          case "y" => today.plusYears(k)
+          case _ => today.plusDays(k)
+        }
+        Some(Json.fromString(d.toString))
       case _ => None
     }
   }
 
-  private def applyFilter(v: String, f: String): String = f match {
+  private def applyFilter(zone: java.time.ZoneId)(v: String, f: String): String = f match {
     case s"default:$d" => if v.trim.isEmpty then d.trim else v
     case "upper" => v.toUpperCase
     case "lower" => v.toLowerCase
@@ -279,18 +289,26 @@ object Automation {
     case "urlencode" => java.net.URLEncoder.encode(v, "UTF-8")
     case "json" => Json.fromString(v).noSpaces
     case s"left:$n" => n.trim.toIntOption.fold(v)(v.take)
+    // 日付・日時の書式（例: {{today+1 | date:yyyy-MM}}）. 日付として読めなければそのまま
+    case s"date:$p" =>
+      scala.util.Try {
+        val fmt = java.time.format.DateTimeFormatter.ofPattern(p.trim)
+        // 日時（{{now}} など）はそのタイムゾーンで、日付だけならそのまま
+        scala.util.Try(java.time.Instant.parse(v.trim).atZone(zone).format(fmt))
+          .orElse(scala.util.Try(LocalDate.parse(v.trim.take(10)).format(fmt))).get
+      }.getOrElse(v)
     case _ => v
   }
 
   /** JSON の値の中の文字列をすべて展開する（Web リクエストの本文など）。 */
-  def renderJson(j: Json, ctx: Json, today: LocalDate): Json =
+  def renderJson(j: Json, ctx: Json, today: LocalDate, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Json =
     j.fold(
       Json.Null,
       Json.fromBoolean,
       Json.fromJsonNumber,
-      s => Json.fromString(render(s, ctx, today)),
-      a => Json.fromValues(a.map(renderJson(_, ctx, today))),
-      o => Json.fromJsonObject(o.mapValues(renderJson(_, ctx, today)))
+      s => Json.fromString(render(s, ctx, today, zone)),
+      a => Json.fromValues(a.map(renderJson(_, ctx, today, zone))),
+      o => Json.fromJsonObject(o.mapValues(renderJson(_, ctx, today, zone)))
     )
 
   // ------------------------------------------------------------------ アクション
@@ -315,12 +333,17 @@ object Automation {
       title: String,
       assignee: Option[String],
       description: Option[String])
+    /** sprint: active・backlog・名前、markup: "jira" なら説明を Jira の記法として読む（ほかは Markdown 風）。 */
     case CreateTask(
       title: String,
       projectKey: Option[String],
       assignee: Option[String],
       description: Option[String],
-      status: Option[String])
+      status: Option[String],
+      sprint: Option[String] = None,
+      taskType: Option[String] = None,
+      priority: Option[String] = None,
+      markup: Option[String] = None)
     case SetSprint(
       sprint: String)
     case SendEmail(
@@ -395,7 +418,8 @@ object Automation {
       case "create_subtask" =>
         req(c, "title", "create_subtask").map(t => Action.CreateSubtask(t, o("assignee"), o("description")))
       case "create_task" => req(c, "title", "create_task").map(t =>
-          Action.CreateTask(t, o("projectKey"), o("assignee"), o("description"), o("status"))
+          Action.CreateTask(t, o("projectKey"), o("assignee"), o("description"), o("status"), o("sprint"), o("taskType"),
+            o("priority"), o("markup"))
         )
       case "set_sprint" => req(c, "sprint", "set_sprint").map(Action.SetSprint(_))
       case "send_email" =>

@@ -145,6 +145,8 @@ object ApiCatalog {
     Endpoint("GET", "/api/projects/{projectId}/automations", "自動化のルール（プロジェクト管理者）"),
     Endpoint("POST", "/api/projects/{projectId}/automations", "自動化のルールを追加 {name, enabled, trigger, actions, runAs?}"),
     Endpoint("PUT", "/api/automations/{ruleId}", "自動化のルールを変える"),
+    Endpoint("POST", "/api/automations/{ruleId}/run", "スケジュールのルールを今すぐ 1 回実行する"),
+    Endpoint("POST", "/api/projects/{projectId}/automations/schedule-preview", "スケジュールの次の 10 回 {schedule, ruleId?}"),
     Endpoint("GET", "/api/projects/{projectId}/automation-runs", "自動化の実行結果"),
     Endpoint("GET", "/api/projects/{projectId}/repos", "連携しているリポジトリ"),
     Endpoint("POST", "/api/projects/{projectId}/repos", "リポジトリを追加 {provider, name, webUrl, apiUrl?, branch?, token?}"),

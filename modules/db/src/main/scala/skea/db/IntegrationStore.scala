@@ -209,6 +209,10 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
       sql"delete from automation_run where started_at < now() - make_interval(days => ${days * 3})".update.run
   )
 
+  /** ルールの直前の実行の結果（失敗の通知を続けて出さないため）. */
+  def lastRunStatus(ruleId: UUID): IO[Option[String]] =
+    tx(sql"select status from automation_run where rule_id = $ruleId order by started_at desc limit 1".query[String].option)
+
   def saveRun(ruleId: UUID, taskId: Option[UUID], status: String, log: Json, started: Instant): IO[Unit] = tx(
     sql"""insert into automation_run (id, rule_id, task_id, status, log, started_at, ended_at)
           values (${UUID.randomUUID()}, $ruleId, $taskId, $status, $log, $started, now())""".update.run.void
