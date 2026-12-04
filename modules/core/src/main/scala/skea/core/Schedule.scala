@@ -101,7 +101,8 @@ object Schedule {
     def int(k: String) = c.get[Int](k).toOption
     for {
       freq <- str("freq").filter(Freqs).toRight("頻度（freq）は daily・weekly・weekdays・monthly・custom のどれかです")
-      time <- str("time").flatMap(t => scala.util.Try(LocalTime.parse(t)).toOption).orElse(Option.when(freq == "custom")(LocalTime.MIDNIGHT))
+      time <- str("time").flatMap(t => scala.util.Try(LocalTime.parse(t)).toOption).orElse(Option.when(freq ==
+        "custom")(LocalTime.MIDNIGHT))
         .toRight("実行する時刻（time. HH:MM）を指定してください")
       zone <- str("zone") match {
         case None => Right(None)

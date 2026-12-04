@@ -194,8 +194,13 @@ class ImportSpec extends ApiDbSuite {
       p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "人の対応", None).asJson)
       pid = p._2.hcursor.get[UUID]("id").toOption.get
       _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(ed.id, Roles.Edit).asJson)
-      rows = List(ImportRow("作業", ref = Some("R-1"), assignee = Some("Goro Kagenaga"), reporter = Some("Automation for Jira"),
-        comments = List("15/Nov/26 10:05 AM;Goro Kagenaga;見ました", "16/Nov/26 9:00 AM;Automation for Jira;自動")))
+      rows = List(ImportRow(
+        "作業",
+        ref = Some("R-1"),
+        assignee = Some("Goro Kagenaga"),
+        reporter = Some("Automation for Jira"),
+        comments = List("15/Nov/26 10:05 AM;Goro Kagenaga;見ました", "16/Nov/26 9:00 AM;Automation for Jira;自動")
+      ))
       people = Map("Goro Kagenaga" -> ed.id.toString, "Automation for Jira" -> "")
       r <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = false, None, None, people).asJson)
       res = r._2.as[ImportResultDto].toOption.get
@@ -219,27 +224,46 @@ class ImportSpec extends ApiDbSuite {
       p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "スプリントの取り込み", None).asJson)
       pid = p._2.hcursor.get[UUID]("id").toOption.get
       rows = List(
-        ImportRow("済んだ作業", ref = Some("Q-1"), status = Some("完了"), sprint = Some("202104-202106"),
-          created = Some("05/4/21 10:00 午前"), resolved = Some("20/6/21 3:00 午後")),
-        ImportRow("残った作業", ref = Some("Q-2"), status = Some("To Do"), sprint = Some("202104-202106"),
-          created = Some("10/4/21 10:00 午前"))
+        ImportRow(
+          "済んだ作業",
+          ref = Some("Q-1"),
+          status = Some("完了"),
+          sprint = Some("202104-202106"),
+          created = Some("05/4/21 10:00 午前"),
+          resolved = Some("20/6/21 3:00 午後")
+        ),
+        ImportRow(
+          "残った作業",
+          ref = Some("Q-2"),
+          status = Some("To Do"),
+          sprint = Some("202104-202106"),
+          created = Some("10/4/21 10:00 午前")
+        )
       )
       // 確認では作らず、作ることを知らせる
       dry <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true, None).asJson)
-      _ = assert(dry._2.as[ImportResultDto].toOption.get.warnings.exists(_.contains("「202104-202106」を、完了済みのスプリントとして作ります")))
+      _ = assert(
+        dry._2.as[ImportResultDto].toOption.get.warnings.exists(_.contains("「202104-202106」を、完了済みのスプリントとして作ります"))
+      )
       s0 <- env.get(at, s"/api/projects/$pid/sprints?closed=true").map(_._2.as[List[SprintDto]].toOption.get)
       _ = assertEquals(s0, Nil)
       r <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = false, None).asJson)
       res = r._2.as[ImportResultDto].toOption.get
       _ = assert(res.warnings.exists(_.contains("2行目: 終わっていないため")), res.warnings)
       ss <- env.get(at, s"/api/projects/$pid/sprints?closed=true").map(_._2.as[List[SprintDto]].toOption.get)
-      _ = assertEquals(ss.map(x => (x.name, x.state, x.startDate, x.endDate)),
-        List(("202104-202106", "closed", Some("2021-04-05"), Some("2021-06-20"))))
+      _ = assertEquals(
+        ss.map(x => (x.name, x.state, x.startDate, x.endDate)),
+        List(("202104-202106", "closed", Some("2021-04-05"), Some("2021-06-20")))
+      )
       t1 <- env.get(at, s"/api/tasks/${res.keys("Q-1")}").map(_._2.as[TaskDetailDto].toOption.get)
       t2 <- env.get(at, s"/api/tasks/${res.keys("Q-2")}").map(_._2.as[TaskDetailDto].toOption.get)
       _ = assertEquals((t1.task.sprintId, t2.task.sprintId), (Some(ss.head.id), None))
       // もう一度取り込んでも、同じ名前の完了済みのスプリントを使い、増やさない
-      _ <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows.take(1).map(_.copy(ref = Some("Q-3"))), dryRun = false, None).asJson)
+      _ <- env.post(
+        at,
+        s"/api/projects/$pid/import",
+        ImportReq(rows.take(1).map(_.copy(ref = Some("Q-3"))), dryRun = false, None).asJson
+      )
       ss2 <- env.get(at, s"/api/projects/$pid/sprints?closed=true").map(_._2.as[List[SprintDto]].toOption.get)
       _ = assertEquals(ss2.size, 1)
     } yield ()
@@ -333,7 +357,12 @@ class ImportSpec extends ApiDbSuite {
       r <- env.post(
         at0,
         s"/api/projects/$pid/import",
-        ImportReq(rows, dryRun = false, jira = Some(JiraAuth(site + "/", Some("me@example.com"), "tok")), jiraMarkup = true).asJson
+        ImportReq(
+          rows,
+          dryRun = false,
+          jira = Some(JiraAuth(site + "/", Some("me@example.com"), "tok")),
+          jiraMarkup = true
+        ).asJson
       )
       res = r._2.as[ImportResultDto].toOption.get
       _ = assertEquals((res.created, res.attachments), (1, 2))
@@ -362,7 +391,10 @@ class ImportSpec extends ApiDbSuite {
         val img = d.attachments.find(_.fileName == "画面.png").get.url
         val fig = d.attachments.find(_.fileName == "図.png").get.url
         assert(d.descriptionHtml.contains(s"""<img src="$img" alt="画面.png""""), d.descriptionHtml)
-        assert(d.descriptionHtml.contains("<strong>太字</strong>") && d.descriptionHtml.contains(s"""<a href="$fig""""), d.descriptionHtml)
+        assert(
+          d.descriptionHtml.contains("<strong>太字</strong>") && d.descriptionHtml.contains(s"""<a href="$fig""""),
+          d.descriptionHtml
+        )
       }
     } yield ()
   }

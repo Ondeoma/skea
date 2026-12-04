@@ -91,7 +91,8 @@ object Automation {
         case "worklog_added" => Right(Trigger.WorklogAdded)
         case "scheduled" =>
           val query = c.get[String]("query").toOption.filter(_.trim.nonEmpty)
-          if c.downField("schedule").succeeded then Schedule.parse(c.downField("schedule")).map(Trigger.Scheduled(_, query))
+          if c.downField("schedule").succeeded then
+            Schedule.parse(c.downField("schedule")).map(Trigger.Scheduled(_, query))
           else {
             val daily = c.get[String]("time").toOption.flatMap(t => scala.util.Try(LocalTime.parse(t)).toOption)
             val every = c.get[Int]("intervalMinutes").toOption.filter(_ >= 5)
@@ -247,7 +248,10 @@ object Automation {
    * `{{task.key}}`・`{{task.assignee.name | default:未割り当て}}`・`{{today+7}}`（日。w: 週・m: 月・y: 年も）・`{{now}}` を展開する。
    * zone は日時の書式（`| date:`）のタイムゾーン。
    */
-  def render(s: String, ctx: Json, today: LocalDate, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
+  def render(s: String,
+             ctx: Json,
+             today: LocalDate,
+             zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
     Tpl.replaceAllIn(
       s,
       m => {
@@ -301,7 +305,10 @@ object Automation {
   }
 
   /** JSON の値の中の文字列をすべて展開する（Web リクエストの本文など）。 */
-  def renderJson(j: Json, ctx: Json, today: LocalDate, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Json =
+  def renderJson(j: Json,
+                 ctx: Json,
+                 today: LocalDate,
+                 zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Json =
     j.fold(
       Json.Null,
       Json.fromBoolean,
@@ -333,6 +340,7 @@ object Automation {
       title: String,
       assignee: Option[String],
       description: Option[String])
+
     /** sprint: active・backlog・名前、markup: "jira" なら説明を Jira の記法として読む（ほかは Markdown 風）。 */
     case CreateTask(
       title: String,
@@ -418,8 +426,17 @@ object Automation {
       case "create_subtask" =>
         req(c, "title", "create_subtask").map(t => Action.CreateSubtask(t, o("assignee"), o("description")))
       case "create_task" => req(c, "title", "create_task").map(t =>
-          Action.CreateTask(t, o("projectKey"), o("assignee"), o("description"), o("status"), o("sprint"), o("taskType"),
-            o("priority"), o("markup"))
+          Action.CreateTask(
+            t,
+            o("projectKey"),
+            o("assignee"),
+            o("description"),
+            o("status"),
+            o("sprint"),
+            o("taskType"),
+            o("priority"),
+            o("markup")
+          )
         )
       case "set_sprint" => req(c, "sprint", "set_sprint").map(Action.SetSprint(_))
       case "send_email" =>

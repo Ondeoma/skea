@@ -106,7 +106,8 @@ final class ImportService(projects: ProjectStore,
         case Left(e) => IO.pure(Left(e))
         case Right(jira) => keyField(op, projectId, req.keyField, req.dryRun).flatMap {
             case Left(f) => IO.pure(Left(f))
-            case Right(kf) => (if req.dryRun then IO.unit else closedSprints(projectId, req)) *> runWith(op, projectId, req, kf, jira)
+            case Right(kf) => (if req.dryRun then IO.unit else closedSprints(projectId, req)) *>
+                runWith(op, projectId, req, kf, jira)
           }
       }
 
@@ -192,9 +193,13 @@ final class ImportService(projects: ProjectStore,
         missingSprints(req, sprints).foreach(n => warnings += s"スプリント「$n」を、完了済みのスプリントとして作ります")
 
         // 画面で対応付けた人（元の名前 → メンバー. 空文字・メンバーでない ID は空にする）
-        val people = req.people.map((k, v) => k.trim.toLowerCase -> scala.util.Try(UUID.fromString(v.trim)).toOption.filter(members))
+        val people = req.people.map((k, v) =>
+          k.trim.toLowerCase -> scala.util.Try(UUID.fromString(v.trim)).toOption.filter(members)
+        )
         def byName(n: String): Option[UUID] =
-          all.filter(u => members(u.id)).find(u => u.name.toLowerCase == n || u.email.exists(_.toLowerCase == n)).map(_.id)
+          all.filter(u => members(u.id)).find(u => u.name.toLowerCase == n || u.email.exists(_.toLowerCase == n)).map(
+            _.id
+          )
 
         /** 対応付けた人か、名前かメールでメンバーを探す（警告は出さない）。 */
         def member(v: String): Option[UUID] = {
@@ -465,7 +470,8 @@ object ImportService {
         .orElse(jiraDateTime.iterator.flatMap(f => scala.util.Try(LocalDateTime.parse(t, f)).toOption).nextOption()
           .map(_.atZone(zone).toInstant))
         .orElse(
-          (List("d/MMM/yy", "yyyy/MM/dd", "yyyy-MM-dd").map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH)) ++ jiraJa.drop(2)).iterator
+          (List("d/MMM/yy", "yyyy/MM/dd", "yyyy-MM-dd").map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH)) ++
+            jiraJa.drop(2)).iterator
             .flatMap(f => scala.util.Try(LocalDate.parse(t, f)).toOption).nextOption()
             .map(_.atStartOfDay(zone).toInstant)
         )

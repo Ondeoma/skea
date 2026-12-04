@@ -135,9 +135,15 @@ class CoreSpec extends munit.FunSuite {
 
   test("JiraWiki: Jira の記法を本文にする") {
     def html(s: String) = RichText.toHtml(JiraWiki.toDoc(s))
-    assertEquals(html("h2. 手順\n*太字* と _斜体_ と {{ls -l}}"), "<h2>手順</h2><p><strong>太字</strong> と <em>斜体</em> と <code>ls -l</code></p>")
+    assertEquals(
+      html("h2. 手順\n*太字* と _斜体_ と {{ls -l}}"),
+      "<h2>手順</h2><p><strong>太字</strong> と <em>斜体</em> と <code>ls -l</code></p>"
+    )
     // コード・整形済みは中身をそのまま（中の記号も解釈しない）
-    assertEquals(html("{code:java}\nval *a* = 1\n{code}"), """<pre><code class="language-java">val *a* = 1</code></pre>""")
+    assertEquals(
+      html("{code:java}\nval *a* = 1\n{code}"),
+      """<pre><code class="language-java">val *a* = 1</code></pre>"""
+    )
     assertEquals(html("前\n{noformat}\n|a|b|\n{noformat}\n後"), "<p>前</p><pre><code>|a|b|</code></pre><p>後</p>")
     assertEquals(html("{quote}\n引用 1\n引用 2\n{quote}"), "<blockquote><p>引用 1<br>引用 2</p></blockquote>")
     assertEquals(html("bq. ひとこと"), "<blockquote><p>ひとこと</p></blockquote>")
@@ -156,7 +162,9 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(html("{color:#ff0000}赤い{color}文字\\\\次の行 [~accountid:5b1a]"), "<p>赤い文字<br>次の行 @5b1a</p>")
     // 区切りが 2 つ: カードの表示の指定は捨てる. 文字に | を含むものは、最後の区切りの後が行き先
     assertEquals(
-      html("[https://x.example.com/a|https://x.example.com/a|smart-link] と [Re: A-7: 決算 | Comment|https://x.atlassian.net/browse/A-7?focusedCommentId=1]"),
+      html(
+        "[https://x.example.com/a|https://x.example.com/a|smart-link] と [Re: A-7: 決算 | Comment|https://x.atlassian.net/browse/A-7?focusedCommentId=1]"
+      ),
       """<p><a href="https://x.example.com/a" target="_blank" rel="noopener noreferrer nofollow">https://x.example.com/a</a> と """ +
         """<a href="https://x.atlassian.net/browse/A-7?focusedCommentId=1" target="_blank" rel="noopener noreferrer nofollow">Re: A-7: 決算 | Comment</a></p>"""
     )
@@ -331,32 +339,67 @@ class CoreSpec extends munit.FunSuite {
     def runs(js: String, from: String, n: Int = 3, anchor: String = "2026-12-01T09:00", done: Int = 0) =
       sc(js).upcoming(at(from), at(anchor), tokyo, n, done).map(fmt)
     // 2026-12-03 は木曜日
-    assertEquals(runs("""{"freq":"daily","time":"22:00","zone":"Asia/Tokyo"}""", "2026-12-03T08:00"),
-      List("2026-12-03T22:00", "2026-12-04T22:00", "2026-12-05T22:00"))
-    assertEquals(runs("""{"freq":"weekly","time":"22:00","days":[4]}""", "2026-12-03T22:00"),
-      List("2026-12-10T22:00", "2026-12-17T22:00", "2026-12-24T22:00"))
+    assertEquals(
+      runs("""{"freq":"daily","time":"22:00","zone":"Asia/Tokyo"}""", "2026-12-03T08:00"),
+      List("2026-12-03T22:00", "2026-12-04T22:00", "2026-12-05T22:00")
+    )
+    assertEquals(
+      runs("""{"freq":"weekly","time":"22:00","days":[4]}""", "2026-12-03T22:00"),
+      List("2026-12-10T22:00", "2026-12-17T22:00", "2026-12-24T22:00")
+    )
     // 平日: 金曜のあとは月曜
-    assertEquals(runs("""{"freq":"weekdays","time":"09:30"}""", "2026-12-04T10:00", 2), List("2026-12-07T09:30", "2026-12-08T09:30"))
+    assertEquals(
+      runs("""{"freq":"weekdays","time":"09:30"}""", "2026-12-04T10:00", 2),
+      List("2026-12-07T09:30", "2026-12-08T09:30")
+    )
     // 毎月 31 日: 31 日のない月は末日
-    assertEquals(runs("""{"freq":"monthly","time":"10:00","monthly":"day","dayOfMonth":31}""", "2027-01-31T11:00", 3),
-      List("2027-02-28T10:00", "2027-03-31T10:00", "2027-04-30T10:00"))
+    assertEquals(
+      runs("""{"freq":"monthly","time":"10:00","monthly":"day","dayOfMonth":31}""", "2027-01-31T11:00", 3),
+      List("2027-02-28T10:00", "2027-03-31T10:00", "2027-04-30T10:00")
+    )
     // 第 2 火曜・最終金曜
-    assertEquals(runs("""{"freq":"monthly","time":"10:00","monthly":"weekday","nth":2,"weekday":2}""", "2026-12-01T00:00", 2),
-      List("2026-12-08T10:00", "2027-01-12T10:00"))
-    assertEquals(runs("""{"freq":"monthly","time":"18:00","monthly":"weekday","nth":-1,"weekday":5}""", "2026-12-01T00:00", 2),
-      List("2026-12-25T18:00", "2027-01-29T18:00"))
+    assertEquals(
+      runs("""{"freq":"monthly","time":"10:00","monthly":"weekday","nth":2,"weekday":2}""", "2026-12-01T00:00", 2),
+      List("2026-12-08T10:00", "2027-01-12T10:00")
+    )
+    assertEquals(
+      runs("""{"freq":"monthly","time":"18:00","monthly":"weekday","nth":-1,"weekday":5}""", "2026-12-01T00:00", 2),
+      List("2026-12-25T18:00", "2027-01-29T18:00")
+    )
     // カスタム: 2 週ごとの月・水（数えはじめの週から）、3 日ごと、2 か月ごとの 15 日、6 時間ごと
-    assertEquals(runs("""{"freq":"custom","time":"08:00","every":2,"unit":"week","days":[1,3]}""", "2026-12-01T00:00", 4),
-      List("2026-12-02T08:00", "2026-12-14T08:00", "2026-12-16T08:00", "2026-12-28T08:00"))
-    assertEquals(runs("""{"freq":"custom","time":"07:00","every":3,"unit":"day"}""", "2026-12-01T08:00", 2),
-      List("2026-12-04T07:00", "2026-12-07T07:00"))
-    assertEquals(runs("""{"freq":"custom","time":"09:00","every":2,"unit":"month","monthly":"day","dayOfMonth":15}""", "2026-12-01T00:00", 2),
-      List("2026-12-15T09:00", "2027-02-15T09:00"))
-    assertEquals(runs("""{"freq":"custom","every":6,"unit":"hour"}""", "2026-12-01T10:00", 2), List("2026-12-01T15:00", "2026-12-01T21:00"))
+    assertEquals(
+      runs("""{"freq":"custom","time":"08:00","every":2,"unit":"week","days":[1,3]}""", "2026-12-01T00:00", 4),
+      List("2026-12-02T08:00", "2026-12-14T08:00", "2026-12-16T08:00", "2026-12-28T08:00")
+    )
+    assertEquals(
+      runs("""{"freq":"custom","time":"07:00","every":3,"unit":"day"}""", "2026-12-01T08:00", 2),
+      List("2026-12-04T07:00", "2026-12-07T07:00")
+    )
+    assertEquals(
+      runs(
+        """{"freq":"custom","time":"09:00","every":2,"unit":"month","monthly":"day","dayOfMonth":15}""",
+        "2026-12-01T00:00",
+        2
+      ),
+      List("2026-12-15T09:00", "2027-02-15T09:00")
+    )
+    assertEquals(
+      runs("""{"freq":"custom","every":6,"unit":"hour"}""", "2026-12-01T10:00", 2),
+      List("2026-12-01T15:00", "2026-12-01T21:00")
+    )
     // 開始日時より前は動かない、終了日の翌日以降も動かない、N 回で終わる（残りの回数）
-    assertEquals(runs("""{"freq":"daily","time":"09:00","start":"2026-12-10T00:00","endDate":"2026-12-11"}""", "2026-12-01T00:00", 5),
-      List("2026-12-10T09:00", "2026-12-11T09:00"))
-    assertEquals(runs("""{"freq":"daily","time":"09:00","maxRuns":3}""", "2026-12-01T00:00", 10, done = 1), List("2026-12-01T09:00", "2026-12-02T09:00"))
+    assertEquals(
+      runs(
+        """{"freq":"daily","time":"09:00","start":"2026-12-10T00:00","endDate":"2026-12-11"}""",
+        "2026-12-01T00:00",
+        5
+      ),
+      List("2026-12-10T09:00", "2026-12-11T09:00")
+    )
+    assertEquals(
+      runs("""{"freq":"daily","time":"09:00","maxRuns":3}""", "2026-12-01T00:00", 10, done = 1),
+      List("2026-12-01T09:00", "2026-12-02T09:00")
+    )
     // 入力の誤り
     assert(Schedule.parse(parse("""{"freq":"weekly","time":"09:00","days":[]}""").toOption.get.hcursor).isLeft)
     assert(Schedule.parse(parse("""{"freq":"daily","time":"9時"}""").toOption.get.hcursor).isLeft)
@@ -364,11 +407,32 @@ class CoreSpec extends munit.FunSuite {
     // 以前の形（毎日の time・intervalMinutes）も読み、止まっていた間の分は 1 回だけ動く
     val daily = Automation.parseTrigger(parse("""{"type":"scheduled","time":"09:00"}""").toOption.get).toOption.get._1
       .asInstanceOf[Automation.Trigger.Scheduled]
-    assert(Automation.scheduledDue(daily, at("2026-12-02T09:00"), at("2026-12-03T09:01"), tokyo, at("2026-12-01T00:00")))
-    assert(!Automation.scheduledDue(daily, at("2026-12-03T09:01"), at("2026-12-03T20:00"), tokyo, at("2026-12-01T00:00")))
-    val limited = Automation.parseTrigger(parse("""{"type":"scheduled","schedule":{"freq":"daily","time":"09:00","maxRuns":2}}""").toOption.get)
+    assert(Automation.scheduledDue(
+      daily,
+      at("2026-12-02T09:00"),
+      at("2026-12-03T09:01"),
+      tokyo,
+      at("2026-12-01T00:00")
+    ))
+    assert(!Automation.scheduledDue(
+      daily,
+      at("2026-12-03T09:01"),
+      at("2026-12-03T20:00"),
+      tokyo,
+      at("2026-12-01T00:00")
+    ))
+    val limited = Automation.parseTrigger(
+      parse("""{"type":"scheduled","schedule":{"freq":"daily","time":"09:00","maxRuns":2}}""").toOption.get
+    )
       .toOption.get._1.asInstanceOf[Automation.Trigger.Scheduled]
-    assert(!Automation.scheduledDue(limited, at("2026-12-02T09:00"), at("2026-12-03T09:01"), tokyo, at("2026-12-01T00:00"), runs = 2))
+    assert(!Automation.scheduledDue(
+      limited,
+      at("2026-12-02T09:00"),
+      at("2026-12-03T09:01"),
+      tokyo,
+      at("2026-12-01T00:00"),
+      runs = 2
+    ))
   }
 
   test("Automation: 日付の書式（date:）と、create_task のスプリント・種類・優先度・Jira の記法") {
@@ -376,13 +440,41 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(Automation.render("月次処理：{{today+1 | date:yyyy-MM}}月分", Json.obj(), today), "月次処理：2027-01月分")
     assertEquals(Automation.render("{{today | date:yyyy年M月d日}}", Json.obj(), today), "2026年12月31日")
     // 月・週・年の単位（月末から 1 か月後は翌月の末日）
-    assertEquals(Automation.render("{{today+1m}} {{today-1w}} {{today+1y}} {{today+2d}}", Json.obj(), today), "2027-01-31 2026-12-24 2027-12-31 2027-01-02")
+    assertEquals(
+      Automation.render("{{today+1m}} {{today-1w}} {{today+1y}} {{today+2d}}", Json.obj(), today),
+      "2027-01-31 2026-12-24 2027-12-31 2027-01-02"
+    )
     assertEquals(Automation.render("{{today+2m}}", Json.obj(), today), "2027-02-28")
     // 日時の書式は指定のタイムゾーンで（UTC の 15 時は日本の翌日 0 時）
     val ctx = Json.obj("at" -> Json.fromString("2026-12-31T15:00:00Z"))
-    assertEquals(Automation.render("{{at | date:yyyy-MM-dd HH:mm}}", ctx, today, java.time.ZoneId.of("Asia/Tokyo")), "2027-01-01 00:00")
-    assertEquals(Automation.render("{{task.title | date:yyyy}}", Json.obj("task" -> Json.obj("title" -> Json.fromString("日付でない"))), today), "日付でない")
-    val a = Automation.parseActions(parse("""[{"type":"create_task","title":"t","sprint":"active","taskType":"タスク","priority":"high","markup":"jira"}]""").toOption.get)
-    assertEquals(a.map(_.head), Right(Automation.Action.CreateTask("t", None, None, None, None, Some("active"), Some("タスク"), Some("high"), Some("jira"))))
+    assertEquals(
+      Automation.render("{{at | date:yyyy-MM-dd HH:mm}}", ctx, today, java.time.ZoneId.of("Asia/Tokyo")),
+      "2027-01-01 00:00"
+    )
+    assertEquals(
+      Automation.render(
+        "{{task.title | date:yyyy}}",
+        Json.obj("task" -> Json.obj("title" -> Json.fromString("日付でない"))),
+        today
+      ),
+      "日付でない"
+    )
+    val a = Automation.parseActions(parse(
+      """[{"type":"create_task","title":"t","sprint":"active","taskType":"タスク","priority":"high","markup":"jira"}]"""
+    ).toOption.get)
+    assertEquals(
+      a.map(_.head),
+      Right(Automation.Action.CreateTask(
+        "t",
+        None,
+        None,
+        None,
+        None,
+        Some("active"),
+        Some("タスク"),
+        Some("high"),
+        Some("jira")
+      ))
+    )
   }
 }

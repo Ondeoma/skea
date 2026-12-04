@@ -155,7 +155,10 @@ final class TaskRoutes(tasks: TaskStore,
       body[BulkUpdateReq](req)(r =>
         if r.taskIds.size > 500 then err(ErrorCode.TaskBulkTooMany)
         else if r.taskIds.isEmpty then err(ErrorCode.TaskBulkEmpty)
-        else respond(svc.bulk(Op(s), r.taskIds, r.patch, r.addLabelIds, r.removeLabelIds))(n => Ok(Json.obj("updated" -> n.asJson)))
+        else
+          respond(svc.bulk(Op(s), r.taskIds, r.patch, r.addLabelIds, r.removeLabelIds))(n =>
+            Ok(Json.obj("updated" -> n.asJson))
+          )
       )
     )
 

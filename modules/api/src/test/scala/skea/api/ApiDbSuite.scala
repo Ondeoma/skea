@@ -85,7 +85,15 @@ abstract class ApiDbSuite extends CatsEffectSuite {
       new WebhookService(integ, noHttp, apiCfg, stuiCh),
       stuiCh,
       engine,
-      new ScmService(integ, tasks, projects, hub, new skea.integrations.ScmApi(noHttp), box, new JobLock(xa, "test-scm")),
+      new ScmService(
+        integ,
+        tasks,
+        projects,
+        hub,
+        new skea.integrations.ScmApi(noHttp),
+        box,
+        new JobLock(xa, "test-scm")
+      ),
       box,
       sess,
       access,

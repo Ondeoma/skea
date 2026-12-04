@@ -19,7 +19,10 @@ object JiraWiki {
   val AttachmentScheme = "jira-attachment:"
 
   def toDoc(text: String): Json =
-    Json.obj("type" -> Json.fromString("doc"), "content" -> Json.fromValues(nonEmpty(blocks(text.replace("\r\n", "\n")))))
+    Json.obj(
+      "type" -> Json.fromString("doc"),
+      "content" -> Json.fromValues(nonEmpty(blocks(text.replace("\r\n", "\n"))))
+    )
 
   /** Jira の記法らしいか（Markdown の取り込みと見分ける）. */
   def looksLikeJira(text: String): Boolean =
@@ -49,7 +52,8 @@ object JiraWiki {
             ))
           } else if re eq Quote then {
             val inner = nonEmpty(blocks(m.group(1)))
-            if inner.isEmpty then Nil else List(Json.obj("type" -> Json.fromString("blockquote"), "content" -> Json.fromValues(inner)))
+            if inner.isEmpty then Nil
+            else List(Json.obj("type" -> Json.fromString("blockquote"), "content" -> Json.fromValues(inner)))
           } else blocks(m.group(1))
         lineBlocks(text.substring(0, m.start)) ++ here ++ blocks(text.substring(m.end))
     }
@@ -79,7 +83,10 @@ object JiraWiki {
           )
           rest = rest.tail
         case Bq(t) =>
-          out += Json.obj("type" -> Json.fromString("blockquote"), "content" -> Json.fromValues(nonEmpty(paragraphs(List(t)))))
+          out += Json.obj(
+            "type" -> Json.fromString("blockquote"),
+            "content" -> Json.fromValues(nonEmpty(paragraphs(List(t))))
+          )
           rest = rest.tail
         case Rule() =>
           out += Json.obj("type" -> Json.fromString("horizontalRule"))
@@ -119,7 +126,10 @@ object JiraWiki {
             val (deeper, after) = rest.tail.span(_._1.length > depth + 1)
             val body = if p.length > depth + 1 then build(rest.take(1) ++ deeper, depth + 1) else paragraphs(List(t))
             val nested = if p.length > depth + 1 then Nil else if deeper.isEmpty then Nil else build(deeper, depth + 1)
-            buf += Json.obj("type" -> Json.fromString("listItem"), "content" -> Json.fromValues(ensurePara(nonEmpty(body ++ nested))))
+            buf += Json.obj(
+              "type" -> Json.fromString("listItem"),
+              "content" -> Json.fromValues(ensurePara(nonEmpty(body ++ nested)))
+            )
             rest = after
           }
         }
@@ -179,7 +189,8 @@ object JiraWiki {
     def flush(): Unit = {
       while cur.lastOption.exists(isBreak) do cur.remove(cur.length - 1)
       while cur.headOption.exists(isBreak) do cur.remove(0)
-      if cur.nonEmpty then out += Json.obj("type" -> Json.fromString("paragraph"), "content" -> Json.fromValues(cur.toList))
+      if cur.nonEmpty then
+        out += Json.obj("type" -> Json.fromString("paragraph"), "content" -> Json.fromValues(cur.toList))
       cur.clear()
     }
     lines.zipWithIndex.foreach { (l, i) =>
@@ -246,7 +257,8 @@ object JiraWiki {
         else out ++= inlines(if label.nonEmpty then label else target.stripPrefix("^"), marks :+ linkMark(href))
       } else if g(4).isDefined then {
         val t = g(4).get
-        if t.startsWith("^") then out += Left(textNode(t.drop(1).trim, marks :+ linkMark(AttachmentScheme + t.drop(1).trim)))
+        if t.startsWith("^") then
+          out += Left(textNode(t.drop(1).trim, marks :+ linkMark(AttachmentScheme + t.drop(1).trim)))
         else plain("@" + t.drop(1).stripPrefix("accountid:"))
       } else if g(5).isDefined then out += Left(textNode(g(5).get, marks :+ linkMark(g(5).get)))
       else if g(6).isDefined then {
@@ -267,8 +279,7 @@ object JiraWiki {
         // リンクの文字の中の URL は、もう一度リンクにしない
         if marks.exists(_.hcursor.get[String]("type").contains("link")) then plain(g(10).get)
         else out += Left(textNode(g(10).get, marks :+ linkMark(g(10).get)))
-      }
-      else if m.matched == "\\\\" then out += Left(hardBreak)
+      } else if m.matched == "\\\\" then out += Left(hardBreak)
       // {color} は外すだけ
     }
     plain(s.substring(pos))
@@ -303,11 +314,15 @@ object JiraWiki {
         }
       } else {
         val withMarks = c.downField("marks").focus.flatMap(_.asArray) match {
-          case Some(ms) if ms.exists(m => m.hcursor.downField("attrs").get[String]("href").exists(_.startsWith(AttachmentScheme))) =>
+          case Some(ms)
+              if ms.exists(m =>
+                m.hcursor.downField("attrs").get[String]("href").exists(_.startsWith(AttachmentScheme))
+              ) =>
             changed = true
             val fixed = ms.flatMap { m =>
               m.hcursor.downField("attrs").get[String]("href").toOption.filter(_.startsWith(AttachmentScheme)) match {
-                case Some(h) => url(h).map(u => m.hcursor.downField("attrs").downField("href").set(Json.fromString(u)).top.get)
+                case Some(h) =>
+                  url(h).map(u => m.hcursor.downField("attrs").downField("href").set(Json.fromString(u)).top.get)
                 case None => Some(m)
               }
             }

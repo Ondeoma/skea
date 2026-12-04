@@ -22,18 +22,35 @@ class BulkSpec extends ApiDbSuite {
       p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "一括", None).asJson)
       pid = p._2.hcursor.get[UUID]("id").toOption.get
       _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(viewer.id, Roles.View).asJson)
-      l1 <- env.post(at, s"/api/projects/$pid/labels", LabelReq("既存", None).asJson).map(_._2.hcursor.get[UUID]("id").toOption.get)
-      l2 <- env.post(at, s"/api/projects/$pid/labels", LabelReq("追加", None).asJson).map(_._2.hcursor.get[UUID]("id").toOption.get)
-      t1 <- env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq("一つ目", labelIds = List(l1)).asJson).map(_._2.as[TaskDto].toOption.get)
+      l1 <- env.post(
+        at,
+        s"/api/projects/$pid/labels",
+        LabelReq("既存", None).asJson
+      ).map(_._2.hcursor.get[UUID]("id").toOption.get)
+      l2 <- env.post(
+        at,
+        s"/api/projects/$pid/labels",
+        LabelReq("追加", None).asJson
+      ).map(_._2.hcursor.get[UUID]("id").toOption.get)
+      t1 <- env.post(
+        at,
+        s"/api/projects/$pid/tasks",
+        CreateTaskReq("一つ目", labelIds = List(l1)).asJson
+      ).map(_._2.as[TaskDto].toOption.get)
       t2 <- env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq("二つ目").asJson).map(_._2.as[TaskDto].toOption.get)
       c1 <- env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq("一つ目の子", parentId = Some(t1.id)).asJson)
         .map(_._2.as[TaskDto].toOption.get)
       // ラベルを足す: 今のラベルに足す
-      r1 <- env.post(at, "/api/tasks/bulk", BulkUpdateReq(List(t1.id, t2.id), Json.obj("priority" -> "high".asJson), List(l2)).asJson)
+      r1 <- env.post(
+        at,
+        "/api/tasks/bulk",
+        BulkUpdateReq(List(t1.id, t2.id), Json.obj("priority" -> "high".asJson), List(l2)).asJson
+      )
       _ = assertEquals(r1._2.hcursor.get[Int]("updated").toOption, Some(2))
       d1 <- env.get(at, s"/api/tasks/${t1.key}").map(_._2.as[TaskDetailDto].toOption.get)
       d2 <- env.get(at, s"/api/tasks/${t2.key}").map(_._2.as[TaskDetailDto].toOption.get)
-      _ = assertEquals((d1.task.labelIds.toSet, d2.task.labelIds.toSet, d1.task.priority), (Set(l1, l2), Set(l2), "high"))
+      _ =
+        assertEquals((d1.task.labelIds.toSet, d2.task.labelIds.toSet, d1.task.priority), (Set(l1, l2), Set(l2), "high"))
       // ラベルを外す: ほかのラベルは残す
       _ <- env.post(at, "/api/tasks/bulk", BulkUpdateReq(List(t1.id, t2.id), removeLabelIds = List(l2)).asJson)
       d1b <- env.get(at, s"/api/tasks/${t1.key}").map(_._2.as[TaskDetailDto].toOption.get)

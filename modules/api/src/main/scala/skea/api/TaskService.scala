@@ -494,7 +494,10 @@ final class TaskService(tasks: TaskStore,
             case Right((t, _)) =>
               val labels =
                 if add.isEmpty && remove.isEmpty then IO.pure(ch.labelIds)
-                else ch.labelIds.fold(tasks.labelIdsOf(t.id))(IO.pure).map(cur => Some((cur ++ add).distinct.filterNot(remove.contains)))
+                else
+                  ch.labelIds.fold(tasks.labelIdsOf(t.id))(IO.pure).map(cur =>
+                    Some((cur ++ add).distinct.filterNot(remove.contains))
+                  )
               labels.flatMap { ls =>
                 val c = ch.copy(expectedVersion = None, labelIds = ls)
                 if c.isEmpty then IO.pure(0) else update(op, t, c).map(_.fold(_ => 0, _ => 1))

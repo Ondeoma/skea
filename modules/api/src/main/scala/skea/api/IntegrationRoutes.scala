@@ -155,7 +155,9 @@ final class IntegrationRoutes(integ: IntegrationStore,
   /** 定期トリガーの次の実行（止まっていれば None）. */
   private def nextRun(r: RuleRow): IO[Option[java.time.Instant]] =
     IO.realTimeInstant.map { now =>
-      Automation.parseTrigger(r.trigger).toOption.collect { case (t: Automation.Trigger.Scheduled, _) => t }.filter(_ => r.enabled).flatMap { t =>
+      Automation.parseTrigger(r.trigger).toOption.collect { case (t: Automation.Trigger.Scheduled, _) => t }.filter(_ =>
+        r.enabled
+      ).flatMap { t =>
         t.schedule.upcoming(r.lastRunAt.getOrElse(r.createdAt), r.createdAt, zone, 1, r.scheduledRuns).headOption
       }
     }
@@ -179,21 +181,23 @@ final class IntegrationRoutes(integ: IntegrationStore,
     )
 
   private def ruleDto(r: RuleRow): IO[RuleDto] =
-    nextRun(r).flatMap(next => r.runAs.flatTraverse(users.find).map(u =>
-      RuleDto(
-        r.id,
-        r.name,
-        r.enabled,
-        r.trigger,
-        r.actions,
-        u.map(x => UserBrief(x.id, x.name, x.avatarUrl)),
-        r.incomingToken.map(t => s"${cfg.publicUrl}/hooks/automation/$t"),
-        r.lastRunAt,
-        r.createdAt,
-        next,
-        r.scheduledRuns
+    nextRun(r).flatMap(next =>
+      r.runAs.flatTraverse(users.find).map(u =>
+        RuleDto(
+          r.id,
+          r.name,
+          r.enabled,
+          r.trigger,
+          r.actions,
+          u.map(x => UserBrief(x.id, x.name, x.avatarUrl)),
+          r.incomingToken.map(t => s"${cfg.publicUrl}/hooks/automation/$t"),
+          r.lastRunAt,
+          r.createdAt,
+          next,
+          r.scheduledRuns
+        )
       )
-    ))
+    )
 
   private def repoDto(r: RepoRow) =
     RepoDto(
@@ -370,7 +374,8 @@ final class IntegrationRoutes(integ: IntegrationStore,
   private def postAutomationRun(req: Request[IO], id: UUID): IO[Response[IO]] =
     withItem(req, integ.rule(id), "ルール")(_.projectId)((s, r) =>
       respond(automation.runNow(Op(s), id, r.projectId))(n =>
-        audit(s, "automation.run_now", r.projectId, Json.obj("name" -> r.name.asJson)) *> Accepted(Json.obj("queued" -> n.asJson))
+        audit(s, "automation.run_now", r.projectId, Json.obj("name" -> r.name.asJson)) *>
+          Accepted(Json.obj("queued" -> n.asJson))
       )
     )
 
