@@ -35,6 +35,8 @@ case class State(detail: RV[Option[TaskDetailDto]] = RV(None),
                  ident: RV[Option[Ident]] = RV(None),
                  descContent: RV[Option[Json]] = RV(None),
                  rules: RV[List[ManualRuleDto]] = RV(Nil),
+                 attView: RV[String] = RV(Prefs.get("task.attView", "tile")),
+                 attOpen: RV[Boolean] = RV(Prefs.get("task.attOpen", "true") == "true"),
                  upload: ActionState)
 
 def initState() = State(upload = useAction())
@@ -194,6 +196,12 @@ def labels = Store.meta.mapC(_.map(_.labels).getOrElse(Nil))
 def fields = Store.meta.mapC(_.map(_.fields).getOrElse(Nil))
 def statusOf(s: State) = computed { s.detail.v.flatMap(d => Store.meta.v.flatMap(_.statuses.find(_.id == d.task.statusId))) }
 def overdue(s: State) = computed { s.detail.v.exists(d => Fmt.isOverdue(d.task.dueDate, statusOf(s).v.exists(_.category == StatusCategory.Done))) }
+/** 添付ファイルの見せ方（tile / list）と開閉は、この端末で覚えておく. */
+def setAttView(s: State, v: String): Unit = { s.attView := v; Prefs.set("task.attView", v) }
+def toggleAtt(s: State): Unit = { s.attOpen := !s.attOpen.v; Prefs.set("task.attOpen", s.attOpen.v.toString) }
+def attViewClass(s: State, v: String) = s.attView.mapC(x => if (x == v) "ghost small active" else "ghost small")
+def isImage(a: AttachmentDto): Boolean = a.contentType.startsWith("image/")
+
 def tabClass(s: State, name: String) = s.tab.mapC(x => if (x == name) "active" else "")
 def projectLink(s: State) = s.detail.mapC(_.map(d => "/p/" + d.task.key.takeWhile(_ != '-') + "/board").getOrElse("/"))
 def isWeb(s: State) = s.linkKind.mapC(_ == LinkKind.Web)
@@ -282,17 +290,36 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
           </section>
 
           <section v-if="d.attachments.nonEmpty">
-            <h3>添付ファイル</h3>
-            <div class="atts">
-              <div v-for="a in d.attachments" :key="a.id" class="att">
-                <a :href="a.url" target="_blank" rel="noopener">
-                  <img v-if='a.contentType.startsWith("image/")' :src="a.url" alt="" loading="lazy">
-                  <span v-else class="file-icon">📄</span>
-                </a>
-                <div class="small att-name"><a :href="a.url" target="_blank" rel="noopener">{{ a.fileName }}</a></div>
-                <div class="muted small">{{ Formats.bytes(a.size) }} <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button></div>
-              </div>
+            <div class="row att-head">
+              <h3 class="grow"><button class="fold" :aria-expanded="s.attOpen.v.toString" @click="toggleAtt(s)">{{ if (s.attOpen.v) "▾" else "▸" }} 添付ファイル <span class="muted small">（{{ d.attachments.size }}）</span></button></h3>
+              <template v-if="s.attOpen">
+                <button :class='attViewClass(s, "tile")' title="タイルで表示" @click='setAttView(s, "tile")'>▦</button>
+                <button :class='attViewClass(s, "list")' title="リストで表示" @click='setAttView(s, "list")'>☰</button>
+              </template>
             </div>
+            <template v-if="s.attOpen">
+              <div v-if='computed { s.attView.v == "list" }' class="att-list">
+                <div v-for="a in d.attachments" :key="a.id" class="att-row">
+                  <a :href="a.url" target="_blank" rel="noopener" class="thumb">
+                    <img v-if="isImage(a)" :src="a.url" alt="" loading="lazy">
+                    <span v-else>📄</span>
+                  </a>
+                  <a :href="a.url" target="_blank" rel="noopener" class="grow ell small">{{ a.fileName }}</a>
+                  <span class="muted small">{{ Formats.bytes(a.size) }}</span>
+                  <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button>
+                </div>
+              </div>
+              <div v-else class="atts">
+                <div v-for="a in d.attachments" :key="a.id" class="att">
+                  <a :href="a.url" target="_blank" rel="noopener">
+                    <img v-if="isImage(a)" :src="a.url" alt="" loading="lazy">
+                    <span v-else class="file-icon">📄</span>
+                  </a>
+                  <div class="small att-name"><a :href="a.url" target="_blank" rel="noopener">{{ a.fileName }}</a></div>
+                  <div class="muted small">{{ Formats.bytes(a.size) }} <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button></div>
+                </div>
+              </div>
+            </template>
           </section>
 
           <section v-if="d.commits.nonEmpty">
@@ -425,6 +452,15 @@ section { margin-bottom: 1.2rem; }
 .att img { width: 100%; height: 90px; object-fit: cover; border-radius: 5px; display: block; }
 .file-icon { display: flex; height: 90px; align-items: center; justify-content: center; font-size: 2rem; }
 .att-name { word-break: break-all; margin-top: .2rem; }
+.att-head { align-items: center; gap: .3rem; margin-bottom: .4rem; }
+.att-head h3 { margin: 0; }
+.fold { all: unset; cursor: pointer; font: inherit; }
+.fold:focus-visible { outline: 2px solid var(--accent); border-radius: 4px; }
+.att-head .active { background: var(--line); }
+.att-list { border-top: 1px solid var(--line); }
+.att-row { display: flex; gap: .6rem; align-items: center; padding: .25rem 0; border-bottom: 1px solid var(--line); }
+.att-row .thumb { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; }
+.att-row .thumb img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; display: block; }
 .side { background: var(--side); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; position: sticky; top: calc(var(--header) + 1rem); }
 @media (max-width: 900px) { .side { position: static; } }
 .side select, .side input[type="text"], .side input[type="date"], .side textarea { width: 100%; min-width: 0; }
