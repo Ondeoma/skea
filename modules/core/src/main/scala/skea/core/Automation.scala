@@ -27,6 +27,8 @@ object Automation {
     case SprintStarted
     case SprintCompleted
     case CommitLinked
+    case PullLinked
+    case PullMerged
     case WorklogAdded
 
     /** schedule のとおりに（以前の形の time・intervalMinutes も読む）。query を指定すると一致したタスクごとに実行する。 */
@@ -49,6 +51,8 @@ object Automation {
       case "sprint.started" => Some("sprint_started")
       case "sprint.completed" => Some("sprint_completed")
       case "commit.linked" => Some("commit_linked")
+      case "pull.linked" => Some("pull_linked")
+      case "pull.merged" => Some("pull_merged")
       case "worklog.added" => Some("worklog_added")
       case _ => None
     }
@@ -62,6 +66,8 @@ object Automation {
     case Trigger.SprintStarted => "sprint_started"
     case Trigger.SprintCompleted => "sprint_completed"
     case Trigger.CommitLinked => "commit_linked"
+    case Trigger.PullLinked => "pull_linked"
+    case Trigger.PullMerged => "pull_merged"
     case Trigger.WorklogAdded => "worklog_added"
     case _: Trigger.Scheduled => "scheduled"
     case Trigger.Manual => "manual"
@@ -88,6 +94,8 @@ object Automation {
         case "sprint_started" => Right(Trigger.SprintStarted)
         case "sprint_completed" => Right(Trigger.SprintCompleted)
         case "commit_linked" => Right(Trigger.CommitLinked)
+        case "pull_linked" => Right(Trigger.PullLinked)
+        case "pull_merged" => Right(Trigger.PullMerged)
         case "worklog_added" => Right(Trigger.WorklogAdded)
         case "scheduled" =>
           val query = c.get[String]("query").toOption.filter(_.trim.nonEmpty)

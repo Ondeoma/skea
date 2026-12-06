@@ -11,6 +11,19 @@ final case class ScmCommit(sha: String,
                            branch: Option[String],
                            repo: Option[String] = None)
 
+/** プルリクエスト（GitHub・Forgejo の pull_request の形）。state は open・closed・merged。 */
+final case class ScmPull(repo: Option[String],
+                         number: Int,
+                         title: String,
+                         body: String,
+                         url: String,
+                         state: String,
+                         branch: Option[String],
+                         headSha: Option[String])
+
+/** CI の実行の結果（workflow_run の形）。 */
+final case class ScmRun(repo: Option[String], headSha: String, workflow: String, conclusion: String, url: String)
+
 enum ScmProvider {
   case GitHub, GitLab, Bitbucket, Forgejo
 }

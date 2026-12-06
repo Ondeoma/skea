@@ -75,6 +75,8 @@ val triggerTypes: List[(String, String)] = List(
   "comment_added" -> "コメントが追加されたとき",
   "worklog_added" -> "作業時間が記録されたとき",
   "commit_linked" -> "コミットがリンクされたとき",
+  "pull_linked" -> "プルリクエストがリンクされたとき",
+  "pull_merged" -> "リンクしたプルリクエストがマージされたとき",
   "sprint_started" -> "スプリントが開始されたとき",
   "sprint_completed" -> "スプリントが完了したとき",
   "scheduled" -> "スケジュール（毎日・毎週・毎月・カスタム）",

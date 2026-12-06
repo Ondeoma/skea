@@ -380,11 +380,12 @@ class ImportSpec extends ApiDbSuite {
         (at("01/Mar/24 9:30 AM"), at("2024-03-05 18:00"), Some(at("2024-03-04T12:00:00.000+0900")))
       )
       _ = assertEquals(
-        d.attachments.map(x => (x.fileName, x.size, x.contentType, x.createdBy.map(_.id), x.createdAt)),
+        // 同じ日時の添付は並び順が決まらないので、名前で並べて比べる
+        d.attachments.map(x => (x.fileName, x.size, x.contentType, x.createdBy.map(_.id), x.createdAt)).sortBy(_._1),
         List(
           ("画面.png", 3L, "image/png", Some(ed.id), at("02/Mar/24 10:00 AM")),
           ("図.png", 3L, "image/png", Some(ed.id), at("02/Mar/24 10:00 AM"))
-        )
+        ).sortBy(_._1)
       )
       // Jira の記法で読み、本文の画像・添付へのリンクを取り込んだ添付につなぐ
       _ = {

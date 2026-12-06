@@ -165,6 +165,14 @@ object EventHub {
           "repo" -> "example/app".asJson,
           "branch" -> "main".asJson
         )
+      case EventKind.PullLinked | EventKind.PullMerged => Json.obj(
+          "number" -> 42.asJson,
+          "title" -> s"$key ログイン画面を追加".asJson,
+          "url" -> "https://git.example.com/example/app/pulls/42".asJson,
+          "repo" -> "example/app".asJson,
+          "branch" -> s"${key.toLowerCase}-login".asJson,
+          "state" -> (if kind == EventKind.PullMerged then "merged" else "open").asJson
+        )
       case EventKind.AttachmentAdded => Json.obj(
           "attachmentId" -> UUID.fromString("00000000-0000-4000-8000-000000000006").asJson,
           "fileName" -> "画面設計.png".asJson

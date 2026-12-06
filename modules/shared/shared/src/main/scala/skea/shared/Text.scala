@@ -86,6 +86,8 @@ object EventText {
       case "milestone.updated" => s"マイルストーン「${str(detail, "name")}」を変更しました"
       case "milestone.deleted" => "マイルストーンを削除しました"
       case EventKind.CommitLinked => s"${subj}にコミット ${str(detail, "sha").take(8)} がリンクされました"
+      case EventKind.PullLinked => s"${subj}にプルリクエスト #${detail.hcursor.get[Int]("number").getOrElse(0)} がリンクされました"
+      case EventKind.PullMerged => s"${subj}のプルリクエスト #${detail.hcursor.get[Int]("number").getOrElse(0)} がマージされました"
       case EventKind.AttachmentAdded => s"${subj}にファイル「${str(detail, "fileName")}」を添付しました"
       case "task.ranked" => s"${subj}の並び順を変えました"
       case "comment.reacted" => s"${subj}のコメントにリアクションしました"

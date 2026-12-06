@@ -92,7 +92,8 @@ final class TaskRoutes(tasks: TaskStore,
             d.commits,
             d.attachments,
             role.asString,
-            d.latestEventId
+            d.latestEventId,
+            d.pulls
           ))
         )
     }

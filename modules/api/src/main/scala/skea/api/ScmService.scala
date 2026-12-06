@@ -38,9 +38,28 @@ final class ScmService(integ: IntegrationStore,
           case None => IO.pure(Left(AppError(ErrorCode.ScmProviderUnknown)))
           case Some(p) if !ScmWebhook.verify(p, r.secret, headers, body) =>
             IO.pure(Left(AppError(ErrorCode.ScmSignatureInvalid)))
+          case Some(p) if ScmWebhook.event(p, headers).contains("pull_request") =>
+            ScmWebhook.pull(p, text(body)) match {
+              case Left(e) => IO.pure(Left(AppError(ErrorCode.InvalidInput, e)))
+              case Right(pr) => Integrations.called("scm.webhook", "ok") *> linkPull(r, pr).map(Right(_))
+            }
+          case Some(p) if ScmWebhook.event(p, headers).contains("workflow_run") =>
+            ScmWebhook.run(p, text(body)) match {
+              case Left(e) => IO.pure(Left(AppError(ErrorCode.InvalidInput, e)))
+              case Right(None) => IO.pure(Right(0))
+              case Right(Some(run)) =>
+                tasks.setPullCi(
+                  r.id,
+                  run.repo.getOrElse(r.name),
+                  run.headSha,
+                  run.workflow,
+                  run.conclusion,
+                  safeUrl(run.url)
+                ).map(Right(_))
+            }
           case Some(p) if !ScmWebhook.isPush(p, headers) => IO.pure(Right(0))
           case Some(p) =>
-            ScmWebhook.commits(p, new String(body, StandardCharsets.UTF_8)) match {
+            ScmWebhook.commits(p, text(body)) match {
               case Left(e) => IO.pure(Left(AppError(ErrorCode.InvalidInput, e)))
               case Right(cs) => Integrations.called("scm.webhook", "ok") *> linkAll(r, cs).map(Right(_))
             }
@@ -68,9 +87,7 @@ final class ScmService(integ: IntegrationStore,
                   Json.obj(
                     "sha" -> c.sha.asJson,
                     "message" -> c.message.take(500).asJson,
-                    "url" -> Option(c.url.trim).filter(u =>
-                      u.startsWith("https://") || u.startsWith("http://")
-                    ).getOrElse("").asJson,
+                    "url" -> safeUrl(c.url).asJson,
                     "author" -> c.author.asJson,
                     "repo" -> repo.asJson,
                     "branch" -> c.branch.asJson
@@ -79,6 +96,55 @@ final class ScmService(integ: IntegrationStore,
             }
           }).map(_.sum)
         }.map(_.sum)
+    }
+
+  private def text(body: Array[Byte]): String = new String(body, StandardCharsets.UTF_8)
+
+  /** 画面のリンクにしてよい URL（http・https）だけ。ほかは空。 */
+  private def safeUrl(u: String): String = skea.shared.Urls.http(u).getOrElse("")
+
+  /**
+   * プルリクエストを、タイトル・説明・ブランチ名のタスクキーでタスクにリンクする。
+   * 新しくリンクしたら pull.linked、マージされたら pull.merged を出す（自動化のトリガー。マージでタスクを完了にするなど）。
+   */
+  def linkPull(r: RepoRow, pr: ScmPull): IO[Int] =
+    projects.find(r.projectId).flatMap {
+      case None => IO.pure(0)
+      case Some(p) =>
+        val owner = Option.when(r.allRepos)(r.name.trim.toLowerCase).filter(_.nonEmpty)
+        val repo = pr.repo.getOrElse(r.name)
+        if owner.exists(o => !repo.toLowerCase.startsWith(o + "/")) then IO.pure(0)
+        else {
+          val keys = TaskKeys.extract(pr.title + "\n" + pr.body + "\n" + pr.branch.getOrElse("").toUpperCase)
+            .filter(_.startsWith(p.key + "-")).distinct
+          tasks.idsByKeys(p.id, keys).flatMap(_.values.toList.traverse { tid =>
+            tasks.linkPull(
+              tid,
+              r.id,
+              repo,
+              pr.number,
+              pr.title.take(300),
+              safeUrl(pr.url),
+              pr.state,
+              pr.branch,
+              pr.headSha
+            )
+              .flatMap { prev =>
+                val detail = Json.obj(
+                  "number" -> pr.number.asJson,
+                  "title" -> pr.title.take(300).asJson,
+                  "url" -> safeUrl(pr.url).asJson,
+                  "repo" -> repo.asJson,
+                  "branch" -> pr.branch.asJson,
+                  "state" -> pr.state.asJson
+                )
+                val linked = hub.emitSystem(p.id, Some(tid), "scm", EventKind.PullLinked, detail).whenA(prev.isEmpty)
+                val merged = hub.emitSystem(p.id, Some(tid), "scm", EventKind.PullMerged, detail)
+                  .whenA(pr.state == "merged" && !prev.contains("merged"))
+                (linked *> merged).as(1)
+              }
+          }).map(_.sum)
+        }
     }
 
   def poll(r: RepoRow): Res[Int] =

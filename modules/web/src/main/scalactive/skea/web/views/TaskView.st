@@ -211,6 +211,19 @@ def noDesc(s: State) = computed { !s.editDesc.v && s.detail.v.exists(_.descripti
 def pageClass(props: Props): String = if (props.modal) "tv in-modal" else "page tv"
 def catOf(id: UUID): String = Fmt.statusCat(Store.meta.v, id)
 def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
+
+/** リンクしたプルリクエストの状態と CI の表示. */
+def pullState(st: String): String = st match {
+  case "open" => "オープン"
+  case "merged" => "マージ済み"
+  case _ => "クローズ"
+}
+def ciLabel(st: String): String = st match {
+  case "success" => "✓ 成功"
+  case "failure" | "error" => "✗ 失敗"
+  case "cancelled" => "取り消し"
+  case other => other
+}
 </script>
 
 <template>
@@ -320,6 +333,18 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
                 </div>
               </div>
             </template>
+          </section>
+
+          <section v-if="d.pulls.nonEmpty">
+            <h3>プルリクエスト</h3>
+            <div v-for="pr in d.pulls" :key='pr.repoName + "#" + pr.number' class="commit small">
+              <span :class='"pr-state pr-" + pr.state'>{{ pullState(pr.state) }}</span>
+              <a :href="Fmt.href(pr.url)" target="_blank" rel="noopener" class="key">#{{ pr.number }}</a>
+              <span class="grow">{{ pr.title }}</span>
+              <a v-if="pr.ciState.isDefined" :href='Fmt.href(pr.ciUrl.getOrElse(""))' target="_blank" rel="noopener"
+                :class='"pr-ci pr-ci-" + pr.ciState.getOrElse("")'>CI {{ ciLabel(pr.ciState.getOrElse("")) }}</a>
+              <span class="muted">{{ pr.repoName }} · {{ Fmt.ago(pr.updatedAt) }}</span>
+            </div>
           </section>
 
           <section v-if="d.commits.nonEmpty">
@@ -444,6 +469,13 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
 section { margin-bottom: 1.2rem; }
 .desc { padding: .2rem 0; }
 .actions { margin-top: .4rem; }
+.pr-state { border-radius: 999px; padding: 0 .5rem; font-size: .75rem; color: #fff; flex: none; }
+.pr-open { background: #16a34a; }
+.pr-merged { background: #7c3aed; }
+.pr-closed { background: #6b7280; }
+.pr-ci { flex: none; font-size: .75rem; }
+.pr-ci-success { color: #16a34a; }
+.pr-ci-failure, .pr-ci-error { color: #dc2626; }
 .link-row, .commit { display: flex; gap: .6rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid var(--line); }
 .kind { width: 8em; flex: none; }
 .addlink { margin-top: .5rem; }

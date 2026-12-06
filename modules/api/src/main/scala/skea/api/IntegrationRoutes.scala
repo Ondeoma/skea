@@ -215,9 +215,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
     )
 
   /** 実行するユーザーは、自分か（空なら作成者）、もとから設定されている人だけ。他人を指定できるのはシステム管理者だけ。 */
-  private def httpUrl(u: String): Boolean = {
-    val t = u.trim.toLowerCase; t.startsWith("https://") || t.startsWith("http://")
-  }
+  private def httpUrl(u: String): Boolean = skea.shared.Urls.isHttp(u)
 
   private def ruleOk(s: AuthSession, r: RuleReq, current: Option[UUID] = None): Either[String, Unit] =
     if r.name.trim.isEmpty then Left("名前を入力してください")

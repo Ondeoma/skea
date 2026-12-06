@@ -222,6 +222,8 @@ object EventKind {
   val SprintStarted = "sprint.started"
   val SprintCompleted = "sprint.completed"
   val CommitLinked = "commit.linked"
+  val PullLinked = "pull.linked"
+  val PullMerged = "pull.merged"
   val AttachmentAdded = "attachment.added"
   val all: List[String] = List(
     TaskCreated,
@@ -236,6 +238,8 @@ object EventKind {
     SprintStarted,
     SprintCompleted,
     CommitLinked,
+    PullLinked,
+    PullMerged,
     AttachmentAdded
   )
   def label(k: String): String = k match {
@@ -251,6 +255,8 @@ object EventKind {
     case SprintStarted => "スプリントの開始"
     case SprintCompleted => "スプリントの完了"
     case CommitLinked => "コミットのリンク"
+    case PullLinked => "プルリクエストのリンク"
+    case PullMerged => "プルリクエストのマージ"
     case AttachmentAdded => "添付ファイルの追加"
     case _ => k
   }
@@ -455,6 +461,18 @@ final case class CommitDto(repoName: String,
                            branch: Option[String],
                            committedAt: Timestamp) derives Encoder.AsObject, Decoder
 
+/** タスクにリンクしたプルリクエスト。state は open・closed・merged、ciState は先頭のコミットの CI の結果。 */
+final case class PullLinkDto(repoName: String,
+                             provider: String,
+                             number: Int,
+                             title: String,
+                             url: String,
+                             state: String,
+                             branch: Option[String],
+                             ciState: Option[String],
+                             ciUrl: Option[String],
+                             updatedAt: Timestamp) derives Encoder.AsObject, Decoder
+
 final case class AttachmentDto(id: UUID,
                                fileName: String,
                                size: Long,
@@ -477,7 +495,8 @@ final case class TaskDetailDto(task: TaskDto,
                                commits: List[CommitDto],
                                attachments: List[AttachmentDto],
                                role: String,
-                               latestEventId: Long) derives Encoder.AsObject, Decoder
+                               latestEventId: Long,
+                               pulls: List[PullLinkDto] = Nil) derives Encoder.AsObject, Decoder
 
 final case class CreateTaskReq(title: String,
                                description: Option[Json] = None,

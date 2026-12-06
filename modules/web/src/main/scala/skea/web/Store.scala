@@ -218,9 +218,7 @@ object Fmt {
   }
 
   /** 外部の URL を href に入れるときの確認（http(s) 以外は無効にする）. */
-  def href(u: String): String = {
-    val t = u.trim; if (t.toLowerCase.startsWith("https://") || t.toLowerCase.startsWith("http://")) t else "#"
-  }
+  def href(u: String): String = skea.shared.Urls.http(u).getOrElse("#")
 
   /** from から to まで何日か（yyyy-MM-dd. to が前なら負）. */
   def daysBetween(from: String, to: String): Int =

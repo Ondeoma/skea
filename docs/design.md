@@ -171,7 +171,7 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 
 - ルール ＝ トリガー ＋ アクションの列（JSON で保存）。
 - **トリガー**：`task_created`、`task_updated`（フィールド指定可）、`status_changed`（遷移元・遷移先）、`comment_added`、
-  `sprint_started`、`sprint_completed`、`commit_linked`、`scheduled`（毎日の時刻・間隔）、`manual`（タスク画面のボタン）、
+  `sprint_started`、`sprint_completed`、`commit_linked`、`pull_linked`・`pull_merged`（リンクしたプルリクエスト）、`scheduled`（毎日の時刻・間隔）、`manual`（タスク画面のボタン）、
   `incoming_webhook`（ルールごとの秘密のURL）。
 - **条件**：`all`/`any`/`not` の組み合わせと、フィールドの比較（`eq`/`neq`/`contains`/`in`/`empty`/`gt`/`lt` など）。
 - **アクション**：フィールドの設定、ステータスの変更、担当者の設定、ラベル・ウォッチャーの追加、コメント、サブタスクの作成、
@@ -201,6 +201,10 @@ skea はチーム向けのタスク管理システムです（プロジェクト
   （`repository.full_name`、GitLab は `project.path_with_namespace`）から取り、`task_commit.repo_name` に保存する。
   名前に組織名などを入れると、その配下のリポジトリだけを対象にする。ポーリングでは最近更新された20件のリポジトリを確認する。
 - リンクしたときは `commit_linked` イベント（自動化のトリガー）を出す。
+- **プルリクエスト**（GitHub・Forgejo・Gitea・spiwakawaka の `pull_request`）：タイトル・説明・ブランチ名のタスクキーで、
+  タスクに `task_pull` としてリンクし、タスクの画面に状態（オープン・マージ済み・クローズ）を出す。新しくリンクしたら `pull.linked`、
+  マージされたら `pull.merged` のイベントを出す（自動化の `pull_linked`・`pull_merged`。例: マージでタスクを完了にする）。
+- **CI**（`workflow_run` の完了）：先頭のコミットが同じプルリクエストに、CI の結果（成功・失敗など）を付ける。ワークフローごとに持ち、どれかが失敗なら失敗とする（同じワークフローのやり直しの成功で置き換わる）。先頭が変わったら消す。
 
 ## 11. skiwi・skawau・stui との連携
 

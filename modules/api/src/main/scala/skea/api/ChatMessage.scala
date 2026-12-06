@@ -87,6 +87,12 @@ object ChatMessage {
         val repo = str(d, "repo")
         val link = Option(str(d, "url")).filter(_.nonEmpty).fold(s"`$sha`")(u => s"[`$sha`]($u)")
         task("🔗", s"コミット $link $msg" + (if repo.isEmpty then "" else s"（$repo）"))
+      case EventKind.PullLinked | EventKind.PullMerged =>
+        val n = d.get[Int]("number").getOrElse(0)
+        val link = Option(str(d, "url")).filter(_.nonEmpty).fold(s"#$n")(u => s"[#$n]($u)")
+        val repo = Option(str(d, "repo")).filter(_.nonEmpty).fold("")(r => s"（$r）")
+        if event == EventKind.PullMerged then task("🔀", s"プルリクエスト $link ${str(d, "title")} がマージされました$repo")
+        else task("🔗", s"プルリクエスト $link ${str(d, "title")} がリンクされました$repo")
       case EventKind.AttachmentAdded => task("📎", s"$actor がファイル「${str(d, "fileName")}」を添付しました")
       case "ping" => Message("skea からのテスト通知", s"$pName の通知の設定を確かめるためのテストです（$actor が送りました）。", board)
       case other => task("🔔", s"$actor: ${EventKind.label(other)}")
