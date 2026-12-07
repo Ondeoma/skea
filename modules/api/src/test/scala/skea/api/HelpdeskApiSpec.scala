@@ -14,21 +14,6 @@ import java.util.UUID
  * ヘルプデスクの API: "ユーザ"（requester）に、内部コメント・共有されていないタスク・エージェント向けの API が見えないこと。
  * DB を使う（ApiDbSuite）。
  */
-object HelpdeskApiSpec {
-
-  /** テスト用のメモリ上の保存先（S3 の代わり）。 */
-  final class MemoryBlobs extends sbirds.storage.BlobStore {
-    private val m = new java.util.concurrent.ConcurrentHashMap[String, (String, Array[Byte])]()
-    def put(key: String, file: fs2.io.file.Path, contentType: String): IO[Unit] =
-      IO.blocking(java.nio.file.Files.readAllBytes(file.toNioPath)).map(b => m.put(key, (contentType, b))).void
-    def get(key: String): IO[Option[(sbirds.storage.BlobMeta, fs2.Stream[IO, Byte])]] =
-      IO(Option(m.get(key)).map((ct, b) => (sbirds.storage.BlobMeta(ct, b.length.toLong), fs2.Stream.emits(b.toSeq))))
-    def delete(key: String): IO[Unit] = IO(m.remove(key)).void
-    def copy(from: String, to: String): IO[Boolean] = IO(Option(m.get(from)).exists(v => { m.put(to, v); true }))
-    def keys: Set[String] = scala.jdk.CollectionConverters.SetHasAsScala(m.keySet()).asScala.toSet
-  }
-}
-
 class HelpdeskApiSpec extends ApiDbSuite {
 
   private def doc(text: String): Json = RichText.fromPlain(text)

@@ -54,7 +54,7 @@ abstract class ApiDbSuite extends CatsEffectSuite {
     val hub = new EventHub(tasks, projects, integ)
     val notifier = new NotifyService(activity, projects, users, help, sess, apiCfg)
     val svc = new TaskService(tasks, projects, access, hub, notifier, Set.empty)
-    val blobs = new HelpdeskApiSpec.MemoryBlobs
+    val blobs = new sbirds.storage.MemoryBlobStore
     val files = new Attachments(tasks, users, hub, Some(blobs))
     val emoji = new EmojiStore(xa)
     val jira = Client.fromHttpApp(jiraApp)
