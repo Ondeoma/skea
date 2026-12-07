@@ -42,7 +42,9 @@ services:
       etcd --name etcd --data-dir /etcd-data
       --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://etcd:2379
       --listen-peer-urls http://0.0.0.0:2380 --initial-advertise-peer-urls http://etcd:2380
-      --initial-cluster etcd=http://etcd:2380 --enable-v2=false
+      --initial-cluster etcd=http://etcd:2380 --enable-v2=false --unsafe-no-fsync
+    # 試験用. ディスクへの書き込みが遅いと Patroni が etcd に届かずプライマリを降ろしてしまうので、メモリに置き fsync しない
+    tmpfs: [/etcd-data]
   pg1:
     <<: *pg
     hostname: pg1
@@ -75,4 +77,4 @@ services:
     environment: { SCALAS3_ACCESS_KEY: skea, SCALAS3_SECRET_KEY: skeaskeaskeaskea }
   mail:
     image: axllent/mailpit:v1.27
-    ports: ["8027:8025"]
+    ports: ["127.0.0.1:8029:8025"]   # 8027 は stui の開発用の Mailpit が使う
