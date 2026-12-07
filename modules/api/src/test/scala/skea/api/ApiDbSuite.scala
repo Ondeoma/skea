@@ -119,7 +119,16 @@ abstract class ApiDbSuite extends CatsEffectSuite {
         ).routes <+>
         new HelpRoutes(help, projects, tasks, activity, svc, hub, notifier, files, sess, access, apiCfg).routes <+>
         new SearchRoutes(search, projects, activity, sess, access).routes <+>
-        new UserRoutes(users, projects, activity, Some(blobs), emoji, sess, access).routes <+>
+        new UserRoutes(
+          users,
+          projects,
+          activity,
+          Some(blobs),
+          emoji,
+          sbirds.auth.IdpDirectory.none,
+          sess,
+          access
+        ).routes <+>
         new TemplateRoutes(
           new TemplateStore(xa),
           new TemplateService(new TemplateStore(xa), projects, svc, sess, new JobLock(xa, "test"), apiCfg),

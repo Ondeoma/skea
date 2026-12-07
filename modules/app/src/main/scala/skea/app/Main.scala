@@ -15,7 +15,7 @@ import org.http4s.*
 import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.server.EmberServerBuilder
 import skea.api.*
-import sbirds.auth.{OidcClient, OidcConfig}
+import sbirds.auth.{IdpDirectory, OidcClient, OidcConfig}
 import skea.auth.SecretBox
 import skea.db.*
 import skea.integrations.ScmApi
@@ -150,7 +150,16 @@ object Main extends IOApp.Simple {
             e => Log.report(ErrorCode.HealthCheckFailed, "", e)
           ) <+>
             new AuthRoutes(oidc, users, activity, sess, access, cfg.api).routes <+>
-            new UserRoutes(users, projects, activity, blobs, emojis, sess, access).routes <+>
+            new UserRoutes(
+              users,
+              projects,
+              activity,
+              blobs,
+              emojis,
+              new IdpDirectory(http, cfg.oidc),
+              sess,
+              access
+            ).routes <+>
             new ProjectRoutes(projects, tasks, users, activity, svc, hub, sess, access, cfg.api).routes <+>
             new TaskRoutes(
               tasks,
