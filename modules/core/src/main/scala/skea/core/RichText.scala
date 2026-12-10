@@ -221,16 +221,24 @@ object RichText {
     case "horizontalRule" => b.append("<hr>")
     case "hardBreak" => b.append("<br>")
     case "image" =>
-      attr(n, "src").as[String].toOption.flatMap(safeUrl).foreach { src =>
-        val alt = attr(n, "alt").as[String].getOrElse("")
-        val width =
-          attr(n, "width").as[Double].toOption.map(_.round.toInt).filter(w => w >= 16 && w <= 4000).fold("")(w =>
-            s""" width="$w""""
+      val alt = attr(n, "alt").as[String].getOrElse("")
+      attr(n, "src").as[String].toOption.flatMap(safeUrl).foreach {
+        // 外のサーバーの画像は読み込まずにリンクにする（開いた人の IP・時刻を外に知らせない）
+        case src if !src.startsWith("/") =>
+          b.append(
+            s"""<a href="${Html.escape(src)}" target="_blank" rel="noopener noreferrer nofollow">🖼 ${Html.escape(
+                if alt.trim.nonEmpty then alt else src
+              )}</a>"""
           )
-        val align = attr(n, "align").as[String].toOption.filter(Set("left", "center", "right")).fold("")(a =>
-          s""" data-align="$a""""
-        )
-        b.append(s"""<img src="${Html.escape(src)}" alt="${Html.escape(alt)}"$width$align loading="lazy">""")
+        case src =>
+          val width =
+            attr(n, "width").as[Double].toOption.map(_.round.toInt).filter(w => w >= 16 && w <= 4000).fold("")(w =>
+              s""" width="$w""""
+            )
+          val align = attr(n, "align").as[String].toOption.filter(Set("left", "center", "right")).fold("")(a =>
+            s""" data-align="$a""""
+          )
+          b.append(s"""<img src="${Html.escape(src)}" alt="${Html.escape(alt)}"$width$align loading="lazy">""")
       }
     case "table" => b.append("<table>"); b.append("<tbody>"); children(n, b); b.append("</tbody></table>")
     case "tableRow" => wrap("tr", n, b)
@@ -333,6 +341,12 @@ object RichText {
         nodes(n.hcursor).flatMap(go)
     go(doc).toSet
   }
+
+  private val AttachmentUrl = "/api/attachments/([0-9a-fA-F-]{36})".r
+
+  /** 文書から参照している添付ファイル（/api/attachments/ID の画像・リンク）。 */
+  def attachmentRefs(doc: Json): Set[UUID] =
+    AttachmentUrl.findAllMatchIn(doc.noSpaces).flatMap(m => uuidOpt(m.group(1))).toSet
 
   /** 文書として最低限の形か（type が doc）。 */
   def valid(doc: Json): Boolean = tpe(doc) == "doc" && depth(doc) <= MaxDepth

@@ -479,7 +479,8 @@ final case class AttachmentDto(id: UUID,
                                contentType: String,
                                createdBy: Option[UserBrief],
                                createdAt: Timestamp,
-                               url: String) derives Encoder.AsObject, Decoder
+                               url: String,
+                               internal: Boolean = false) derives Encoder.AsObject, Decoder
 
 final case class TaskDetailDto(task: TaskDto,
                                description: Option[Json],

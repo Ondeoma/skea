@@ -31,14 +31,12 @@ final class LinkServiceRoutes(store: IntegrationTokenStore,
                               box: SecretBox,
                               cache: LinkServiceRoutes.Cache,
                               val sessions: SessionAuth,
-                              val access: Access2,
+                              val access: ProjectAccess,
                               cfg: ApiConfig)
   extends RouteSupport {
   import LinkServiceRoutes.*
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
-
-    /** 設定されたサービスと、自分が連携済みかどうか。 */
     case req @ GET -> Root / "api" / "integrations" / "links" => getIntegrationsLinks(req)
     case req @ GET -> Root / "api" / "integrations" / p / "connect" if kinds.contains(p) =>
       getIntegrationConnect(req, p)
@@ -117,6 +115,7 @@ final class LinkServiceRoutes(store: IntegrationTokenStore,
       }
     } yield res
 
+  /** 設定されたサービスと、自分が連携済みかどうか。 */
   private def getIntegrationsLinks(req: Request[IO]): IO[Response[IO]] =
     authed(req)(s =>
       sessions.appNames(req).flatMap(names =>

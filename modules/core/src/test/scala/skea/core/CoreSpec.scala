@@ -185,7 +185,7 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(JiraWiki.resolveAttachments(JiraWiki.toDoc("ただの文"), urls), None)
   }
 
-  test("Automation: 条件とスマート値") {
+  test("Automation: 条件と差し込みの値") {
     val ctx =
       parse("""{"task":{"key":"SKEA-1","status":{"name":"完了","category":"done"},"labels":["バグ","UI"],"spentMinutes":30,
       "assignee":null,"dueDate":"2026-11-20"},"event":{"changes":["statusId"]}}""").toOption.get
@@ -476,5 +476,28 @@ class CoreSpec extends munit.FunSuite {
         Some("jira")
       ))
     )
+  }
+
+  test("RichText: 外のサーバーの画像は読み込まずにリンクにする・本文が参照する添付") {
+    val a = UUID.randomUUID()
+    val doc = parse(s"""{"type":"doc","content":[
+      {"type":"image","attrs":{"src":"https://tracker.example.com/p.png","alt":"図"}},
+      {"type":"image","attrs":{"src":"/api/attachments/$a"}}
+    ]}""").toOption.get
+    assertEquals(
+      RichText.toHtml(doc),
+      s"""<a href="https://tracker.example.com/p.png" target="_blank" rel="noopener noreferrer nofollow">🖼 図</a>""" +
+        s"""<img src="/api/attachments/$a" alt="" loading="lazy">"""
+    )
+    assertEquals(RichText.attachmentRefs(doc), Set(a))
+  }
+
+  test("Automation: matches は長い式・時間のかかる式を打ち切る") {
+    assert(Automation.regexFind("^SKEA-\\d+$", "SKEA-12"))
+    assert(!Automation.regexFind("(", "x"), "書き方の誤りは一致しない")
+    assert(!Automation.regexFind("a" * (Automation.RegexMaxPattern + 1), "a"), "長すぎる式")
+    val start = System.nanoTime()
+    assert(!Automation.regexFind("(a+)+$", "a" * 5000 + "b"), "後戻りが爆発する式")
+    assert((System.nanoTime() - start) / 1000000 < 5000, "打ち切られる")
   }
 }

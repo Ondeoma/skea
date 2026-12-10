@@ -24,7 +24,7 @@ final class OAuthRoutes(oauth: OAuthStore,
                         projects: ProjectStore,
                         activity: ActivityStore,
                         val sessions: SessionAuth,
-                        val access: Access2,
+                        val access: ProjectAccess,
                         cfg: ApiConfig) extends RouteSupport {
 
   private val host = new OAuthProvider.Host[AuthSession] {

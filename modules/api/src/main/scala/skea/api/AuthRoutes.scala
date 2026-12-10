@@ -17,7 +17,7 @@ final class AuthRoutes(oidc: Option[OidcClient],
                        users: UserStore,
                        activity: ActivityStore,
                        val sessions: SessionAuth,
-                       val access: Access2,
+                       val access: ProjectAccess,
                        cfg: ApiConfig) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
@@ -118,8 +118,8 @@ final class AuthRoutes(oidc: Option[OidcClient],
     Ok(ClientConfigDto(
       cfg.devLogin && oidc.isEmpty,
       cfg.version,
-      attachments = true,
-      mail = true,
+      attachments = cfg.attachments,
+      mail = cfg.mail,
       cfg.linkServices.map(_.provider)
     ))
 }

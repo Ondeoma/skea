@@ -9,7 +9,6 @@ import org.http4s.circe.CirceEntityCodec.*
 import skea.core.*
 import skea.db.*
 import skea.shared.*
-import sbirds.storage.BlobStore
 
 import java.util.UUID
 
@@ -21,11 +20,10 @@ final class TaskRoutes(tasks: TaskStore,
                        svc: TaskService,
                        hub: EventHub,
                        automation: AutomationEngine,
-                       blobs: Option[BlobStore],
                        files: Attachments,
                        emoji: EmojiStore,
                        val sessions: SessionAuth,
-                       val access: Access2,
+                       val access: ProjectAccess,
                        cfg: ApiConfig) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
@@ -68,9 +66,15 @@ final class TaskRoutes(tasks: TaskStore,
       postTaskAutomationRun(req, rid, id)
   }
 
-  /** 見られないプロジェクトのタスクへのリンクは返さない（タイトルなどが漏れないように）。 */
-  private def visibleLinks(s: AuthSession, ls: List[TaskLinkDto]): IO[List[TaskLinkDto]] =
-    ls.filterA(l => l.target.fold(IO.pure(true))(r => access.task(s, r.id.toString, Role.View).map(_.isRight)))
+  /** 見られないプロジェクトのタスクへのリンクは返さない（タイトルなどが漏れないように. 権限はまとめて引く）。 */
+  private def visibleLinks(s: AuthSession, ls: List[TaskLinkDto]): IO[List[TaskLinkDto]] = {
+    val targets = ls.flatMap(_.target.map(_.id))
+    if targets.isEmpty then IO.pure(ls)
+    else
+      (tasks.projectsOf(targets), access.visibleProjects(s)).tupled.map((owner, vis) =>
+        ls.filter(_.target.forall(r => owner.get(r.id).exists(vis.contains)))
+      )
+  }
 
   private def detail(s: AuthSession, t: TaskCore, role: Role): IO[Response[IO]] =
     tasks.detail(t.id).flatMap {
@@ -390,8 +394,11 @@ final class TaskRoutes(tasks: TaskStore,
     withTask(req, id, Role.Edit)((s, t, _) =>
       if !files.available then err(ErrorCode.AttachmentStorageNotConfigured)
       else
+        // internal=true: ヘルプデスクの内部メモに貼るもの（窓口の"ユーザ"には出さない. 公開のコメントに貼ると公開になる）
         withUpload(req, cfg.maxUploadBytes)(up =>
-          files.save(Op(s), t, up).flatMap(_.fold(err(ErrorCode.AttachmentStorageNotConfigured))(Created(_)))
+          files.save(Op(s), t, up, internal = param(req, "internal").contains("true")).flatMap(
+            _.fold(err(ErrorCode.AttachmentStorageNotConfigured))(Created(_))
+          )
         )
     )
 
@@ -399,8 +406,10 @@ final class TaskRoutes(tasks: TaskStore,
     authed(req)(s =>
       tasks.attachment(aid).flatMap {
         case None => err(ErrorCode.AttachmentNotFound)
-        case Some((tid, key, name, ct, _)) =>
-          respond(access.task(s, tid.toString, Role.View))((_, _) => files.download(key, name, ct))
+        case Some(a) =>
+          respond(access.task(s, a.taskId.toString, Role.View))((_, _) =>
+            files.download(a.key, a.fileName, a.contentType)
+          )
       }
     )
 
@@ -408,12 +417,10 @@ final class TaskRoutes(tasks: TaskStore,
     authed(req)(s =>
       tasks.attachment(aid).flatMap {
         case None => err(ErrorCode.AttachmentNotFound)
-        case Some((tid, _, name, _, _)) =>
-          respond(access.task(s, tid.toString, Role.Edit))((t, _) =>
-            tasks.deleteAttachment(aid).flatMap(k =>
-              k.traverse_(key => blobs.traverse_(_.delete(key).handleError(_ => ())))
-            ) *>
-              hub.touched(Op(s), t, "attachments", "removed" -> name.asJson) *> NoContent()
+        case Some(a) =>
+          respond(access.task(s, a.taskId.toString, Role.Edit))((t, _) =>
+            tasks.deleteAttachment(aid).flatMap(k => files.remove(k.toList)) *>
+              hub.touched(Op(s), t, "attachments", "removed" -> a.fileName.asJson) *> NoContent()
           )
       }
     )

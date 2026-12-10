@@ -31,13 +31,11 @@ final class HelpRoutes(help: HelpStore,
                        notifier: NotifyService,
                        files: Attachments,
                        val sessions: SessionAuth,
-                       val access: Access2,
+                       val access: ProjectAccess,
                        cfg: ApiConfig) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     // ---------------------------------------------------------------- 窓口（"ユーザ"）
-
-    /** 参加している窓口の一覧。 */
     case req @ GET -> Root / "api" / "help" / "projects" => getHelpProjects(req)
     case req @ GET -> Root / "api" / "help" / "portal" / key => getHelpPortal(req, key)
     case req @ POST -> Root / "api" / "help" / "portal" / key / "join" => postHelpPortalJoin(req, key)
@@ -75,6 +73,7 @@ final class HelpRoutes(help: HelpStore,
     case req @ PUT -> Root / "api" / "tasks" / id / "shares" => putTaskShares(req, id)
   }
 
+  /** 参加している窓口の一覧。 */
   private def getHelpProjects(req: Request[IO]): IO[Response[IO]] =
     authed(req)(s =>
       projects.memberships(s).flatMap(ms =>
@@ -108,7 +107,7 @@ final class HelpRoutes(help: HelpStore,
               Telemetry.span("helpdesk.signup", "project.id" -> p.id.toString) {
                 help.join(p.id, s.user.id).flatTap(added =>
                   IO.whenA(added)(
-                    audit(s, "helpdesk.signup", p.id, Json.obj("key" -> p.key.asJson)) *>
+                    activity.auditBy(s, "helpdesk.signup", p.id, Json.obj("key" -> p.key.asJson)) *>
                       Metrics.count("skea.helpdesk.signups", "project" -> p.key)
                   )
                 )
@@ -135,6 +134,7 @@ final class HelpRoutes(help: HelpStore,
               r.isAgent,
               q,
               Op(s).today,
+              Op.zone(s.user.timezone).getId,
               intParam(req, "limit", 50, 200),
               param(req, "offset").flatMap(_.toIntOption).map(math.max(0, _)).getOrElse(0)
             )
@@ -159,17 +159,23 @@ final class HelpRoutes(help: HelpStore,
           val id = UUID.randomUUID()
           val key = s"uploads/$pid/$id"
           for {
-            old <- help.purgePending(s.user.id, java.time.Instant.now().minusSeconds(86400))
+            old <- help.purgePending(Some(s.user.id), java.time.Instant.now().minusSeconds(86400))
             _ <- files.remove(old)
-            sha <- files.put(key, up)
-            res <- sha.fold(err(ErrorCode.AttachmentStorageNotConfigured)) { h =>
-              help.addPending(id, s.user.id, pid, key, up.name, up.size, up.contentType, h) *>
-                Metrics.count("skea.helpdesk.uploads") *>
-                files.dto(s.user.id, id, up, s"/api/help/uploads/$id").flatMap(Created(_))
-            }
+            usage <- help.pendingUsage(s.user.id)
+            res <- if usage._1 >= HelpRoutes.PendingMaxFiles || usage._2 + up.size > HelpRoutes.PendingMaxBytes then
+              err(ErrorCode.HelpPendingTooMany)
+            else savePending(s, pid, id, key, up)
           } yield res
         }
     )
+
+  /** 一時置き場に置く。 */
+  private def savePending(s: AuthSession, pid: UUID, id: UUID, key: String, up: Upload): IO[Response[IO]] =
+    files.put(key, up).flatMap(_.fold(err(ErrorCode.AttachmentStorageNotConfigured)) { h =>
+      help.addPending(id, s.user.id, pid, key, up.name, up.size, up.contentType, h) *>
+        Metrics.count("skea.helpdesk.uploads") *>
+        files.dto(s.user.id, id, up, s"/api/help/uploads/$id").flatMap(Created(_))
+    })
 
   private def getHelpUpload(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req)(s =>
@@ -178,9 +184,6 @@ final class HelpRoutes(help: HelpStore,
         case None => err(ErrorCode.HelpFileNotFound)
       }
     )
-
-  private def audit(s: AuthSession, action: String, target: UUID, detail: Json = Json.obj()) =
-    activity.audit(Some(s.user.id), s.viaString, action, Some(target.toString), detail)
 
   private def portalDto(p: HelpdeskProject, role: Option[Role]) =
     HelpPortalDto(p.id, p.key, p.name, p.description, p.acceptsGuests, role.map(_.asString))
@@ -226,7 +229,7 @@ final class HelpRoutes(help: HelpStore,
       help.task(t.id, s.user.id),
       help.project(t.projectId),
       tasks.comments(t.id, withInternal = false),
-      tasks.attachments(t.id),
+      tasks.attachments(t.id).map(_.filterNot(_.internal)),
       help.shareNames(t.id),
       tasks.watchers(t.id),
       help.formValues(t.id)
@@ -427,7 +430,7 @@ final class HelpRoutes(help: HelpStore,
   private def postHelpTaskComments(req: Request[IO], id: String): IO[Response[IO]] =
     withHelpTask(req, id)((s, t, r) =>
       body[CommentReq](req)(c =>
-        respond(svc.addComment(Op(s), t, c.body, internal = false))(dto =>
+        respond(svc.addComment(Op(s), t, c.body, internal = false, groupMentions = r.isAgent))(dto =>
           Metrics.count("skea.helpdesk.replies", "from" -> (if r.isAgent then "agent" else "requester")) *>
             Created(dto.copy(html = helpHtml(dto.html)))
         )
@@ -449,7 +452,12 @@ final class HelpRoutes(help: HelpStore,
     authed(req)(s =>
       tasks.attachment(aid).flatMap {
         case None => err(ErrorCode.AttachmentNotFound)
-        case Some((tid, key, name, ct, _)) => respond(helpTask(s, tid.toString))(_ => files.download(key, name, ct))
+        case Some(a) =>
+          respond(helpTask(s, a.taskId.toString)) {
+            // 内部メモに貼った添付は"ユーザ"には無いものとする
+            case (_, r) if a.internal && !r.isAgent => err(ErrorCode.AttachmentNotFound)
+            case _ => files.download(a.key, a.fileName, a.contentType)
+          }
       }
     )
 
@@ -483,7 +491,7 @@ final class HelpRoutes(help: HelpStore,
           err(ErrorCode.HelpBoardDaysInvalid)
         // 画面はこの知らせでプロジェクトの設定（スプリント）を読み直す
         else
-          help.updateSettings(pid, r) *> audit(s, "project.helpdesk", pid, r.asJson) *>
+          help.updateSettings(pid, r) *> activity.auditBy(s, "project.helpdesk", pid, r.asJson) *>
             hub.emit(Op(s), pid, None, "project.helpdesk", Json.obj("helpdesk" -> r.helpdesk.asJson)) *> NoContent()
       )
     )
@@ -496,7 +504,7 @@ final class HelpRoutes(help: HelpStore,
           help.createGroup(pid, r).flatMap(_.fold(
             fail,
             id =>
-              audit(s, "helpdesk.group.create", pid, Json.obj("name" -> r.name.asJson)) *>
+              activity.auditBy(s, "helpdesk.group.create", pid, Json.obj("name" -> r.name.asJson)) *>
                 Created(Json.obj("id" -> id.asJson))
           ))
       )
@@ -511,13 +519,13 @@ final class HelpRoutes(help: HelpStore,
             pid,
             gid,
             r
-          ).flatMap(_.fold(fail, _ => audit(s, "helpdesk.group.update", pid) *> NoContent()))
+          ).flatMap(_.fold(fail, _ => activity.auditBy(s, "helpdesk.group.update", pid) *> NoContent()))
       )
     )
 
   private def deleteProjectRequesterGroup(req: Request[IO], pid: UUID, gid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((s, _) =>
-      help.deleteGroup(pid, gid) *> audit(s, "helpdesk.group.delete", pid) *> NoContent()
+      help.deleteGroup(pid, gid) *> activity.auditBy(s, "helpdesk.group.delete", pid) *> NoContent()
     )
 
   private def putProjectRequesterGroupMembers(req: Request[IO], pid: UUID, gid: UUID): IO[Response[IO]] =
@@ -566,4 +574,11 @@ final class HelpRoutes(help: HelpStore,
         }
       }
     )
+}
+
+object HelpRoutes {
+
+  /** 窓口の一時置き場（送信する前の貼り付け）の 1 人あたりの上限（数・合計の大きさ）。 */
+  val PendingMaxFiles = 30
+  val PendingMaxBytes: Long = 300L * 1024 * 1024
 }

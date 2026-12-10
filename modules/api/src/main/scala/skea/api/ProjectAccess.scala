@@ -8,7 +8,7 @@ import sbirds.shared.AppError
 import java.util.UUID
 
 /** 権限の確認（ルートとサービスで共通）。見えないものは 404、権限が足りなければ 403。 */
-final class Access2(projects: ProjectStore, tasks: TaskStore) {
+final class ProjectAccess(projects: ProjectStore, tasks: TaskStore) {
 
   def project(s: AuthSession, pid: UUID, need: Role): Res[Role] =
     projects.role(pid, s).map {
@@ -19,6 +19,9 @@ final class Access2(projects: ProjectStore, tasks: TaskStore) {
         Left(AppError(if need == Role.Admin then ErrorCode.ProjectAdminRequired else ErrorCode.ProjectEditRequired))
       case Some(r) => Right(r)
     }
+
+  /** エージェントとして見られるプロジェクト（ヘルプデスクの"ユーザ"として参加しているものは含めない）。 */
+  def visibleProjects(s: AuthSession): IO[Set[UUID]] = projects.visible(s).map(_.keySet)
 
   /** id は UUID またはタスクID（SKEA-12）。 */
   def task(s: AuthSession, id: String, need: Role): Res[(TaskCore, Role)] =

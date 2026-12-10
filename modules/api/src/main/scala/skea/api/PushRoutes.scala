@@ -12,7 +12,7 @@ import java.util.UUID
 final class PushRoutes(store: sbirds.push.PushStore,
                        push: sbirds.push.PushService,
                        protected val sessions: SessionAuth,
-                       protected val access: Access2) extends RouteSupport { self =>
+                       protected val access: ProjectAccess) extends RouteSupport { self =>
 
   private val host = new sbirds.push.PushRoutes.Host {
     def authed(req: Request[IO])(f: UUID => IO[Response[IO]]): IO[Response[IO]] = self.authed(req)(s => f(s.user.id))

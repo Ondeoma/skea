@@ -17,67 +17,6 @@ import skea.shared.*
 import java.time.{Instant, LocalDate}
 import java.util.UUID
 
-/** タスクの列そのもの（更新前後の比較・権限の確認に使う）。 */
-final case class TaskCore(id: UUID,
-                          projectId: UUID,
-                          number: Long,
-                          key: String,
-                          parentId: Option[UUID],
-                          title: String,
-                          description: Option[Json],
-                          statusId: UUID,
-                          sprintId: Option[UUID],
-                          assigneeId: Option[UUID],
-                          reporterId: Option[UUID],
-                          startDate: Option[LocalDate],
-                          dueDate: Option[LocalDate],
-                          rank: String,
-                          version: Int,
-                          resolvedAt: Option[Instant],
-                          createdAt: Instant,
-                          updatedAt: Instant,
-                          priority: String,
-                          taskType: String)
-
-/** タスクの詳細の画面に出すもの一式。 */
-final case class TaskDetailParts(task: TaskDto,
-                                 core: TaskCore,
-                                 ancestors: List[TaskRef],
-                                 subtasks: List[TaskDto],
-                                 watchers: List[UserBrief],
-                                 links: List[TaskLinkDto],
-                                 predecessors: List[TaskRef],
-                                 successors: List[TaskRef],
-                                 fields: Map[String, Json],
-                                 commits: List[CommitDto],
-                                 attachments: List[AttachmentDto],
-                                 latestEventId: Long,
-                                 pulls: List[PullLinkDto] = Nil)
-
-/** タスクの変更。None は「変えない」、Some(None) は「空にする」。 */
-final case class TaskChanges(title: Option[String] = None,
-                             description: Option[Option[(Json, String)]] = None,
-                             statusId: Option[UUID] = None,
-                             sprintId: Option[Option[UUID]] = None,
-                             assigneeId: Option[Option[UUID]] = None,
-                             reporterId: Option[Option[UUID]] = None,
-                             parentId: Option[Option[UUID]] = None,
-                             startDate: Option[Option[LocalDate]] = None,
-                             dueDate: Option[Option[LocalDate]] = None,
-                             labelIds: Option[List[UUID]] = None,
-                             fields: Map[UUID, Option[Json]] = Map.empty,
-                             rank: Option[String] = None,
-                             expectedVersion: Option[Int] = None,
-                             priority: Option[String] = None,
-                             taskType: Option[String] = None) {
-  def isEmpty: Boolean = this == TaskChanges(expectedVersion = expectedVersion)
-}
-
-/** 1つのフィールドの変更（変更履歴・Webhook・自動化に使う）。 */
-final case class FieldChange(field: String, from: Json, to: Json)
-
-final case class UpdateResult(before: TaskCore, after: TaskCore, changes: List[FieldChange])
-
 /** タスクと、それに付くもの（ラベル・ウォッチャー・リンク・依存関係・作業時間・コメント・添付・コミット・変更履歴）。 */
 final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
 
@@ -118,6 +57,13 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
     (dtoSelect ++ fr"where t.id = $id and t.deleted_at is null").query[TaskDto].option
 
   def dto(id: UUID): IO[Option[TaskDto]] = tx(dtoC(id))
+
+  /** タスクの ID → プロジェクトの ID（消したタスクは含めない）。 */
+  def projectsOf(ids: List[UUID]): IO[Map[UUID, UUID]] =
+    if ids.isEmpty then IO.pure(Map.empty)
+    else
+      tx(sql"select id, project_id from task where id = any(${ids.toArray}) and deleted_at is null".query[(UUID, UUID)]
+        .to[List]).map(_.toMap)
 
   def dtos(ids: List[UUID]): IO[List[TaskDto]] =
     if ids.isEmpty then IO.pure(Nil)
@@ -218,10 +164,12 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   def attachments(id: UUID): IO[List[AttachmentDto]] = tx(attachmentsC(id))
 
   def attachmentsC(id: UUID): ConnectionIO[List[AttachmentDto]] =
-    sql"""select a.id, a.file_name, a.size, a.content_type, u.id, u.name, u.avatar_url, a.created_at
+    sql"""select a.id, a.file_name, a.size, a.content_type, u.id, u.name, u.avatar_url, a.created_at, a.internal
           from attachment a left join app_user u on u.id = a.created_by where a.task_id = $id order by a.created_at"""
-      .query[(UUID, String, Long, String, Option[UserBrief], Instant)]
-      .map((aid, n, size, ct, by, at) => AttachmentDto(aid, n, size, ct, by, at, s"/api/attachments/$aid")).to[List]
+      .query[(UUID, String, Long, String, Option[UserBrief], Instant, Boolean)]
+      .map((aid, n, size, ct, by, at, internal) =>
+        AttachmentDto(aid, n, size, ct, by, at, s"/api/attachments/$aid", internal)
+      ).to[List]
 
   /** サブタスク・リンク先のタスク（自動化の for_each）。 */
   def subtaskIds(id: UUID): IO[List[UUID]] =
@@ -515,17 +463,17 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
     }
   )
 
-  /** 論理削除する（子孫も一緒に）。削除したタスクの ID を返す。 */
   /** タスクのラベル（一括でラベルを足す・外すとき） */
   def labelIdsOf(id: UUID): IO[List[UUID]] =
     tx(sql"select label_id from task_label where task_id = $id".query[UUID].to[List])
 
-  def delete(id: UUID): IO[List[UUID]] = tx(
+  /** タスクとサブタスクを論理削除し、削除したタスクの ID を返す。元に戻す手段は無いので、添付も消して S3 のキーを返す。 */
+  def delete(id: UUID): IO[(List[UUID], List[String])] = tx(
     descendantIdsC(id).flatMap { ds =>
       val all = id :: ds
-      sql"update task set deleted_at = now(), updated_at = now() where id = any(${all.toArray}) and deleted_at is null".update.run.as(
-        all
-      )
+      sql"update task set deleted_at = now(), updated_at = now() where id = any(${all.toArray}) and deleted_at is null".update.run *>
+        sql"delete from attachment where task_id = any(${all.toArray}) returning s3_key".query[String].to[List]
+          .map(all -> _)
     }
   )
 
@@ -576,12 +524,12 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   // ---------------------------------------------------------------- 取り込み元の課題キー
 
-  /** 取り込んだタスクに、元の課題キーを残す。 */
   /** 取り込んだタスクをスプリントに入れる（完了済みのスプリントにも. 取り込みで、元のツールの過去のスプリントを残すため） */
   def setSprints(items: List[(UUID, UUID)]): IO[Unit] =
     if items.isEmpty then IO.unit
     else tx(items.traverse_((task, sprint) => sql"update task set sprint_id = $sprint where id = $task".update.run))
 
+  /** 取り込んだタスクに、元の課題キーを残す。 */
   def setImportRefs(refs: List[(UUID, String)]): IO[Unit] =
     if refs.isEmpty then IO.unit
     else
@@ -596,10 +544,10 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   )
 
   /** プロジェクトの取り込んだタスクのうち、説明があるもの（ID・説明）。 */
-  def importedDescriptions(projectId: UUID): IO[List[(UUID, Json)]] = tx(
-    sql"""select id, description from task
-          where project_id = $projectId and import_ref is not null and deleted_at is null and description is not null"""
-      .query[(UUID, Json)].to[List]
+  def importedDescriptions(projectId: UUID, only: Option[Set[UUID]] = None): IO[List[(UUID, Json)]] = tx(
+    (fr"""select id, description from task
+          where project_id = $projectId and import_ref is not null and deleted_at is null and description is not null""" ++
+      only.fold(Fragment.empty)(ids => fr"and id = any(${ids.toArray})")).query[(UUID, Json)].to[List]
   )
 
   /** 取り込んだコメントを、元の日時で作る（via は import。通知・出来事は出さない）。 */
@@ -609,10 +557,10 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   ).void
 
   /** プロジェクトの取り込んだコメント（ID・タスクのID・本文）。 */
-  def importedComments(projectId: UUID): IO[List[(UUID, UUID, Json)]] = tx(
-    sql"""select c.id, c.task_id, c.body from comment c join task t on t.id = c.task_id
-          where t.project_id = $projectId and c.via = 'import' and c.deleted_at is null and t.deleted_at is null"""
-      .query[(UUID, UUID, Json)].to[List]
+  def importedComments(projectId: UUID, only: Option[Set[UUID]] = None): IO[List[(UUID, UUID, Json)]] = tx(
+    (fr"""select c.id, c.task_id, c.body from comment c join task t on t.id = c.task_id
+          where t.project_id = $projectId and c.via = 'import' and c.deleted_at is null and t.deleted_at is null""" ++
+      only.fold(Fragment.empty)(ids => fr"and t.id = any(${ids.toArray})")).query[(UUID, UUID, Json)].to[List]
   )
 
   /** コメントの本文だけを書き換える（取り込みで課題リンクを差し替えるとき。更新日時は変えない）。 */
@@ -776,21 +724,27 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
                     ct: String,
                     sha: String,
                     by: UUID,
-                    at: Option[Instant] = None): IO[UUID] =
+                    at: Option[Instant] = None,
+                    internal: Boolean = false): IO[UUID] =
     tx {
       val id = UUID.randomUUID()
-      sql"""insert into attachment (id, task_id, s3_key, file_name, size, content_type, sha256, created_by, created_at)
-          values ($id, $taskId, $key, $name, $size, $ct, $sha, $by, coalesce($at, now()))""".update.run.as(id)
+      sql"""insert into attachment (id, task_id, s3_key, file_name, size, content_type, sha256, created_by, created_at, internal)
+          values ($id, $taskId, $key, $name, $size, $ct, $sha, $by, coalesce($at, now()), $internal)""".update.run.as(
+        id
+      )
     }
 
-  def attachment(id: UUID): IO[Option[(UUID, String, String, String, Long)]] =
-    tx(sql"select task_id, s3_key, file_name, content_type, size from attachment where id = $id".query[(
-      UUID,
-      String,
-      String,
-      String,
-      Long
-    )].option)
+  def attachment(id: UUID): IO[Option[AttachmentRow]] =
+    tx(sql"select task_id, s3_key, file_name, content_type, size, internal from attachment where id = $id".query[
+      AttachmentRow
+    ].option)
+
+  /** 本文から参照している添付（そのタスクのもの）を、内部（内部メモに貼ったもの）か公開にする。 */
+  def markAttachments(taskId: UUID, ids: Set[UUID], internal: Boolean): IO[Unit] =
+    IO.whenA(ids.nonEmpty)(tx(
+      sql"""update attachment set internal = $internal
+            where task_id = $taskId and id = any(${ids.toArray}) and internal <> $internal""".update.run.void
+    ))
 
   def deleteAttachment(id: UUID): IO[Option[String]] =
     tx(sql"delete from attachment where id = $id returning s3_key".query[String].option)

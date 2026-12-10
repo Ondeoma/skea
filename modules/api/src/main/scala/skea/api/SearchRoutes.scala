@@ -15,7 +15,7 @@ final class SearchRoutes(search: SearchStore,
                          projects: ProjectStore,
                          activity: ActivityStore,
                          val sessions: SessionAuth,
-                         val access: Access2)
+                         val access: ProjectAccess)
   extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
@@ -42,7 +42,7 @@ final class SearchRoutes(search: SearchStore,
               param(req, "projectId").flatMap(uuidOpt).fold(vis.keys.toList)(p => vis.keys.filter(_ == p).toList)
             search.search(
               q,
-              search.Ctx(s.user.id, ps, Op(s).today),
+              search.Ctx(s.user.id, ps, Op(s).today, Op.zone(s.user.timezone).getId),
               intParam(req, "limit", 50, 500),
               param(req, "offset").flatMap(_.toIntOption).getOrElse(0)
             )

@@ -156,9 +156,9 @@ class ImportSpec extends ApiDbSuite {
         ),
         ImportRow("画面", ref = Some("K-2"))
       )
-      // フィールドがなく、管理者でなければ作れない
+      // 取り込みはプロジェクトの管理者だけ（編集者は、ほかの人を作成者にしたタスク・コメントを作れない）
       no <- env.post(et, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true, Some("Jira の課題キー")).asJson)
-      _ = assertEquals((no._1, no._2.hcursor.get[String]("code").toOption), (Status.Forbidden, Some("SKEA-6108")))
+      _ = assertEquals((no._1, no._2.hcursor.get[String]("code").toOption), (Status.Forbidden, Some("SKEA-3016")))
       // 確認では作らない
       _ <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true, Some("Jira の課題キー")).asJson)
       f0 <- env.get(at, s"/api/projects/$pid/fields").map(_._2.as[List[CustomFieldDto]].toOption.get)

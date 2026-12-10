@@ -8,6 +8,9 @@ import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.headers.{`Content-Disposition`, `Content-Type`}
 import org.typelevel.ci.CIString
+import sbirds.http.Errors
+import sbirds.shared.AppError
+import skea.core.ErrorCode
 import skea.db.*
 import skea.shared.*
 import sbirds.storage.BlobStore
@@ -28,12 +31,12 @@ final class Attachments(tasks: TaskStore, users: UserStore, hub: EventHub, blobs
   def remove(keys: List[String]): IO[Unit] =
     blobs.traverse_(store => keys.traverse_(k => store.delete(k).handleError(_ => ())))
 
-  /** 受け取ったファイルを S3 に置き、タスクに添付する。 */
-  def save(op: Op, t: TaskCore, up: Upload): IO[Option[AttachmentDto]] = {
+  /** 受け取ったファイルを S3 に置き、タスクに添付する（internal は内部メモに貼るもの）。 */
+  def save(op: Op, t: TaskCore, up: Upload, internal: Boolean = false): IO[Option[AttachmentDto]] = {
     val key = s"tasks/${t.id}/${UUID.randomUUID()}"
     put(key, up).flatMap(_.traverse { sha =>
       for {
-        id <- tasks.addAttachment(t.id, key, up.name, up.size, up.contentType, sha, op.userId)
+        id <- tasks.addAttachment(t.id, key, up.name, up.size, up.contentType, sha, op.userId, internal = internal)
         _ <- hub.emit(
           op,
           t.projectId,
@@ -42,7 +45,7 @@ final class Attachments(tasks: TaskStore, users: UserStore, hub: EventHub, blobs
           Json.obj("attachmentId" -> id.asJson, "fileName" -> up.name.asJson)
         )
         dto <- dto(op.userId, id, up, s"/api/attachments/$id")
-      } yield dto
+      } yield dto.copy(internal = internal)
     })
   }
 
@@ -62,11 +65,10 @@ final class Attachments(tasks: TaskStore, users: UserStore, hub: EventHub, blobs
 
   /** ファイルの中身を返す（画像・PDF などはブラウザで開き、それ以外はダウンロードにする）。 */
   def download(key: String, name: String, ct: String): IO[Response[IO]] = {
-    def status(st: Status, msg: String) =
-      IO.pure(Response[IO](st).withEntity(ErrorDto(msg))(using org.http4s.circe.CirceEntityCodec.circeEntityEncoder))
-    blobs.fold(status(Status.ServiceUnavailable, "保存先が設定されていません"))(store =>
+    def fail(code: ErrorCode) = Errors.respond(AppError(code))
+    blobs.fold(fail(ErrorCode.AttachmentStorageNotConfigured))(store =>
       store.get(key).flatMap {
-        case None => status(Status.NotFound, "ファイルの中身が見つかりません")
+        case None => fail(ErrorCode.AttachmentContentMissing)
         case Some((meta, bytes)) =>
           val inline = Attachments.inlineTypes.contains(ct)
           val mt = if inline then MediaType.parse(ct).getOrElse(MediaType.application.`octet-stream`)

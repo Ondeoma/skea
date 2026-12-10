@@ -9,7 +9,7 @@ import skea.core.*
 import skea.db.*
 import skea.shared.*
 
-import java.time.{LocalDate, ZoneId}
+import java.time.LocalDate
 import java.util.UUID
 import scala.concurrent.duration.*
 
@@ -68,7 +68,7 @@ final class TemplateService(templates: TemplateStore,
     else if r.frequency == Frequency.Monthly && !r.monthday.exists(d => d >= 1 && d <= 31) then Left("毎月の日を選んでください")
     else Right(())
 
-  def today: LocalDate = LocalDate.now(ZoneId.of(cfg.timezone))
+  def today: LocalDate = LocalDate.now(Op.zone(cfg.timezone))
 
   /** 作る日が来た繰り返しタスクを作る（作成者として動く。止まっていた間の分はまとめて1つだけ作る）。 */
   def runDue: IO[Unit] = {

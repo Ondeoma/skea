@@ -23,7 +23,8 @@ object SearchSql {
 
   def values(v: String): List[String] = v.split(',').toList.map(_.trim).filter(_.nonEmpty)
 
-  def userMatch(col: Fragment, v: String, me: UUID): Fragment =
+  /** 人の条件（me・none・ID・名前の一部。byEmail ならメールアドレス・sub でも。窓口の検索では使わない: 登録の有無を確かめられるため）。 */
+  def userMatch(col: Fragment, v: String, me: UUID, byEmail: Boolean = true): Fragment =
     Sql.or(values(v).map {
       case "me" | "自分" | "currentuser()" => col ++ fr"= $me"
       case "none" | "なし" | "empty" => col ++ fr"is null"
@@ -31,7 +32,8 @@ object SearchSql {
         uuidOpt(x) match {
           case Some(id) => col ++ fr"= $id"
           case None => fr"exists(select 1 from app_user u where u.id =" ++ col ++
-              fr"and (u.name ilike ${"%" + x + "%"} or lower(u.email) = lower($x) or u.sub = $x))"
+              fr"and (u.name ilike ${"%" + x + "%"}" ++
+              (if byEmail then fr"or lower(u.email) = lower($x) or u.sub = $x))" else fr"))")
         }
     })
 
@@ -79,7 +81,7 @@ object SearchSql {
 
   def commented(v: String, me: UUID, publicOnly: Boolean): Fragment =
     fr"exists(select 1 from comment c where c.task_id = t.id and" ++ commentScope(publicOnly) ++ fr"and" ++
-      userMatch(fr"c.author_id", v, me) ++ fr")"
+      userMatch(fr"c.author_id", v, me, byEmail = !publicOnly) ++ fr")"
 
   def comment(v: String, publicOnly: Boolean): Fragment =
     fr"exists(select 1 from comment c where c.task_id = t.id and" ++ commentScope(publicOnly) ++
@@ -109,4 +111,33 @@ object SearchSql {
     case "type" => fr"t.type"
     case _ => fr"(select name from app_user where id = t.assignee_id)"
   }
+
+  /** 並び順（指定した順 → 語があればタイトルに含むもの → 更新の新しい順）。col は並びのキーの列（既定は orderCol）。 */
+  def orderBy(order: List[(String, Boolean)],
+              hasText: Boolean,
+              text: String,
+              col: String => Fragment = orderCol): Fragment = {
+    val parts = order.map((k, asc) => col(k) ++ (if asc then fr"asc nulls last" else fr"desc nulls last"))
+    val rel = if hasText then List(fr"(t.title &@~ $text) desc") else Nil
+    fr"order by" ++ Sql.commas(parts ++ rel ++ List(fr"t.updated_at desc", fr"t.id"))
+  }
+
+  /** 説明の抜粋（語があるときだけ。語を強調した HTML）。 */
+  def snippet(text: String, hasText: Boolean): Fragment =
+    if hasText then fr"(pgroonga_snippet_html(t.description_text, pgroonga_query_extract_keywords($text), 160))[1]"
+    else fr"null::text"
+
+  /**
+   * そのままの一致で探し、少なければ（5 件未満・最初のページ）タイプミスを許した一致を下に足す。
+   * run(fuzzy, 除く ID, 件数, 開始位置) は 1 回分の検索（行の最後の列は count(*) over ()）。結果は (行, fuzzy か) と合計の件数。
+   */
+  def exactThenFuzzy[A](hasText: Boolean, limit: Int, offset: Int)(id: A => UUID, total: A => Long)(
+    run: (Boolean, List[UUID], Int, Int) => ConnectionIO[List[A]]): ConnectionIO[(List[(A, Boolean)], Int)] =
+    for {
+      exact <- run(false, Nil, limit, offset)
+      n = exact.headOption.map(total(_).toInt).getOrElse(0)
+      fuzzy <-
+        if hasText && n < 5 && offset == 0 then run(true, exact.map(id), limit - exact.size, 0)
+        else List.empty[A].pure[ConnectionIO]
+    } yield (exact.map(_ -> false) ++ fuzzy.map(_ -> true), n + fuzzy.headOption.map(total(_).toInt).getOrElse(0))
 }

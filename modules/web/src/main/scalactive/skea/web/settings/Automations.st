@@ -21,7 +21,7 @@ case class State(rules: RV[List[RuleDto]] = RV(Nil),
                  from: RV[String] = RV(""),
                  to: RV[String] = RV(""),
                  fields: RV[String] = RV(""),
-                 // 定期トリガーのスケジュール（Jira の自動化と同じ項目）
+                 // 定期トリガーのスケジュール
                  freq: RV[String] = RV("daily"),
                  time: RV[String] = RV("09:00"),
                  zone: RV[String] = RV("Asia/Tokyo"),
@@ -283,7 +283,7 @@ case class Field(key: String, label: String, kind: String, hint: String = "")
 val actionSpecs: List[(String, String, String, List[Field])] = List(
   ("transition", "ステータスを変える", "🔀", List(Field("status", "ステータス", "status"))),
   ("assign", "担当者を変える", "👤", List(Field("user", "担当者", "assignee", "空にすると担当者を外します"))),
-  ("set_field", "項目を変える", "✏️", List(Field("field", "項目", "fieldname"), Field("value", "値", "text", "スマート値も使えます（例: {{today+7}}）"))),
+  ("set_field", "項目を変える", "✏️", List(Field("field", "項目", "fieldname"), Field("value", "値", "text", "差し込みの値も使えます（例: {{today+7}}）"))),
   ("add_label", "ラベルを足す", "🏷️", List(Field("label", "ラベル", "label"))),
   ("remove_label", "ラベルを外す", "🏷️", List(Field("label", "ラベル", "label"))),
   ("add_watcher", "ウォッチャーを足す", "👀", List(Field("user", "ユーザー", "user"))),
@@ -305,7 +305,7 @@ val actionSpecs: List[(String, String, String, List[Field])] = List(
 def specOf(t: String) = actionSpecs.find(_._1 == t)
 val actionTypeOpts = actionSpecs.map(x => Opt(x._1, x._2, icon = x._3))
 
-/** 文字の欄に差し込めるスマート値 */
+/** 文字の欄に差し込める値 */
 val smartOpts: List[Opt] = List(
   "{{task.key}}" -> "タスクのキー", "{{task.title}}" -> "タイトル", "{{task.status.name}}" -> "ステータス", "{{task.assignee.name}}" -> "担当者",
   "{{task.reporter.name}}" -> "報告者", "{{task.dueDate}}" -> "期日", "{{task.url}}" -> "タスクの URL", "{{actor.name}}" -> "操作した人",
@@ -597,7 +597,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
   <section>
     <div class="row"><h2>自動化</h2><span class="grow"></span><button v-if="Store.isProjectAdmin" class="primary small" @click="edit(s, None)">＋ ルールを作成</button></div>
     <p class="muted small">イベントや時刻をきっかけに、条件に合えばアクション（項目の変更・コメント・通知・メール・Web API の呼び出し・条件分岐など）を実行します。
-      アクションは「実行するユーザー」の権限で行われます（未指定ならルールの作成者）。実行に失敗すると、ルールの作成者に通知します（失敗が続いている間は最初の 1 回だけ）。</p>
+      アクションは「実行するユーザー」の権限で行われます（未指定なら、最後にトリガー・アクションを保存した人）。ほかの人が実行ユーザーのルールのトリガー・アクションを変えると、実行ユーザーは保存した人になります。実行に失敗すると、ルールの作成者に通知します（失敗が続いている間は最初の 1 回だけ）。</p>
     <div class="table-wrap">
       <table class="list">
         <thead><tr><th>名前</th><th>トリガー</th><th>有効</th><th>前回の定期実行</th><th>次回の実行</th><th></th></tr></thead>
@@ -735,7 +735,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
                   <div v-for="r in condIndexed(s)" :key="r._2" class="cond-row" data-testid="cond-row">
                     <Combo :live="Some(condFieldOpts)" :shows="Some(rowShows(s, r._2, 0))" :small="true" placeholder="項目" :onChange="v => setRow(s, r._2, x => (v, x._2, x._3))" />
                     <Combo :options="Opt.of(condOps)" :shows="Some(rowShows(s, r._2, 1))" :small="true" :onChange="v => setRow(s, r._2, x => (x._1, v, x._3))" />
-                    <input v-if="noValue(r._1._2) == false" type="text" class="small grow" :value="r._1._3" placeholder="値（スマート値も可）" @change="setRow(s, r._2, x => (x._1, x._2, Dom.value(event)))">
+                    <input v-if="noValue(r._1._2) == false" type="text" class="small grow" :value="r._1._3" placeholder="値（差し込みの値も可）" @change="setRow(s, r._2, x => (x._1, x._2, Dom.value(event)))">
                     <button type="button" class="ghost small" title="削除" @click="s.condRows := s.condRows.v.patch(r._2, Nil, 1)">✕</button>
                   </div>
                   <button type="button" class="small" data-testid="add-cond" @click='s.condRows := s.condRows.v :+ (("task.status.name", "eq", ""))'>＋ 条件を足す</button>
@@ -760,7 +760,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
                     <div v-for="x in ifRows(s)" :key="x._2" class="cond-row" data-testid="if-row">
                       <Combo :live="Some(condFieldOpts)" :shows="Some(ifRowShows(s, x._2, 0))" :small="true" placeholder="項目" :onChange="v => setIfRow(s, x._2, y => (v, y._2, y._3))" />
                       <Combo :options="Opt.of(condOps)" :shows="Some(ifRowShows(s, x._2, 1))" :small="true" :onChange="v => setIfRow(s, x._2, y => (y._1, v, y._3))" />
-                      <input v-if="noValue(x._1._2) == false" type="text" class="small grow" :value="x._1._3" placeholder="値（スマート値も可）" @change="setIfRow(s, x._2, y => (y._1, y._2, Dom.value(event)))">
+                      <input v-if="noValue(x._1._2) == false" type="text" class="small grow" :value="x._1._3" placeholder="値（差し込みの値も可）" @change="setIfRow(s, x._2, y => (y._1, y._2, Dom.value(event)))">
                       <button type="button" class="ghost small" title="削除" @click="removeIfRow(s, x._2)">✕</button>
                     </div>
                     <button type="button" class="small" data-testid="add-if-row" @click="addIfRow(s)">＋ 条件を足す</button>
@@ -776,7 +776,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
                   </div>
                   <template v-if='f.kind == "textarea"'>
                     <textarea class="desc" :value="stepStr(s, f.key)" :data-testid='"f-" + f.key' @change="setStep(s, f.key, Dom.value(event))"></textarea>
-                    <div class="row"><Combo :options="smartOpts" :keep="false" :small="true" placeholder="{ } スマート値を差し込む" :onChange="v => appendStep(s, f.key, v)" /></div>
+                    <div class="row"><Combo :options="smartOpts" :keep="false" :small="true" placeholder="{ } 値を差し込む" :onChange="v => appendStep(s, f.key, v)" /></div>
                   </template>
                   <textarea v-if='f.kind == "json"' class="code small-code" :value="stepJsonText(s, f.key)" @change="setStepJson(s, f.key, Dom.value(event))"></textarea>
                   <Combo v-if='Set("text", "textarea", "json")(f.kind) == false' :live="Some(optsFor(f.kind))" :shows="Some(stepShows(s, f))"
@@ -784,11 +784,11 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
                   <small v-if='f.hint.nonEmpty && f.kind != "text"' class="muted">{{ f.hint }}</small>
                 </div>
               </template>
-              <p class="small"><a href="#" @click.prevent="s.help := !s.help.v">スマート値・書き方の説明</a></p>
+              <p class="small"><a href="#" @click.prevent="s.help := !s.help.v">差し込みの値・書き方の説明</a></p>
           <div v-if="s.help" class="panel small help">
                 <p><b>条件</b>: <code>{"field": "パス", "op": "比較", "value": "値"}</code>、<code>{"all": [...]}</code>、<code>{"any": [...]}</code>、<code>{"not": {...}}</code>。
                   比較は eq / neq / contains / not_contains / in / not_in / empty / not_empty / gt / gte / lt / lte / matches（正規表現）/ changed。</p>
-                <p><b>スマート値</b>: <code>&#123;&#123;task.key&#125;&#125;</code> <code>&#123;&#123;task.title&#125;&#125;</code> <code>&#123;&#123;task.status.name&#125;&#125;</code>
+                <p><b>差し込みの値</b>: <code>&#123;&#123;task.key&#125;&#125;</code> <code>&#123;&#123;task.title&#125;&#125;</code> <code>&#123;&#123;task.status.name&#125;&#125;</code>
                   <code>&#123;&#123;task.assignee.name&#125;&#125;</code> <code>&#123;&#123;task.labels&#125;&#125;</code> <code>&#123;&#123;task.fields.名前&#125;&#125;</code>
                   <code>&#123;&#123;task.url&#125;&#125;</code> <code>&#123;&#123;actor.name&#125;&#125;</code> <code>&#123;&#123;today+7&#125;&#125;</code>（日。<code>today+1m</code> は 1 か月後、w は週、y は年）
                   <code>&#123;&#123;webhookData.xxx&#125;&#125;</code> <code>&#123;&#123;res.body.xxx&#125;&#125;</code>（Web リクエストの結果）。
@@ -848,7 +848,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
           <div v-if="s.help" class="panel small help">
             <p><b>条件</b>: <code>{"field": "パス", "op": "比較", "value": "値"}</code>、<code>{"all": [...]}</code>、<code>{"any": [...]}</code>、<code>{"not": {...}}</code>。
               比較は eq / neq / contains / not_contains / in / not_in / empty / not_empty / gt / gte / lt / lte / matches（正規表現）/ changed。</p>
-            <p><b>スマート値</b>: <code>&#123;&#123;task.key&#125;&#125;</code> <code>&#123;&#123;task.title&#125;&#125;</code> <code>&#123;&#123;task.status.name&#125;&#125;</code>
+            <p><b>差し込みの値</b>: <code>&#123;&#123;task.key&#125;&#125;</code> <code>&#123;&#123;task.title&#125;&#125;</code> <code>&#123;&#123;task.status.name&#125;&#125;</code>
               <code>&#123;&#123;task.assignee.name&#125;&#125;</code> <code>&#123;&#123;task.labels&#125;&#125;</code> <code>&#123;&#123;task.fields.名前&#125;&#125;</code>
               <code>&#123;&#123;task.url&#125;&#125;</code> <code>&#123;&#123;actor.name&#125;&#125;</code> <code>&#123;&#123;today+7&#125;&#125;</code>（日。<code>today+1m</code> は 1 か月後、w は週、y は年）
               <code>&#123;&#123;webhookData.xxx&#125;&#125;</code> <code>&#123;&#123;res.body.xxx&#125;&#125;</code>（Web リクエストの結果）。
@@ -863,7 +863,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
           </template>
 
           <div class="field"><span>実行するユーザー</span>
-            <Combo :bind="Some(s.runAs)" :live="Some(members.mapC(Opts.users))" clearLabel="ルールの作成者" /></div>
+            <Combo :bind="Some(s.runAs)" :live="Some(members.mapC(Opts.users))" clearLabel="最後に保存した人" /></div>
           <p v-if="s.error.mapC(_.nonEmpty)" class="error">{{ s.error }}</p>
           <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
         </form>

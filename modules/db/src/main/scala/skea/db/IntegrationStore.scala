@@ -49,7 +49,12 @@ final case class RuleRow(id: UUID,
                          incomingToken: Option[String],
                          lastRunAt: Option[Instant],
                          createdAt: Instant,
-                         scheduledRuns: Int = 0)
+                         scheduledRuns: Int = 0,
+                         updatedBy: Option[UUID] = None) {
+
+  /** 動かすユーザー: 実行ユーザーを指定していなければ、最後に中身を保存した人（古いルールは作った人）。 */
+  def runner: Option[UUID] = runAs.orElse(updatedBy).orElse(createdBy)
+}
 final case class QueueRow(id: UUID,
                           ruleId: UUID,
                           taskId: Option[UUID],
@@ -145,7 +150,7 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- 自動化
 
   private val ruleCols =
-    fr"select id, project_id, name, enabled, trigger, actions, run_as, created_by, incoming_token, last_run_at, created_at, scheduled_runs from automation_rule"
+    fr"select id, project_id, name, enabled, trigger, actions, run_as, created_by, incoming_token, last_run_at, created_at, scheduled_runs, updated_by from automation_rule"
 
   def rules(projectId: UUID): IO[List[RuleRow]] =
     tx((ruleCols ++ fr"where project_id = $projectId order by name").query[RuleRow].to[List])
@@ -164,15 +169,18 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def createRule(projectId: UUID, r: RuleReq, by: UUID, token: Option[String]): IO[UUID] = tx {
     val id = UUID.randomUUID()
-    sql"""insert into automation_rule (id, project_id, name, enabled, trigger, actions, run_as, created_by, incoming_token)
-          values ($id, $projectId, ${r.name}, ${r.enabled}, ${r.trigger}, ${r.actions}, ${r.runAs}, $by, $token)""".update.run.as(
+    sql"""insert into automation_rule (id, project_id, name, enabled, trigger, actions, run_as, created_by, updated_by, incoming_token)
+          values ($id, $projectId, ${r.name}, ${r.enabled}, ${r.trigger}, ${r.actions}, ${r.runAs}, $by, $by, $token)""".update.run.as(
       id
     )
   }
 
-  def updateRule(id: UUID, r: RuleReq, token: Option[String]): IO[Unit] = tx(
+  /** ルールを保存する。トリガー・アクションを変えたときは、保存した人（by）を最後に中身を保存した人にする。 */
+  def updateRule(id: UUID, r: RuleReq, by: UUID, token: Option[String]): IO[Unit] = tx(
     sql"""update automation_rule set name = ${r.name}, enabled = ${r.enabled}, trigger = ${r.trigger}, actions = ${r.actions},
           run_as = ${r.runAs}, incoming_token = coalesce(incoming_token, $token),
+          updated_by = case when trigger is distinct from ${r.trigger} or actions is distinct from ${r.actions}
+            then $by else updated_by end,
           scheduled_runs = case when trigger is distinct from ${r.trigger} then 0 else scheduled_runs end,
           updated_at = now() where id = $id""".update.run.void
   )

@@ -26,7 +26,6 @@ final class ImportService(projects: ProjectStore,
                           users: UserStore,
                           tasks: TaskStore,
                           svc: TaskService,
-                          access: Access2,
                           files: Attachments,
                           fetch: JiraFetch,
                           cfg: ApiConfig) {
@@ -36,26 +35,20 @@ final class ImportService(projects: ProjectStore,
       .map(p => DateTimeFormatter.ofPattern(p, Locale.ENGLISH)) ++ ImportService.jiraJa
 
   /**
-   * 元の課題キーを残すカスタムフィールド（名前で探し、なければ作る。作るのはプロジェクトの管理者だけ）。
+   * 元の課題キーを残すカスタムフィールド（名前で探し、なければ作る. 取り込みはプロジェクトの管理者だけが行う）。
    * 確認（dryRun）では作らない。
    */
-  private def keyField(op: Op, projectId: UUID, name: Option[String], dryRun: Boolean): Res[Option[UUID]] =
+  private def keyField(projectId: UUID, name: Option[String], dryRun: Boolean): Res[Option[UUID]] =
     name.map(_.trim).filter(_.nonEmpty) match {
       case None => IO.pure(Right(None))
       case Some(n) => projects.fields(projectId).flatMap(_.find(_.name == n) match {
           case Some(f) if f.kind == FieldKind.Text || f.kind == FieldKind.Textarea => IO.pure(Right(Some(f.id)))
           case Some(_) => IO.pure(Left(AppError(ErrorCode.ImportKeyFieldKind)))
-          case None => access.project(op.s, projectId, Role.Admin).flatMap {
-              case Left(_) => IO.pure(Left(AppError(
-                  ErrorCode.ImportKeyFieldNeedsAdmin,
-                  s"フィールド「$n」がありません。作るにはプロジェクトの管理者の権限が必要です"
-                )))
-              case Right(_) if dryRun => IO.pure(Right(None))
-              case Right(_) =>
-                projects.addField(projectId, CustomFieldReq(n.take(100), FieldKind.Text, Nil, required = false)).map(
-                  _.map(f => Some(f.id))
-                )
-            }
+          case None if dryRun => IO.pure(Right(None))
+          case None =>
+            projects.addField(projectId, CustomFieldReq(n.take(100), FieldKind.Text, Nil, required = false)).map(
+              _.map(f => Some(f.id))
+            )
         })
     }
 
@@ -104,7 +97,7 @@ final class ImportService(projects: ProjectStore,
     else
       req.jira.traverse(j => fetch.site(j).map(j -> _)) match {
         case Left(e) => IO.pure(Left(e))
-        case Right(jira) => keyField(op, projectId, req.keyField, req.dryRun).flatMap {
+        case Right(jira) => keyField(projectId, req.keyField, req.dryRun).flatMap {
             case Left(f) => IO.pure(Left(f))
             case Right(kf) => (if req.dryRun then IO.unit else closedSprints(projectId, req)) *>
                 runWith(op, projectId, req, kf, jira)
@@ -158,10 +151,10 @@ final class ImportService(projects: ProjectStore,
     val every = urls.values.foldLeft(Map.empty[String, String])(_ ++ _)
     def forTask(id: UUID) = every ++ urls.getOrElse(id, Map.empty)
     (
-      tasks.importedDescriptions(projectId).flatMap(_.filter((id, _) => ids(id)).traverse_ { (id, doc) =>
+      tasks.importedDescriptions(projectId, Some(ids)).flatMap(_.traverse_ { (id, doc) =>
         JiraWiki.resolveAttachments(doc, forTask(id)).traverse_(d => tasks.setDescription(id, d, RichText.toPlain(d)))
       }),
-      tasks.importedComments(projectId).flatMap(_.filter((_, t, _) => ids(t)).traverse_ { (id, t, doc) =>
+      tasks.importedComments(projectId, Some(ids)).flatMap(_.traverse_ { (id, t, doc) =>
         JiraWiki.resolveAttachments(doc, forTask(t)).traverse_(d => tasks.setCommentBody(id, d, RichText.toPlain(d)))
       })
     ).tupled.void
@@ -181,12 +174,11 @@ final class ImportService(projects: ProjectStore,
     (
       projects.statuses(projectId),
       projects.sprints(projectId, includeClosed = true),
-      projects.audience(projectId, cfg.adminGroups),
-      users.list(None, includeDisabled = false, 5000),
+      projects.audience(projectId, cfg.adminGroups).flatMap(a => users.namesAndEmails(a.map(_.id))),
       tasks.importRefs(projectId)
     ).tupled.flatMap {
-      (sts, sprints, audience, all, imported) =>
-        val members = audience.map(_.id).toSet
+      (sts, sprints, all, imported) =>
+        val members = all.map(_._1).toSet
         val warnings = List.newBuilder[String]
         val zone = Op.zone(cfg.timezone)
         // 確認では作らず、作るスプリントを知らせる（取り込みでは run で作ってある）
@@ -197,9 +189,7 @@ final class ImportService(projects: ProjectStore,
           k.trim.toLowerCase -> scala.util.Try(UUID.fromString(v.trim)).toOption.filter(members)
         )
         def byName(n: String): Option[UUID] =
-          all.filter(u => members(u.id)).find(u => u.name.toLowerCase == n || u.email.exists(_.toLowerCase == n)).map(
-            _.id
-          )
+          all.find((_, name, email) => name.toLowerCase == n || email.exists(_.toLowerCase == n)).map(_._1)
 
         /** 対応付けた人か、名前かメールでメンバーを探す（警告は出さない）。 */
         def member(v: String): Option[UUID] = {

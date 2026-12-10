@@ -43,7 +43,7 @@ class OAuthSpec extends ApiDbSuite {
       projects,
       new ActivityStore(xa),
       sess,
-      new Access2(projects, tasks),
+      new ProjectAccess(projects, tasks),
       apiCfg
     ).routes.orNotFound
     val verifier = Crypto.randomToken(48)

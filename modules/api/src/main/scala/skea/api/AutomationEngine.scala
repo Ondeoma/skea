@@ -28,7 +28,7 @@ final class AutomationEngine(integ: IntegrationStore,
                              activity: ActivityStore,
                              search: SearchStore,
                              sessions: SessionAuth,
-                             access: Access2,
+                             access: ProjectAccess,
                              svc: TaskService,
                              notifier: NotifyService,
                              http: Client[IO],
@@ -98,7 +98,12 @@ final class AutomationEngine(integ: IntegrationStore,
             SearchQuery.parse(q) match {
               case Left(_) => IO.pure(0)
               case Right(parsed) =>
-                search.search(parsed, search.Ctx(s.user.id, List(r.projectId), LocalDate.now(zone)), 200, 0).flatMap {
+                search.search(
+                  parsed,
+                  search.Ctx(s.user.id, List(r.projectId), LocalDate.now(zone), zone.getId),
+                  200,
+                  0
+                ).flatMap {
                   case Left(_) => IO.pure(0)
                   case Right(res) =>
                     res.hits.traverse_(h => integ.enqueueRun(r.id, Some(h.task.id), None, event, 0)).as(res.hits.size)
@@ -163,18 +168,16 @@ final class AutomationEngine(integ: IntegrationStore,
 
   /** 実行するユーザー（システム管理者でも、自動化ではプロジェクトのメンバーとしての権限だけで動かす）。 */
   private def runAs(r: RuleRow): IO[Option[AuthSession]] =
-    r.runAs.orElse(
-      r.createdBy
-    ).flatTraverse(u => sessions.sessionFor(u, AuthVia.Automation(r.id))).map(_.map(_.copy(isAdmin = false)))
+    r.runner.flatTraverse(u => sessions.sessionFor(u, AuthVia.Automation(r.id))).map(_.map(_.copy(isAdmin = false)))
 
-  private val mailDomains: Set[String] =
-    sys.env.get(
-      "AUTOMATION_MAIL_DOMAINS"
-    ).toList.flatMap(_.split(',').toList).map(_.trim.toLowerCase.stripPrefix("@")).filter(_.nonEmpty).toSet
+  /** そのプロジェクトを見られる人（自動化のメール・通知の宛先にできる人）。 */
+  private def audienceIds(projectId: UUID): IO[Set[UUID]] =
+    projects.audience(projectId, cfg.adminGroups).map(_.map(_.id).toSet)
 
-  private def mailAllowed(addr: String): IO[Boolean] =
-    if mailDomains.contains(addr.substring(addr.lastIndexOf('@') + 1).toLowerCase) then IO.pure(true)
-    else users.list(Some(addr), includeDisabled = false, 5).map(_.exists(_.email.exists(_.equalsIgnoreCase(addr))))
+  /** 自動化のメールを送ってよいアドレスか: AUTOMATION_MAIL_DOMAINS のドメインか、プロジェクトを見られる人のアドレス。 */
+  private def mailAllowed(projectId: UUID, addr: String): IO[Boolean] =
+    if cfg.automationMailDomains.contains(addr.substring(addr.lastIndexOf('@') + 1).toLowerCase) then IO.pure(true)
+    else users.idByEmail(addr).flatMap(_.fold(IO.pure(false))(id => audienceIds(projectId).map(_.contains(id))))
 
   /** 実行するユーザーが編集できるタスクか。 */
   private def editable(run: Run, id: UUID): IO[Boolean] = access.task(run.op.s, id.toString, Role.Edit).map(_.isRight)
@@ -255,9 +258,7 @@ final class AutomationEngine(integ: IntegrationStore,
         op,
         Json.obj(
           "task" -> tctx.getOrElse(Json.Null),
-          "actor" -> actor.fold(Json.Null)(u =>
-            Json.obj("id" -> u.id.asJson, "name" -> u.name.asJson, "email" -> u.email.asJson)
-          ),
+          "actor" -> actor.fold(Json.Null)(u => Json.obj("id" -> u.id.asJson, "name" -> u.name.asJson)),
           "event" -> event.deepMerge(Json.obj("changes" -> changedFields(event).asJson)),
           "webhookData" -> event.hcursor.downField("webhookData").focus.getOrElse(Json.Null),
           "project" ->
@@ -286,10 +287,10 @@ final class AutomationEngine(integ: IntegrationStore,
 
   /**
    * ルールの実行が失敗したら、ルールの作成者（と実行するユーザー）に知らせる。続けて失敗している間は知らせない
-   * （Jira の「最初のエラーで通知」と同じ）。
+   * （最初の失敗だけを知らせる）。
    */
   private def notifyFailure(r: RuleRow, run: Run, proj: Option[Project]): IO[Unit] = {
-    val to = (r.createdBy.toList ++ r.runAs.toList).toSet
+    val to = (r.createdBy.toList ++ r.runner.toList).toSet
     val msg = run.log.flatMap(l =>
       l.hcursor.get[String]("level").toOption.filter(_ == "error").flatMap(_ =>
         l.hcursor.get[String]("message").toOption
@@ -328,7 +329,7 @@ final class AutomationEngine(integ: IntegrationStore,
     case _ => true
   }
 
-  /** スマート値の task の中身。 */
+  /** 差し込みの値の task の中身。 */
   def taskContext(id: UUID): IO[Option[Json]] =
     tasks.detail(id).flatMap(_.traverse { d =>
       val t = d.task
@@ -343,7 +344,7 @@ final class AutomationEngine(integ: IntegrationStore,
       } yield {
         val st = statuses.find(_.id == t.statusId)
         def user(u: Option[User]) =
-          u.fold(Json.Null)(x => Json.obj("id" -> x.id.asJson, "name" -> x.name.asJson, "email" -> x.email.asJson))
+          u.fold(Json.Null)(x => Json.obj("id" -> x.id.asJson, "name" -> x.name.asJson))
         Json.obj(
           "id" -> t.id.asJson,
           "key" -> t.key.asJson,
@@ -600,9 +601,9 @@ final class AutomationEngine(integ: IntegrationStore,
     case Action.SendEmail(to, subject, body) =>
       val addrs = run.render(to).split(',').toList.map(_.trim).filter(_.nonEmpty)
       addrs.traverse_ { a =>
-        // 外部のアドレスは、登録しているユーザーのものか、AUTOMATION_MAIL_DOMAINS のドメインだけ（踏み台にさせない）
+        // 宛先は、プロジェクトを見られる人か、AUTOMATION_MAIL_DOMAINS のドメインのアドレスだけ（踏み台にさせない）
         if a.contains("@") then
-          mailAllowed(a).ifM(
+          mailAllowed(run.rule.projectId, a).ifM(
             activity.enqueueMail(
               None,
               Some(a),
@@ -612,20 +613,22 @@ final class AutomationEngine(integ: IntegrationStore,
               None,
               0
             ),
-            IO(run.add("error", s"$a には送れません（登録しているユーザーか、許可したドメインのアドレスだけに送れます）"))
+            IO(run.add("error", s"$a には送れません（プロジェクトのメンバーか、許可したドメインのアドレスだけに送れます）"))
           )
         else
-          users.resolve(a).flatMap(_.traverse_(u =>
-            activity.enqueueMail(
-              Some(u),
-              None,
-              Some(run.rule.projectId),
-              run.render(subject),
-              run.render(body),
-              None,
-              0
-            )
-          ))
+          (users.resolve(a), audienceIds(run.rule.projectId)).tupled.flatMap {
+            case (Some(u), ok) if ok(u) =>
+              activity.enqueueMail(
+                Some(u),
+                None,
+                Some(run.rule.projectId),
+                run.render(subject),
+                run.render(body),
+                None,
+                0
+              )
+            case _ => IO(run.add("error", s"$a には送れません（プロジェクトのメンバーだけに送れます）"))
+          }
       } *> IO(run.add("info", s"メールを送信待ちにしました（${addrs.mkString(", ")}）"))
     case Action.Notify(who, message) =>
       withTask(run, "通知") { t =>
@@ -670,7 +673,11 @@ final class AutomationEngine(integ: IntegrationStore,
                 run.setVar(saveAs, Json.obj("status" -> 0.asJson, "body" -> Json.Null, "error" -> m.asJson))
               }
             case Right(_) =>
-              http.run(req).use(r => r.bodyText.compile.string.map(s => (r.status.code, s.take(100000)))).timeout(
+              // 応答は先頭の分だけ読む（大きな応答でメモリーを使わない）
+              http.run(req).use(r =>
+                r.body.take(AutomationEngine.MaxResponseBytes).through(fs2.text.utf8.decode).compile.string
+                  .map(s => (r.status.code, s.take(100000)))
+              ).timeout(
                 20.seconds
               ).attempt.map {
                 case Left(r: sbirds.net.NetGuard.Rejected) =>
@@ -721,4 +728,10 @@ final class AutomationEngine(integ: IntegrationStore,
       }
     case Action.Log(message) => IO(run.add("info", run.render(message)))
   }
+}
+
+object AutomationEngine {
+
+  /** Web リクエストの応答を読む上限（バイト）。 */
+  val MaxResponseBytes: Long = 512L * 1024
 }

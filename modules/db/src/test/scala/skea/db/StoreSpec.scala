@@ -110,7 +110,7 @@ class StoreSpec extends CatsEffectSuite {
         (u, pid) = up
         _ <- tasks.create(pid, CreateTaskReq("ログイン画面のバグ"), "パスワードでエラー", Some(u.id), None, None)
         _ <- tasks.create(pid, CreateTaskReq("デザインの確認"), "", Some(u.id), None, None)
-        ctx = search.Ctx(u.id, List(pid), LocalDate.of(2026, 11, 15))
+        ctx = search.Ctx(u.id, List(pid), LocalDate.of(2026, 11, 15), "Asia/Tokyo")
         q = (s: String) => search.search(SearchQuery.parse(s).toOption.get, ctx, 50, 0).map(_.toOption.get)
         r1 <- q("ろぐいん")
         _ = assertEquals(r1.hits.map(_.task.title), List("ログイン画面のバグ"))

@@ -51,7 +51,11 @@ object Main extends IOApp.Simple {
 
   def run: IO[Unit] =
     for {
-      cfg <- Config.load
+      loaded <- Config.load
+      // 画面に知らせる版と、使える機能（添付の保存先・メールの送信）
+      cfg = loaded.copy(api =
+        loaded.api.copy(version = version, attachments = loaded.s3.isDefined, mail = loaded.smtp.isDefined)
+      )
       // IP ごとの回数の制限（RATE_LIMIT_AUTH・RATE_LIMIT_PUBLIC・TRUSTED_PROXIES）
       rate <- IO.fromEither(RateLimitConfig.fromEnv().left.map(new IllegalArgumentException(_)))
       n <- Database.migrateWithRetry(cfg.db, notReady = ErrorCode.DatabaseNotReady)
@@ -75,7 +79,7 @@ object Main extends IOApp.Simple {
         oidc <- Resource.eval(cfg.oidc.traverse(OidcClient.create(_, http)))
         blobs <- blobStore(cfg)
         sess = new SessionAuth(users, cfg.api)
-        access = new Access2(projects, tasks)
+        access = new ProjectAccess(projects, tasks)
         hub = new EventHub(tasks, projects, integ)
         tokens = new IntegrationTokenStore(xa)
         pushStore = new sbirds.push.PushStore(xa)
@@ -91,7 +95,8 @@ object Main extends IOApp.Simple {
           Some(new ChatNotifier(tokens, users, http, box, cfg.api)),
           Some(push)
         )
-        svc = new TaskService(tasks, projects, access, hub, notifier, cfg.api.adminGroups)
+        files = new Attachments(tasks, users, hub, blobs)
+        svc = new TaskService(tasks, projects, access, hub, notifier, files, cfg.api.adminGroups)
         stuiCh = new StuiChannels(tokens, http, box, cfg.api)
         hooks = new WebhookService(integ, outHttp, cfg.api, stuiCh)
         engine = new AutomationEngine(
@@ -114,13 +119,11 @@ object Main extends IOApp.Simple {
         tplStore = new TemplateStore(xa)
         emojis = new EmojiStore(xa)
         tplSvc = new TemplateService(tplStore, projects, svc, sess, lock, cfg.api)
-        files = new Attachments(tasks, users, hub, blobs)
         imports = new ImportService(
           projects,
           users,
           tasks,
           svc,
-          access,
           files,
           new JiraFetch(outHttp, cfg.api.maxUploadBytes),
           cfg.api
@@ -140,7 +143,7 @@ object Main extends IOApp.Simple {
           tplSvc.loop,
           feed.loop,
           dueLoop(tasks, activity, notifier, lock, cfg),
-          purgeLoop(users, activity, lock)
+          purgeLoop(users, activity, help, files, lock)
         )
         _ <- loops.traverse_(_.background)
         rest =
@@ -161,7 +164,7 @@ object Main extends IOApp.Simple {
               sess,
               access
             ).routes <+>
-            new ProjectRoutes(projects, tasks, users, activity, svc, hub, sess, access, cfg.api).routes <+>
+            new ProjectRoutes(projects, tasks, users, activity, svc, hub, files, sess, access, cfg.api).routes <+>
             new TaskRoutes(
               tasks,
               users,
@@ -170,7 +173,6 @@ object Main extends IOApp.Simple {
               svc,
               hub,
               engine,
-              blobs,
               files,
               emojis,
               sess,
@@ -193,7 +195,7 @@ object Main extends IOApp.Simple {
               access,
               cfg.api
             ).routes <+>
-            new TemplateRoutes(tplStore, tplSvc, imports, sess, access).routes <+>
+            new TemplateRoutes(tplStore, tplSvc, imports, activity, sess, access).routes <+>
             new StreamRoutes(feed, sess, access).routes <+>
             new OAuthRoutes(new OAuthStore(xa), tasks, projects, activity, sess, access, cfg.api).routes <+>
             new LinkServiceRoutes(tokens, http, box, cache, sess, access, cfg.api).routes <+>
@@ -201,7 +203,8 @@ object Main extends IOApp.Simple {
             new PushRoutes(pushStore, push, sess, access).routes
         app = rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl).routes
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
-        all = cfg.staticDir.fold(app)(d => app <+> Spa.routes(d, Spa.startsWith(apiPaths*), appNames = sess.appNames))
+        web <- Resource.eval(cfg.staticDir.traverse(spa(_, sess, cfg.oidc.map(_.issuer))))
+        all = web.fold(app)(app <+> _)
         httpApp <- HttpTelemetry(
           Errors.handle(secured(rateLimited(all, rate), cfg.api.maxUploadBytes).orNotFound, ErrorCode.Unexpected),
           apiPaths.map("/" + _)
@@ -291,14 +294,23 @@ object Main extends IOApp.Simple {
       })
     })
 
-  private def purgeLoop(users: UserStore, activity: ActivityStore, lock: JobLock): IO[Unit] =
+  /** 期限切れのセッション・古い通知、使われなかった窓口の一時置き場（1 日より前のもの. S3 のファイルも）を消す。 */
+  private def purgeLoop(users: UserStore,
+                        activity: ActivityStore,
+                        help: HelpStore,
+                        files: Attachments,
+                        lock: JobLock): IO[Unit] =
     Periodic.run(10.minutes, 1.hour, ErrorCode.PurgeFailed)(lock.exclusive("purge", 50.minutes)(
-      IO.realTimeInstant.flatMap(users.purgeExpired) *> activity.purgeOld(180).void
+      IO.realTimeInstant.flatMap(now =>
+        users.purgeExpired(now) *> activity.purgeOld(180).void *>
+          help.purgePending(None, now.minusSeconds(86400)).flatMap(files.remove)
+      )
     ))
 
   /**
    * すべての応答に付けるセキュリティ用のヘッダー（個別に付けたものは上書きしない）と、リクエスト本文の大きさの上限
-   * （ファイルのアップロード（multipart）は MAX_UPLOAD_MB（と multipart の見出しの分の余裕 1MB）、受信 Webhook は 10MB、それ以外は 2MB）。
+   * （ファイルのアップロード（multipart）は MAX_UPLOAD_MB（と multipart の見出しの分の余裕 1MB）、自動化の受信 Webhook は 64KB、
+   * リポジトリの受信 Webhook は 10MB、それ以外は 2MB）。
    */
   private def secured(routes: HttpRoutes[IO], maxUpload: Long): HttpRoutes[IO] = {
     val headers = SecurityHeaders.Policy(
@@ -308,6 +320,7 @@ object Main extends IOApp.Simple {
     )
     def limitOf(req: Request[IO]): Long =
       if req.contentType.exists(_.mediaType.isMultipart) then maxUpload + 1024 * 1024
+      else if req.pathInfo.renderString.startsWith("/hooks/automation/") then 64L * 1024
       else if req.pathInfo.renderString.startsWith("/hooks/") then 10L * 1024 * 1024
       else 2L * 1024 * 1024
     def tooLarge(limit: Long): AppError =
@@ -321,9 +334,47 @@ object Main extends IOApp.Simple {
    * IP ごとの回数の制限（1分あたり・ノードごと。0 なら制限しない）。数え方は全サービス共通（sbirds.http.RateLimit.standard）:
    * ログイン（/auth/…）と OAuth の認可の画面（/oauth/authorize）を RATE_LIMIT_AUTH（既定 20）、
    * OAuth のトークンの発行・失効（/oauth/token・/oauth/revoke）と公開の API（/api/public/…）を RATE_LIMIT_PUBLIC（既定 120）で数える。
+   * skea では、ログインなしで届くヘルプデスクの窓口の案内（/api/help/portal/…）と自動化の受信 Webhook（/hooks/automation/…）も
+   * RATE_LIMIT_PUBLIC で数える。
    */
   private def rateLimited(routes: HttpRoutes[IO], cfg: RateLimitConfig): HttpRoutes[IO] =
-    RateLimit.standard(routes, cfg, ErrorCode.TooManyRequests)()
+    RateLimit.standard(routes, cfg, ErrorCode.TooManyRequests)(b => {
+      case RateLimit.Path("api" :: "help" :: "portal" :: _) | RateLimit.Path("hooks" :: "automation" :: _) => b.public
+    })
+
+  /**
+   * 画面の CSP。スクリプトは自分のサイトのものと、index.html に直接書いたもの（テーマの読み込み. ハッシュで許す）、
+   * skorimako のブラウザの観測（RUM）が設定されていればその読み込みと送信だけ。画像はアイコン（IdP の画像は外部の https）のため広めにする
+   * （説明・コメントの外部の画像は、サーバーで HTML にするときにリンクにしている）。
+   */
+  def spaCsp(indexHtml: String, issuer: Option[String], rum: Option[String] = RumRoutes.origin): String = {
+    // IdP が http（開発環境など）のときは、そのアイコンの画像も許す（https の画像はもとから許している）
+    val idpImg = issuer.flatMap(u => scala.util.Try(java.net.URI.create(u)).toOption)
+      .filter(u => u.getScheme == "http" && u.getAuthority != null).fold("")(u => s" http://${u.getAuthority}")
+    List(
+      "default-src 'self'",
+      ("script-src 'self'" :: Spa.inlineScriptHashes(indexHtml) ++ rum.toList).mkString(" "),
+      "style-src 'self' 'unsafe-inline'",
+      s"img-src 'self' data: blob: https:$idpImg",
+      ("connect-src 'self'" :: rum.toList ++ sbirds.http.SecurityHeaders.ssoOrigin.toList).mkString(" "),
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'none'",
+      "form-action 'self'"
+    ).mkString("; ")
+  }
+
+  /** ビルド済みの画面の配信（画面の CSP を付ける）。存在しないパスは index.html（SPA）。 */
+  private def spa(dir: String, sess: SessionAuth, issuer: Option[String]): IO[HttpRoutes[IO]] =
+    Spa.indexHtml(dir).map { indexHtml =>
+      val csp = spaCsp(indexHtml, issuer)
+      Spa.routes(
+        dir,
+        Spa.startsWith(apiPaths*),
+        finish = (_, r) => r.putHeaders("Content-Security-Policy" -> csp),
+        appNames = sess.appNames
+      )
+    }
 
   /** バックエンドのパスの先頭（画面の index.html を返さない. トレース・アクセスログの対象）。 */
   private val apiPaths = List("api", "auth", "hooks", "mcp", "oauth")

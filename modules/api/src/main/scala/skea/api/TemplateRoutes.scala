@@ -16,8 +16,9 @@ import java.util.UUID
 final class TemplateRoutes(templates: TemplateStore,
                            svc: TemplateService,
                            imports: ImportService,
+                           activity: ActivityStore,
                            val sessions: SessionAuth,
-                           val access: Access2)
+                           val access: ProjectAccess)
   extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
@@ -174,6 +175,23 @@ final class TemplateRoutes(templates: TemplateStore,
   private def deleteRecurring(req: Request[IO], id: UUID): IO[Response[IO]] =
     withRecurring(req, id)((_, _) => templates.deleteRecurring(id) *> NoContent())
 
+  /** 取り込みは、ほかのメンバーを作成者にした・昔の日時のタスクとコメントを作れるので、プロジェクトの管理者だけにし、監査ログに残す。 */
   private def postProjectImport(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Edit)((s, _) => body[ImportReq](req)(r => respond(imports.run(Op(s), pid, r))(Ok(_))))
+    withProject(req, pid, Role.Admin)((s, _) =>
+      body[ImportReq](req)(r =>
+        respond(imports.run(Op(s), pid, r))(res =>
+          IO.whenA(!r.dryRun)(activity.auditBy(
+            s,
+            "project.import",
+            pid,
+            io.circe.Json.obj(
+              "rows" -> io.circe.Json.fromInt(r.rows.size),
+              "created" -> io.circe.Json.fromInt(res.created),
+              "comments" -> io.circe.Json.fromInt(res.comments),
+              "attachments" -> io.circe.Json.fromInt(res.attachments)
+            )
+          )) *> Ok(res)
+        )
+      )
+    )
 }

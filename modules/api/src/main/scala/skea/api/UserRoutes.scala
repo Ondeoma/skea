@@ -26,7 +26,7 @@ final class UserRoutes(users: UserStore,
                        emoji: EmojiStore,
                        idp: IdpDirectory,
                        val sessions: SessionAuth,
-                       val access: Access2) extends RouteSupport {
+                       val access: ProjectAccess) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     case req @ GET -> Root / "api" / "me" => getMe(req)
@@ -56,6 +56,21 @@ final class UserRoutes(users: UserStore,
   }
 
   private val avatarTypes = Set("image/png", "image/jpeg", "image/gif", "image/webp")
+
+  /** 保存した画像（アイコン・カスタム絵文字）を返す。種類は登録した画像の種類だけ（ほかは PNG として返す）。 */
+  private def image(store: BlobStore, key: String, ct: Option[String]): IO[Response[IO]] =
+    store.get(key).flatMap {
+      case None => err(ErrorCode.ImageNotFound)
+      case Some((meta, bytes)) =>
+        val mt = MediaType.parse(ct.getOrElse(meta.contentType)).toOption.filter(m =>
+          avatarTypes(s"${m.mainType}/${m.subType}")
+        ).getOrElse(MediaType.image.png)
+        IO.pure(Response[IO](Status.Ok).withEntity(Entity.stream(bytes, Some(meta.size))).putHeaders(
+          `Content-Type`(mt),
+          "X-Content-Type-Options" -> "nosniff",
+          "Cache-Control" -> "private, max-age=86400"
+        ))
+    }
   private val avatarMaxBytes = 2L * 1024 * 1024
 
   /** アイコンを差し替える（前の画像は消す）。 */
@@ -88,6 +103,9 @@ final class UserRoutes(users: UserStore,
     else if scopes.isEmpty || !scopes.forall(ApiScope.all.contains) then
       err(ErrorCode.ApiKeyScopeInvalid)
     else if scopes.contains(ApiScope.Admin) && adminDenied.isDefined then adminDenied.get
+    // admin スコープの入口（プロジェクトの削除など）はプロジェクトの絞り込みを見ないので、併用させない
+    else if scopes.contains(ApiScope.Admin) && r.projectIds.exists(_.nonEmpty) then
+      err(ErrorCode.ApiKeyAdminWithProjects)
     else
       projects.visible(owner).flatMap { vis =>
         val ps = r.projectIds.map(_.distinct.filter(vis.contains)).filter(_.nonEmpty)
@@ -110,8 +128,9 @@ final class UserRoutes(users: UserStore,
   private def withAgent(id: UUID)(f: => IO[Response[IO]]): IO[Response[IO]] =
     users.isAgent(id).ifM(f, err(ErrorCode.AgentAccountNotFound))
 
-  private def agentAudit(s: AuthSession, action: String, target: UUID, detail: Json): IO[Unit] =
-    activity.audit(Some(s.user.id), s.viaString, action, Some(target.toString), detail)
+  /** エージェント（どこかのプロジェクトのメンバー）か管理者だけが処理できる（ヘルプデスクの"ユーザ"・ゲストは 403）。 */
+  private def agentsOnly(s: AuthSession)(f: => IO[Response[IO]]): IO[Response[IO]] =
+    (if s.isAdmin then IO.pure(true) else projects.visible(s).map(_.nonEmpty)).ifM(f, err(ErrorCode.AgentsOnly))
 
   private def getMe(req: Request[IO]): IO[Response[IO]] =
     authed(req)(s => sessions.appNames(req).flatMap(n => Ok(me(s).copy(appNames = n))))
@@ -121,7 +140,13 @@ final class UserRoutes(users: UserStore,
       body[UpdateMeReq](req)(r =>
         if r.timezone.exists(tz => scala.util.Try(java.time.ZoneId.of(tz)).isFailure) then
           err(ErrorCode.TimezoneInvalid)
-        else users.updateMe(s.user.id, r.name, r.timezone) *> NoContent()
+        else
+          r.name.traverse(AgentAccounts.validName) match {
+            case Left(m) => err(ErrorCode.InvalidInput, m)
+            case Right(n) if n.forall(_ == s.user.name) => users.updateMe(s.user.id, None, r.timezone) *> NoContent()
+            // 表示名を変えられるのはエージェントだけ（窓口の"ユーザ"・ゲストがほかの人の名前を名乗れないように）
+            case Right(name) => agentsOnly(s)(users.updateMe(s.user.id, name, r.timezone) *> NoContent())
+          }
       )
     )
 
@@ -180,19 +205,7 @@ final class UserRoutes(users: UserStore,
   private def getUserAvatar(req: Request[IO], id: UUID): IO[Response[IO]] =
     authed(req)(_ =>
       (users.avatarKey(id), IO.pure(blobs)).tupled.flatMap {
-        case (Some(key), Some(store)) => store.get(key).flatMap {
-            case None => err(ErrorCode.ImageNotFound)
-            case Some((meta, bytes)) =>
-              val mt = MediaType.parse(meta.contentType).toOption.filter(m =>
-                avatarTypes(s"${m.mainType}/${m.subType}")
-              ).getOrElse(MediaType.image.png)
-              IO.pure(Response[IO](Status.Ok).withEntity(Entity.stream(bytes, Some(meta.size)))
-                .putHeaders(
-                  `Content-Type`(mt),
-                  "X-Content-Type-Options" -> "nosniff",
-                  "Cache-Control" -> "private, max-age=86400"
-                ))
-          }
+        case (Some(key), Some(store)) => image(store, key, None)
         case _ => err(ErrorCode.ImageNotRegistered)
       }
     )
@@ -202,7 +215,7 @@ final class UserRoutes(users: UserStore,
 
   private def postEmoji(req: Request[IO]): IO[Response[IO]] =
     sessionOnly(req)(s =>
-      (blobs, param(req, "name").map(_.toLowerCase)) match {
+      agentsOnly(s)((blobs, param(req, "name").map(_.toLowerCase)) match {
         case (None, _) => err(ErrorCode.ImageStorageNotConfigured)
         case (_, n) if !n.exists(_.matches("^[a-z0-9_+-]{2,32}$")) =>
           err(ErrorCode.EmojiNameInvalid)
@@ -219,7 +232,7 @@ final class UserRoutes(users: UserStore,
             }
           )
         case _ => err(ErrorCode.EmojiNameRequired)
-      }
+      })
     )
 
   private def deleteEmoji(req: Request[IO], name: String): IO[Response[IO]] =
@@ -234,29 +247,29 @@ final class UserRoutes(users: UserStore,
   private def getEmojiImage(req: Request[IO], name: String): IO[Response[IO]] =
     authed(req)(_ =>
       (emoji.find(name), IO.pure(blobs)).tupled.flatMap {
-        case (Some(e), Some(store)) => store.get(e.s3Key).flatMap {
-            case None => err(ErrorCode.ImageNotFound)
-            case Some((meta, bytes)) =>
-              val mt = MediaType.parse(e.contentType).toOption.getOrElse(MediaType.image.png)
-              IO.pure(Response[IO](Status.Ok).withEntity(Entity.stream(bytes, Some(meta.size)))
-                .putHeaders(
-                  `Content-Type`(mt),
-                  "X-Content-Type-Options" -> "nosniff",
-                  "Cache-Control" -> "private, max-age=86400"
-                ))
-          }
+        case (Some(e), Some(store)) => image(store, e.s3Key, Some(e.contentType))
         case _ => err(ErrorCode.EmojiNotFound)
       }
     )
 
+  /**
+   * ユーザーの候補（メンション・担当者・メンバーの追加）。エージェントとして参加しているプロジェクトがある人だけに返す
+   * （ヘルプデスクの"ユーザ"・ゲストには社内の名簿を見せない）。メールアドレスでの一致は、管理者・プロジェクトの管理者だけ。
+   */
   private def getUsers(req: Request[IO]): IO[Response[IO]] =
-    authed(req) { _ =>
-      val q = param(req, "q")
-      // IdP にいて、まだ skea にログインしたことのない人も候補に出す（先に登録して、ほかのユーザーと同じに扱う）
-      q.traverse_(idp.preload(_)(users.preRegister)) *>
-        users.list(q, includeDisabled = false, intParam(req, "limit", 50, 500)).flatMap(us =>
-          Ok(us.map(u => UserBrief(u.id, u.name, u.avatarUrl)))
-        )
+    authed(req) { s =>
+      projects.visible(s).flatMap { vis =>
+        if vis.isEmpty then Ok(List.empty[UserBrief])
+        else {
+          val q = param(req, "q")
+          val byEmail = s.isAdmin || vis.values.exists(_ >= Role.Admin)
+          // IdP にいて、まだ skea にログインしたことのない人も候補に出す（先に登録して、ほかのユーザーと同じに扱う）
+          q.traverse_(idp.preload(_)(users.preRegister)) *>
+            users.list(q, includeDisabled = false, intParam(req, "limit", 50, 500), byEmail).flatMap(us =>
+              Ok(us.map(u => UserBrief(u.id, u.name, u.avatarUrl)))
+            )
+        }
+      }
     }
 
   private def getAdminUsers(req: Request[IO]): IO[Response[IO]] =
@@ -286,7 +299,7 @@ final class UserRoutes(users: UserStore,
           case Left(m) => err(ErrorCode.InvalidInput, m)
           case Right(name) =>
             users.createAgent(name).flatTap(id =>
-              agentAudit(s, "agent.create", id, Json.obj("name" -> name.asJson))
+              activity.auditBy(s, "agent.create", id, Json.obj("name" -> name.asJson))
             ).flatMap(id =>
               users.agents.flatMap(as =>
                 as.find(_.id == id).fold(err(ErrorCode.AgentAccountNotFound))(Created(_))
@@ -302,7 +315,8 @@ final class UserRoutes(users: UserStore,
         r.name.traverse(AgentAccounts.validName) match {
           case Left(m) => err(ErrorCode.InvalidInput, m)
           case Right(name) => users.updateAgent(id, name, r.disabled).flatMap {
-              case true => agentAudit(s, "agent.update", id, UpdateAgentReq(name, r.disabled).asJson) *> NoContent()
+              case true => activity.auditBy(s, "agent.update", id, UpdateAgentReq(name, r.disabled).asJson) *>
+                  NoContent()
               case false => err(ErrorCode.AgentAccountNotFound)
             }
         }
@@ -316,7 +330,7 @@ final class UserRoutes(users: UserStore,
           case None => err(ErrorCode.AgentKeyForDisabled)
           case Some(agent) =>
             issueKey(agent, r, Some(err(ErrorCode.AgentKeyAdminScope)))(info =>
-              agentAudit(
+              activity.auditBy(
                 s,
                 "agent.key.create",
                 id,
@@ -330,7 +344,7 @@ final class UserRoutes(users: UserStore,
   private def deleteAdminAgentKey(req: Request[IO], id: UUID, kid: UUID): IO[Response[IO]] =
     agentAdmin(req)(s =>
       withAgent(id)(users.revokeKey(id, kid).flatMap {
-        case true => agentAudit(s, "agent.key.revoke", id, Json.obj("key" -> kid.asJson)) *> NoContent()
+        case true => activity.auditBy(s, "agent.key.revoke", id, Json.obj("key" -> kid.asJson)) *> NoContent()
         case false => err(ErrorCode.ApiKeyNotFound)
       })
     )

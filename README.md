@@ -15,7 +15,7 @@ skea は、チームのためのタスク管理システムです（プロジェ
   言語を選べるコードブロック（シンタックスハイライト）、コメントごとのアンカーリンク、入力中の下書きの自動保存（ユーザー＋タスクごと）、
   絵文字のリアクション（カスタム絵文字も登録できる）、人・グループ・役割（管理者・編集者・全員）へのメンション
 - **テンプレート・繰り返しタスク**: よく作るタスクの初期値とサブタスクをテンプレートにし、毎日・毎週・毎月の決まった日に自動で作る。テンプレートはプロジェクトで共有するものと、自分用（個人設定で管理し、どのプロジェクトでも使える）に分けて保存でき、タスクの作成画面の入力内容からも保存できる
-- **取り込み**: CSV や Jira の書き出し（CSV）から、ステータス・担当者・ラベル・親子関係を対応付けて取り込む
+- **取り込み**: CSV や Jira の書き出し（CSV）から、ステータス・担当者・ラベル・親子関係を対応付けて取り込む（プロジェクトの管理者だけ。監査ログに残す）
 - **ユーザー**: アイコンの画像を登録できる（IdP の画像より優先）。画面の色は自動（OS に合わせる）・ライト・ダークを選べる
 - **タスクの優先度と種類**: 優先度（最高〜最低）と種類（タスク・バグ・ストーリー・エピック・改善）。カード・一覧・検索（`priority:high type:bug`）で使える
 - **一覧の表示の切り替え**: 表示する列の選択、ステータス・担当者・優先度などでのグループ化、一覧の中での直接の編集
@@ -44,7 +44,7 @@ skea は、チームのためのタスク管理システムです（プロジェ
 | モジュール | 内容 |
 |---|---|
 | `modules/shared` | バックエンドと画面（Scala.js）で共有する API の型（circe） |
-| `modules/core` | ドメインの純粋なロジック（権限・並び順・タスクID・検索の絞り込み構文・リッチテキストの変換・自動化の条件とスマート値） |
+| `modules/core` | ドメインの純粋なロジック（権限・並び順・タスクID・検索の絞り込み構文・リッチテキストの変換・自動化の条件と差し込みの値） |
 | `modules/db` | doobie のストア、Flyway のマイグレーション、ジョブのリース、送信待ちの表の処理 |
 | `modules/auth` | OIDC（Authorization Code + PKCE）、APIキー、暗号化 |
 | `modules/storage` | S3 互換ストレージ（添付ファイル） |
@@ -106,7 +106,7 @@ java -cp 'dist/lib/*' skea.app.Main
 | `WEBHOOK_ALLOW_HTTP` | Webhook の送信先に http:// を許す（開発用） |
 | `OUTBOUND_ALLOW_HOSTS` | Webhook・自動化の Web リクエスト・リポジトリ連携で、内部のアドレスでも送ってよいホスト名（カンマ区切り）。既定では loopback・プライベート・link-local のアドレスへは送らない |
 | `OUTBOUND_ALLOW_PRIVATE` | `true` でプライベートのアドレス（10.0.0.0/8 など）への送信を許す（loopback・link-local は許さない） |
-| `AUTOMATION_MAIL_DOMAINS` | 自動化のメールで送ってよい外部のドメイン（カンマ区切り）。既定では登録しているユーザーのアドレスだけ |
+| `AUTOMATION_MAIL_DOMAINS` | 自動化のメールで送ってよい外部のドメイン（カンマ区切り）。既定では、そのプロジェクトを見られる人のアドレスだけ |
 | `SKIWI_URL`・`SKIWI_CLIENT_ID`・`SKIWI_CLIENT_SECRET` | skiwi のページのタイトルを出す連携（skiwi に skea をクライアントとして登録した値。[docs/skiwi-integration.md](docs/skiwi-integration.md)） |
 | `SKAWAU_URL`・`SKAWAU_CLIENT_ID`・`SKAWAU_CLIENT_SECRET` | skawau のファイル名を出す連携（skawau に skea をクライアントとして登録した値。[docs/skawau-integration.md](docs/skawau-integration.md)） |
 | `STUI_URL`・`STUI_CLIENT_ID`・`STUI_CLIENT_SECRET` | stui（チャット）に通知を送る連携（stui に skea をクライアントとして登録した値。[docs/stui-integration.md](docs/stui-integration.md)） |

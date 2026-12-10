@@ -6,7 +6,7 @@ import java.time.*
 import java.time.temporal.{ChronoUnit, TemporalAdjusters}
 
 /**
- * 自動化の定期トリガーのスケジュール（Jira の自動化の「スケジュール時」と同じ項目）.
+ * 自動化の定期トリガーのスケジュール.
  *
  * freq: daily（毎日）・weekly（毎週. days の曜日）・weekdays（平日）・monthly（毎月）・custom（every unit ごと）.
  * 毎月は monthly = "day"（dayOfMonth 日. 月にない日はその月の末日）か "weekday"（第 nth の weekday 曜日. nth = -1 は最終）.

@@ -109,13 +109,13 @@ def secretHelp(p: String): String = p match {
             </div>
           </div>
           <template v-if="s.allRepos.mapC(!_)">
-            <label class="field"><span>リポジトリ名（owner/repo。GitLab はグループを含むパス）</span><input type="text" v-model="s.name" placeholder="Ondeoma/skea"></label>
-            <label class="field"><span>リポジトリの URL</span><input type="url" v-model="s.webUrl" placeholder="https://github.com/Ondeoma/skea"></label>
+            <label class="field"><span>リポジトリ名（owner/repo。GitLab はグループを含むパス）</span><input type="text" v-model="s.name" placeholder="example/app"></label>
+            <label class="field"><span>リポジトリの URL</span><input type="url" v-model="s.webUrl" placeholder="https://github.com/example/app"></label>
           </template>
           <template v-if="s.allRepos">
             <p class="muted small">組織・グループ・サーバー全体の Webhook で、すべてのリポジトリの push を受け取ります。
               コミットメッセージにこのプロジェクトのタスクID があれば、どのリポジトリのコミットでもリンクします。</p>
-            <label class="field"><span>組織・ユーザー・グループ名（空ならすべて）</span><input type="text" v-model="s.name" placeholder="Ondeoma"></label>
+            <label class="field"><span>組織・ユーザー・グループ名（空ならすべて）</span><input type="text" v-model="s.name" placeholder="example"></label>
             <label class="field"><span>サービスの URL</span><input type="url" v-model="s.webUrl" placeholder="https://github.com"></label>
           </template>
           <label class="field"><span>API の URL（自前のサーバーで既定と違う場合のみ）</span><input type="url" v-model="s.apiUrl"></label>

@@ -62,7 +62,8 @@ final class NotifyService(activity: ActivityStore,
               s"[skea] $title",
               mailBody(link),
               dedupe.map(d => s"$d:$uid"),
-              mailDelay
+              mailDelay,
+              Some(kind)
             ) *>
             sbirds.observe.Metrics.count("skea.notifications.sent", "kind" -> kind) *>
             // この端末で受け取る設定（PWA のプッシュ通知）にしていれば、ブラウザを閉じていても知らせる（裏で送る）
@@ -77,16 +78,20 @@ final class NotifyService(activity: ActivityStore,
             ).start.void) *>
             // チャットへは裏で送る（遅れや失敗で操作を止めない）
             chat.traverse_(_.send(uid, kind, title, actorName.fold(body)(n => s"$n さん: $body"), link).start.void)
-        targets.traverse_ { uid =>
-          // そのプロジェクトを閲覧できる有効なユーザーだけに送る（"ユーザ"は、そのタスクが見えるときだけ）
-          sessions.sessionFor(uid).flatMap(_.flatTraverse(s => projects.role(projectId, s))).flatMap {
-            case None => IO.unit
-            case Some(r) if !r.isAgent =>
-              val allowed =
-                if internal || !NotifyService.requesterKinds(kind) then IO.pure(false)
-                else taskId.fold(IO.pure(false))(help.canSee(_, uid))
-              allowed.ifM(deliver(uid, NotifyService.helpLink(link)), IO.unit)
-            case Some(_) => deliver(uid, link)
+        // そのプロジェクトを閲覧できる有効なユーザーだけに送る（エージェントはまとめて引く。"ユーザ"は、そのタスクが見えるときだけ）
+        projects.audience(projectId, cfg.adminGroups).map(_.map(_.id).toSet).flatMap { agents =>
+          targets.traverse_ { uid =>
+            if agents(uid) then deliver(uid, link)
+            else if internal || !NotifyService.requesterKinds(kind) then IO.unit
+            else
+              sessions.sessionFor(uid).flatMap(_.flatTraverse(s => projects.role(projectId, s))).flatMap {
+                case Some(r) if !r.isAgent =>
+                  taskId.fold(IO.pure(false))(help.canSee(_, uid)).ifM(
+                    deliver(uid, NotifyService.helpLink(link)),
+                    IO.unit
+                  )
+                case _ => IO.unit
+              }
           }
         }
       }
@@ -102,7 +107,8 @@ final class NotifyService(activity: ActivityStore,
           activity.processMail(50) { row =>
             (row.userId, row.toAddress) match {
               case (Some(uid), _) =>
-                activity.mailTarget(uid, None).flatMap {
+                // 送るときに、その種類のメールを止めていないかを確かめる（notify_pref）
+                activity.mailTarget(uid, row.kind).flatMap {
                   case None => IO.pure(OutboxResult.Skip("宛先のユーザーが無効か、メールアドレスがありません"))
                   case Some((addr, name)) =>
                     val stillVisible = row.projectId.fold(IO.pure(true))(pid =>

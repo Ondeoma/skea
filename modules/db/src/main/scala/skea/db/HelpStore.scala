@@ -122,11 +122,17 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       sql"delete from pending_upload where id = any(${ids.toArray}) and user_id = $userId".update.run
   )
 
-  /** 本人の一時置き場のうち、before より前のもの（使われなかったもの）を消し、S3 のキーを返す。 */
-  def purgePending(userId: UUID, before: Instant): IO[List[String]] =
-    tx(sql"delete from pending_upload where user_id = $userId and created_at < $before returning s3_key".query[
-      String
-    ].to[List])
+  /** 一時置き場のうち、before より前のもの（使われなかったもの. userId を渡せば本人の分だけ）を消し、S3 のキーを返す。 */
+  def purgePending(userId: Option[UUID], before: Instant): IO[List[String]] =
+    tx((fr"delete from pending_upload where created_at < $before" ++
+      userId.fold(Fragment.empty)(u => fr"and user_id = $u") ++ fr"returning s3_key").query[String].to[List])
+
+  /** 本人の一時置き場の数と合計の大きさ。 */
+  def pendingUsage(userId: UUID): IO[(Int, Long)] =
+    tx(sql"select count(*)::int, coalesce(sum(size), 0)::bigint from pending_upload where user_id = $userId".query[(
+      Int,
+      Long
+    )].unique)
 
   // ---------------------------------------------------------------- 問い合わせのフォーム
 
@@ -145,16 +151,16 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
    * "ユーザ"に見せてよい条件だけを SQL にする（ラベル・優先度・ウォッチャー・作業時間などエージェント向けの項目は使えない）。
    * コメントは公開のものだけを見る。
    */
-  private def filterSql(f: Filter, me: UUID, today: LocalDate): Either[String, Fragment] = {
+  private def filterSql(f: Filter, me: UUID, today: LocalDate, zone: String): Either[String, Fragment] = {
     val v = f.value
     val res: Either[String, Fragment] = f.key match {
       case "status" => Right(SearchSql.status(v))
       case "category" => SearchSql.category(v)
-      case "assignee" => Right(SearchSql.userMatch(fr"t.assignee_id", v, me))
-      case "reporter" => Right(SearchSql.userMatch(fr"t.reporter_id", v, me))
-      case "created" => SearchSql.dateCol(fr"(t.created_at at time zone 'Asia/Tokyo')", f.op, v, today)
-      case "updated" => SearchSql.dateCol(fr"(t.updated_at at time zone 'Asia/Tokyo')", f.op, v, today)
-      case "resolved" => SearchSql.dateCol(fr"(t.resolved_at at time zone 'Asia/Tokyo')", f.op, v, today)
+      case "assignee" => Right(SearchSql.userMatch(fr"t.assignee_id", v, me, byEmail = false))
+      case "reporter" => Right(SearchSql.userMatch(fr"t.reporter_id", v, me, byEmail = false))
+      case "created" => SearchSql.dateCol(fr"(t.created_at at time zone $zone)", f.op, v, today)
+      case "updated" => SearchSql.dateCol(fr"(t.updated_at at time zone $zone)", f.op, v, today)
+      case "resolved" => SearchSql.dateCol(fr"(t.resolved_at at time zone $zone)", f.op, v, today)
       case "key" => Right(SearchSql.key(v))
       case "comment" => Right(SearchSql.comment(v, publicOnly = true))
       case "commented" => Right(SearchSql.commented(v, me, publicOnly = true))
@@ -172,7 +178,7 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       case "has" =>
         SearchSql.values(v).traverse {
           case "attachment" | "attachments" | "添付" =>
-            Right(fr"exists(select 1 from attachment x where x.task_id = t.id)")
+            Right(fr"exists(select 1 from attachment x where x.task_id = t.id and not x.internal)")
           case "comments" | "comment" | "コメント" | "返信" =>
             Right(
               fr"exists(select 1 from comment c where c.task_id = t.id and c.deleted_at is null and not c.internal)"
@@ -194,11 +200,12 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
              agent: Boolean,
              q: SearchQuery.Query,
              today: LocalDate,
+             zone: String,
              limit: Int,
              offset: Int)
     : IO[Either[String, HelpSearchResultDto]] = {
     val badOrder = q.order.map(_._1).find(k => !orderKeys(k))
-    (q.filters.traverse(filterSql(_, userId, today)), badOrder) match {
+    (q.filters.traverse(filterSql(_, userId, today, zone)), badOrder) match {
       case (Left(e), _) => IO.pure(Left(e))
       case (_, Some(k)) => IO.pure(Left(s"窓口の検索では「$k」で並べられません"))
       case (Right(fs), None) =>
@@ -210,41 +217,21 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
           fr"not (array[t.key, t.title, t.description_text] &@~ $ph)" ++
             fr"and not exists(select 1 from comment c where c.task_id = t.id and c.deleted_at is null and not c.internal and c.body_text &@~ $ph)"
         }
-        val order = {
-          val parts =
-            q.order.map((k, asc) => SearchSql.orderCol(k) ++ (if asc then fr"asc nulls last" else fr"desc nulls last"))
-          val rel = if hasText then List(fr"(t.title &@~ $text) desc") else Nil
-          fr"order by" ++ Sql.commas(parts ++ rel ++ List(fr"t.updated_at desc", fr"t.id"))
-        }
-        def run(fuzzy: Boolean,
-                exclude: List[UUID],
-                lim: Int,
-                off: Int): ConnectionIO[List[(TaskRow, Option[String], Long)]] = {
-          val where = List(
-            Some(fr"t.project_id = $projectId and t.deleted_at is null"),
-            Option.when(!agent)(visibleTo(userId)),
-            Option.when(hasText)(SearchSql.textCond(text, fuzzy, publicOnly = true)),
-            Option.when(exclude.nonEmpty)(fr"t.id <> all(${exclude.toArray})")
-          ).flatten ++ fs ++ negs
-          val snippet =
-            if hasText then
-              fr"(pgroonga_snippet_html(t.description_text, pgroonga_query_extract_keywords($text), 160))[1]"
-            else fr"null::text"
-          (fr"select" ++ taskCols ++ fr"," ++ snippet ++ fr", count(*) over ()" ++ taskFrom ++ Sql.whereAnd(where) ++
-            order ++ fr"limit $lim offset $off")
-            .query[(TaskRow, Option[String], Long)].to[List]
-        }
-        val prog = for {
-          exact <- run(fuzzy = false, Nil, limit, offset)
-          total = exact.headOption.map(_._3.toInt).getOrElse(0)
-          fuzzy <- if hasText && total < 5 && offset == 0 then
-            run(fuzzy = true, exact.map(_._1._1), limit - exact.size, 0)
-          else List.empty.pure[ConnectionIO]
-        } yield HelpSearchResultDto(
-          exact.map(r => HelpHitDto(taskDto(userId)(r._1), r._2, fuzzy = false)) ++
-            fuzzy.map(r => HelpHitDto(taskDto(userId)(r._1), r._2, fuzzy = true)),
-          total + fuzzy.headOption.map(_._3.toInt).getOrElse(0),
-          None
+        val order = SearchSql.orderBy(q.order, hasText, text)
+        val prog = SearchSql.exactThenFuzzy[(TaskRow, Option[String], Long)](hasText, limit, offset)(_._1._1, _._3) {
+          (fuzzy, exclude, lim, off) =>
+            val where = List(
+              Some(fr"t.project_id = $projectId and t.deleted_at is null"),
+              Option.when(!agent)(visibleTo(userId)),
+              Option.when(hasText)(SearchSql.textCond(text, fuzzy, publicOnly = true)),
+              Option.when(exclude.nonEmpty)(fr"t.id <> all(${exclude.toArray})")
+            ).flatten ++ fs ++ negs
+            (fr"select" ++ taskCols ++ fr"," ++ SearchSql.snippet(text, hasText) ++ fr", count(*) over ()" ++
+              taskFrom ++
+              Sql.whereAnd(where) ++ order ++ fr"limit $lim offset $off")
+              .query[(TaskRow, Option[String], Long)].to[List]
+        }.map((rows, total) =>
+          HelpSearchResultDto(rows.map((r, fuzzy) => HelpHitDto(taskDto(userId)(r._1), r._2, fuzzy)), total, None)
         )
         tx(prog).attempt.flatMap {
           case Left(e) =>

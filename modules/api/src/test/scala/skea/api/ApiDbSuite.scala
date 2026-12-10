@@ -50,12 +50,12 @@ abstract class ApiDbSuite extends CatsEffectSuite {
     val integ = new IntegrationStore(xa)
     val help = new HelpStore(xa)
     val sess = new SessionAuth(users, apiCfg)
-    val access = new Access2(projects, tasks)
+    val access = new ProjectAccess(projects, tasks)
     val hub = new EventHub(tasks, projects, integ)
     val notifier = new NotifyService(activity, projects, users, help, sess, apiCfg)
-    val svc = new TaskService(tasks, projects, access, hub, notifier, Set.empty)
     val blobs = new sbirds.storage.MemoryBlobStore
     val files = new Attachments(tasks, users, hub, Some(blobs))
+    val svc = new TaskService(tasks, projects, access, hub, notifier, files, Set.empty)
     val emoji = new EmojiStore(xa)
     val jira = Client.fromHttpApp(jiraApp)
     val engine = new AutomationEngine(
@@ -100,7 +100,7 @@ abstract class ApiDbSuite extends CatsEffectSuite {
       apiCfg
     )
     val rest: HttpRoutes[IO] =
-      new ProjectRoutes(projects, tasks, users, activity, svc, hub, sess, access, apiCfg).routes <+>
+      new ProjectRoutes(projects, tasks, users, activity, svc, hub, files, sess, access, apiCfg).routes <+>
         integration.routes <+>
         new TaskRoutes(
           tasks,
@@ -110,7 +110,6 @@ abstract class ApiDbSuite extends CatsEffectSuite {
           svc,
           hub,
           engine,
-          Some(blobs),
           files,
           emoji,
           sess,
@@ -137,11 +136,11 @@ abstract class ApiDbSuite extends CatsEffectSuite {
             users,
             tasks,
             svc,
-            access,
             files,
             new JiraFetch(jira, apiCfg.maxUploadBytes),
             apiCfg
           ),
+          activity,
           sess,
           access
         ).routes

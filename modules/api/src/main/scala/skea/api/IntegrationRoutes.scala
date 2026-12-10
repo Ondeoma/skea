@@ -28,7 +28,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
                               scm: ScmService,
                               box: SecretBox,
                               val sessions: SessionAuth,
-                              val access: Access2,
+                              val access: ProjectAccess,
                               cfg: ApiConfig) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
@@ -58,9 +58,6 @@ final class IntegrationRoutes(integ: IntegrationStore,
     case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "poll" => postRepoPoll(req, id)
     case req @ POST -> Root / "hooks" / "scm" / UuidVar(id) => postHooksScm(req, id)
   }
-
-  private def audit(s: AuthSession, action: String, target: UUID, detail: Json = Json.obj()) =
-    activity.audit(Some(s.user.id), s.viaString, action, Some(target.toString), detail)
 
   private def hookDto(w: WebhookRow): IO[WebhookDto] = {
     val stuiKind = WebhookKind.isStui(w.kind)
@@ -214,9 +211,16 @@ final class IntegrationRoutes(integ: IntegrationStore,
       r.allRepos
     )
 
-  /** 実行するユーザーは、自分か（空なら作成者）、もとから設定されている人だけ。他人を指定できるのはシステム管理者だけ。 */
+  /** 受信 Webhook のトリガーなら、新しい秘密の値（すでにあるルールでは保存されている値を使い続ける）。 */
+  private def incomingToken(r: RuleReq): Option[String] =
+    Option.when(r.trigger.hcursor.get[String]("type").contains("incoming_webhook"))(Crypto.randomToken(24))
+
   private def httpUrl(u: String): Boolean = skea.shared.Urls.isHttp(u)
 
+  /**
+   * 実行するユーザーは、自分か（空なら最後に中身を保存した人）、もとから設定されている人だけ。他人を指定できるのはシステム管理者だけ。
+   * ほかの人が実行ユーザーのルールは、名前・有効かどうかだけを変えられる（トリガー・アクションを変えたら、実行ユーザーを保存した人にする. runAsFor）。
+   */
   private def ruleOk(s: AuthSession, r: RuleReq, current: Option[UUID] = None): Either[String, Unit] =
     if r.name.trim.isEmpty then Left("名前を入力してください")
     else if r.runAs.exists(u => u != s.user.id && !current.contains(u) && !s.canAdmin) then
@@ -244,7 +248,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
           case Left(m) => err(ErrorCode.InvalidInput, m)
           case Right(SavedHook(x, owner, hid, _)) =>
             integ.createWebhook(pid, x, Crypto.randomToken(24), owner, hid).flatMap(id =>
-              audit(
+              activity.auditBy(
                 s,
                 "webhook.create",
                 pid,
@@ -262,7 +266,8 @@ final class IntegrationRoutes(integ: IntegrationStore,
         checkHook(s, w.projectId, r, Some(w)).flatMap {
           case Left(m) => err(ErrorCode.InvalidInput, m)
           case Right(SavedHook(x, owner, hid, drop)) =>
-            integ.updateWebhook(id, x, owner, hid) *> dropHook(drop) *> audit(s, "webhook.update", w.projectId) *>
+            integ.updateWebhook(id, x, owner, hid) *> dropHook(drop) *>
+              activity.auditBy(s, "webhook.update", w.projectId) *>
               NoContent()
         }
       )
@@ -278,7 +283,8 @@ final class IntegrationRoutes(integ: IntegrationStore,
 
   private def deleteWebhook(req: Request[IO], id: UUID): IO[Response[IO]] =
     withItem(req, integ.webhook(id), "Webhook")(_.projectId)((s, w) =>
-      integ.deleteWebhook(id) *> dropHook(dropOf(Some(w))) *> audit(s, "webhook.delete", w.projectId) *> NoContent()
+      integ.deleteWebhook(id) *> dropHook(dropOf(Some(w))) *> activity.auditBy(s, "webhook.delete", w.projectId) *>
+        NoContent()
     )
 
   private def getProjectWebhooksSample(req: Request[IO], pid: UUID): IO[Response[IO]] =
@@ -332,11 +338,9 @@ final class IntegrationRoutes(integ: IntegrationStore,
         ruleOk(s, r) match {
           case Left(e) => err(ErrorCode.InvalidInput, e)
           case Right(_) =>
-            val token = Option.when(
-              r.trigger.hcursor.get[String]("type").contains("incoming_webhook")
-            )(Crypto.randomToken(24))
+            val token = incomingToken(r)
             integ.createRule(pid, r.copy(name = r.name.trim), s.user.id, token).flatMap(id =>
-              audit(s, "automation.create", pid, Json.obj("name" -> r.name.asJson)) *>
+              activity.auditBy(s, "automation.create", pid, Json.obj("name" -> r.name.asJson)) *>
                 integ.rule(id).flatMap(_.traverse(ruleDto)).flatMap(Created(_))
             )
         }
@@ -354,25 +358,24 @@ final class IntegrationRoutes(integ: IntegrationStore,
         ruleOk(s, r, old.runAs) match {
           case Left(e) => err(ErrorCode.InvalidInput, e)
           case Right(_) =>
-            val token = Option.when(
-              r.trigger.hcursor.get[String]("type").contains("incoming_webhook")
-            )(Crypto.randomToken(24))
-            integ.updateRule(id, r.copy(name = r.name.trim), token) *>
-              audit(s, "automation.update", old.projectId) *> NoContent()
+            val token = incomingToken(r)
+            val runAs = IntegrationRoutes.runAsFor(s.user.id, s.canAdmin, old, r)
+            integ.updateRule(id, r.copy(name = r.name.trim, runAs = runAs), s.user.id, token) *>
+              activity.auditBy(s, "automation.update", old.projectId) *> NoContent()
         }
       )
     )
 
   private def deleteAutomation(req: Request[IO], id: UUID): IO[Response[IO]] =
     withItem(req, integ.rule(id), "ルール")(_.projectId)((s, r) =>
-      integ.deleteRule(id) *> audit(s, "automation.delete", r.projectId) *> NoContent()
+      integ.deleteRule(id) *> activity.auditBy(s, "automation.delete", r.projectId) *> NoContent()
     )
 
   /** 定期トリガーのルールを今すぐ 1 回動かす（試すため）. */
   private def postAutomationRun(req: Request[IO], id: UUID): IO[Response[IO]] =
     withItem(req, integ.rule(id), "ルール")(_.projectId)((s, r) =>
       respond(automation.runNow(Op(s), id, r.projectId))(n =>
-        audit(s, "automation.run_now", r.projectId, Json.obj("name" -> r.name.asJson)) *>
+        activity.auditBy(s, "automation.run_now", r.projectId, Json.obj("name" -> r.name.asJson)) *>
           Accepted(Json.obj("queued" -> n.asJson))
       )
     )
@@ -407,7 +410,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
               r.token.filter(_.trim.nonEmpty).map(box.encrypt)
             )
               .flatMap(id =>
-                audit(s, "repo.create", pid, Json.obj("name" -> r.name.asJson)) *>
+                activity.auditBy(s, "repo.create", pid, Json.obj("name" -> r.name.asJson)) *>
                   integ.repo(id).flatMap(x => Created(x.map(repoDto)))
               )
         }
@@ -432,14 +435,14 @@ final class IntegrationRoutes(integ: IntegrationStore,
               newToken.map(box.encrypt),
               r.token.contains("") || (moved && newToken.isEmpty)
             ) *>
-              audit(s, "repo.update", old.projectId) *> NoContent()
+              activity.auditBy(s, "repo.update", old.projectId) *> NoContent()
         }
       )
     )
 
   private def deleteRepo(req: Request[IO], id: UUID): IO[Response[IO]] =
     withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) =>
-      integ.deleteRepo(id) *> audit(s, "repo.delete", r.projectId) *> NoContent()
+      integ.deleteRepo(id) *> activity.auditBy(s, "repo.delete", r.projectId) *> NoContent()
     )
 
   private def postRepoPoll(req: Request[IO], id: UUID): IO[Response[IO]] =
@@ -451,4 +454,16 @@ final class IntegrationRoutes(integ: IntegrationStore,
     req.body.compile.to(Array).flatMap(b =>
       respond(scm.receive(id, req.headers, b))(n => Ok(Json.obj("linked" -> n.asJson)))
     )
+}
+
+object IntegrationRoutes {
+
+  /**
+   * 保存したあとの実行ユーザー。ほかの人の権限で動くルールのトリガー・アクションを、システム管理者でない人が変えたときは、保存した人にする
+   * （中身を書き換えて、ほかの人の権限で動かせないように）。
+   */
+  def runAsFor(by: UUID, byAdmin: Boolean, old: RuleRow, r: RuleReq): Option[UUID] = {
+    val changed = old.trigger != r.trigger || old.actions != r.actions
+    if changed && !byAdmin && r.runAs.exists(_ != by) then Some(by) else r.runAs
+  }
 }

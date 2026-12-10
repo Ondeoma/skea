@@ -158,7 +158,14 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
   def helpdeskDoneDays(id: UUID): IO[Option[Int]] =
     tx(sql"select done_hide_days from project where id = $id and helpdesk".query[Int].option)
 
-  def delete(id: UUID): IO[Unit] = tx(sql"delete from project where id = $id".update.run.void)
+  /** プロジェクトを消し（タスク・添付などは DB のカスケードで消える）、残った S3 のファイルのキーを返す。 */
+  def delete(id: UUID): IO[List[String]] = tx(
+    for {
+      keys <- sql"""select a.s3_key from attachment a join task t on t.id = a.task_id where t.project_id = $id
+                     union all select s3_key from pending_upload where project_id = $id""".query[String].to[List]
+      _ <- sql"delete from project where id = $id".update.run
+    } yield keys
+  )
 
   def reorder(ids: List[UUID]): IO[Unit] = tx(
     ids.zipWithIndex.traverse_((id, i) => sql"update project set position = ${f"a$i%05d"} where id = $id".update.run)
@@ -220,31 +227,28 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
         val ids = aud.map(_.id).toSet; gs.filter(ids)
     }
 
-  /** メンションの候補にするグループ（そのプロジェクトを閲覧できる人がいるもの）と役割。 */
+  /** メンションの候補にするグループ（そのプロジェクトを閲覧できる人がいるもの. 数はその人だけ）と役割。 */
   def mentionGroups(projectId: UUID, adminGroups: Set[String]): IO[List[MentionGroupDto]] =
-    for {
-      aud <- audience(projectId, adminGroups).map(_.map(_.id).toSet)
-      gs <- tx(sql"select g.id, g.name, gm.user_id from user_group g join group_member gm on gm.group_id = g.id".query[(
-        UUID,
-        String,
-        UUID
-      )].to[List])
-      adm <- usersWithRole(projectId, "admin")
-      edt <- usersWithRole(projectId, "edit")
-    } yield {
-      val roles = List(
+    (
+      tx(audienceC(projectId, adminGroups).flatMap { a =>
+        val ids = a.map(_.id).toArray
+        sql"""select g.id, g.name, count(*)::int from user_group g join group_member gm on gm.group_id = g.id
+              where gm.user_id = any($ids) group by g.id, g.name""".query[(UUID, String, Int)].to[List].map(a.size -> _)
+      }),
+      usersWithRole(projectId, "admin"),
+      usersWithRole(projectId, "edit")
+    ).mapN { case ((all, gs), adm, edt) =>
+      List(
         MentionGroupDto("r:admin", "管理者", adm.size),
         MentionGroupDto("r:edit", "編集者", edt.size),
-        MentionGroupDto("r:all", "全員", aud.size)
-      ).filter(_.count > 0)
-      roles ++ gs.groupBy(g => (g._1, g._2)).toList.map((k, ms) =>
-        MentionGroupDto(s"g:${k._1}", k._2, ms.count(m => aud(m._3)))
-      )
-        .filter(_.count > 0).sortBy(_.name)
+        MentionGroupDto("r:all", "全員", all)
+      ).filter(_.count > 0) ++ gs.map((id, n, c) => MentionGroupDto(s"g:$id", n, c)).sortBy(_.name)
     }
 
   /** プロジェクトを閲覧できる有効なユーザー（メンションの候補・通知の宛先の確認）。ヘルプデスクの"ユーザ"は含めない。 */
-  def audience(projectId: UUID, adminGroups: Set[String]): IO[List[UserBrief]] = tx(
+  def audience(projectId: UUID, adminGroups: Set[String]): IO[List[UserBrief]] = tx(audienceC(projectId, adminGroups))
+
+  def audienceC(projectId: UUID, adminGroups: Set[String]): ConnectionIO[List[UserBrief]] =
     sql"""select distinct u.id, u.name, u.avatar_url from app_user u
           where not u.disabled and (
             u.is_admin
@@ -254,7 +258,6 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
             or exists(select 1 from group_member gm join user_group g on g.id = gm.group_id
                       where gm.user_id = u.id and g.name = any(${adminGroups.toArray})))
           order by u.name""".query[UserBrief].to[List]
-  )
 
   // ---------------------------------------------------------------- ステータス
 
@@ -299,8 +302,6 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
     }
   }
 
-  // ---------------------------------------------------------------- ラベル
-
   // ---------------------------------------------------------------- マイルストーン（ガントの目印）
 
   def createMilestone(projectId: UUID, name: String, date: LocalDate, color: String): IO[MilestoneDto] = tx {
@@ -316,6 +317,8 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def deleteMilestone(projectId: UUID, id: UUID): IO[Boolean] =
     tx(sql"delete from milestone where id = $id and project_id = $projectId".update.run.map(_ > 0))
+
+  // ---------------------------------------------------------------- ラベル
 
   def labels(projectId: UUID): IO[List[LabelDto]] = tx(labelsC(projectId))
 

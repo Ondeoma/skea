@@ -8,6 +8,7 @@ import doobie.implicits.*
 import doobie.postgres.implicits.*
 import doobie.postgres.circe.jsonb.implicits.*
 import io.circe.Json
+import skea.core.AuthSession
 import skea.shared.*
 
 import java.time.Instant
@@ -20,7 +21,8 @@ final case class MailRow(id: UUID,
                          projectId: Option[UUID],
                          subject: String,
                          body: String,
-                         attempts: Int)
+                         attempts: Int,
+                         kind: Option[String] = None)
 
 /** 画面内の通知・メールの送信待ち・監査ログ。 */
 final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
@@ -103,25 +105,26 @@ final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
                   subject: String,
                   body: String,
                   dedupe: Option[String],
-                  delaySeconds: Int): IO[Unit] = tx {
+                  delaySeconds: Int,
+                  kind: Option[String] = None): IO[Unit] = tx {
     val id = UUID.randomUUID()
     dedupe match {
       case Some(k) =>
-        sql"""insert into mail_outbox (id, user_id, to_address, project_id, subject, body, dedupe_key, not_before)
-              values ($id, $userId, $to, $projectId, $subject, $body, $k, now() + make_interval(secs => $delaySeconds))
+        sql"""insert into mail_outbox (id, user_id, to_address, project_id, subject, body, dedupe_key, not_before, kind)
+              values ($id, $userId, $to, $projectId, $subject, $body, $k, now() + make_interval(secs => $delaySeconds), $kind)
               on conflict (dedupe_key) where sent_at is null and not skipped and dedupe_key is not null
               do update set subject = excluded.subject, body = excluded.body,
                 not_before = least(excluded.not_before, mail_outbox.created_at + interval '30 minutes')""".update.run.void
       case None =>
-        sql"""insert into mail_outbox (id, user_id, to_address, project_id, subject, body, not_before)
-              values ($id, $userId, $to, $projectId, $subject, $body, now() + make_interval(secs => $delaySeconds))""".update.run.void
+        sql"""insert into mail_outbox (id, user_id, to_address, project_id, subject, body, not_before, kind)
+              values ($id, $userId, $to, $projectId, $subject, $body, now() + make_interval(secs => $delaySeconds), $kind)""".update.run.void
     }
   }
 
   /** 送信する分を取り出し（SKIP LOCKED で複数ノードの重複を防ぐ）、send の結果を記録する。 */
   def processMail(batch: Int)(send: MailRow => IO[OutboxResult]): IO[Int] =
     processEach(
-      sql"""select id, user_id, to_address, project_id, subject, body, attempts from mail_outbox
+      sql"""select id, user_id, to_address, project_id, subject, body, attempts, kind from mail_outbox
             where sent_at is null and not skipped and not_before <= now() order by not_before limit $batch for update skip locked""".query[
         MailRow
       ].to[List]
@@ -147,6 +150,10 @@ final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
   )
 
   // ---------------------------------------------------------------- 監査ログ
+
+  /** 操作した人（s）の操作を残す（target はプロジェクト・ユーザーなどの ID）。 */
+  def auditBy(s: AuthSession, action: String, target: UUID, detail: Json = Json.obj()): IO[Unit] =
+    audit(Some(s.user.id), s.viaString, action, Some(target.toString), detail)
 
   def audit(actor: Option[UUID], via: String, action: String, target: Option[String], detail: Json): IO[Unit] = tx(
     sql"insert into audit_log (actor_id, via, action, target, detail) values ($actor, $via, $action, $target, $detail)".update.run.void

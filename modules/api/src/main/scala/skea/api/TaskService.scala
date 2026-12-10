@@ -16,9 +16,10 @@ import java.util.UUID
 /** タスクの操作（REST・MCP・自動化で共通）。権限の確認・変更履歴・通知・Webhook・自動化の起動まで行う。 */
 final class TaskService(tasks: TaskStore,
                         projects: ProjectStore,
-                        access: Access2,
+                        access: ProjectAccess,
                         hub: EventHub,
                         notifier: NotifyService,
+                        files: Attachments,
                         adminGroups: Set[String]) {
 
   private def link(key: String) = s"/tasks/$key"
@@ -100,7 +101,7 @@ final class TaskService(tasks: TaskStore,
                     )
                   )
                   _ <- desc.filter(_ => notify).traverse_(d =>
-                    mentioned(projectId, d).flatMap(m => mention(op, t, None, m, "説明"))
+                    mentioned(projectId, d, groups = need != Role.Requester).flatMap(m => mention(op, t, None, m, "説明"))
                   )
                   dto <- tasks.dto(t.id)
                 } yield dto.toRight(AppError(ErrorCode.TaskNotFound))
@@ -319,9 +320,12 @@ final class TaskService(tasks: TaskStore,
     }
   }
 
-  /** メンションされた人（グループ・役割へのメンションは、そのプロジェクトを閲覧できる所属者に広げる）。 */
-  private def mentioned(projectId: UUID, doc: Json): IO[Set[UUID]] =
-    RichText.groupMentions(doc).toList.flatTraverse { k =>
+  /**
+   * メンションされた人（グループ・役割へのメンションは、そのプロジェクトを閲覧できる所属者に広げる）。
+   * groups が false なら、まとめてのメンションは無視する（ヘルプデスクの窓口から書いた本文）。
+   */
+  private def mentioned(projectId: UUID, doc: Json, groups: Boolean = true): IO[Set[UUID]] =
+    RichText.groupMentions(doc).filter(_ => groups).toList.flatTraverse { k =>
       if k.startsWith("g:") then
         uuidOpt(k.drop(2)).fold(IO.pure(List.empty[UUID]))(g => projects.groupMembers(projectId, g, adminGroups))
       else projects.usersWithRole(projectId, k.drop(2))
@@ -352,8 +356,8 @@ final class TaskService(tasks: TaskStore,
     needWrite(op) match {
       case Left(f) => IO.pure(Left(f))
       case Right(_) =>
-        tasks.delete(task.id).flatMap { ids =>
-          hub.emit(
+        tasks.delete(task.id).flatMap { (ids, keys) =>
+          files.remove(keys) *> hub.emit(
             op,
             task.projectId,
             None,
@@ -370,8 +374,15 @@ final class TaskService(tasks: TaskStore,
 
   // ---------------------------------------------------------------- コメント
 
-  /** コメントを追加する。internal は内部コメント（ヘルプデスクのエージェントだけに見え、"ユーザ"には通知しない）。 */
-  def addComment(op: Op, task: TaskCore, body: Json, internal: Boolean = false): Res[CommentDto] = {
+  /**
+   * コメントを追加する。internal は内部コメント（ヘルプデスクのエージェントだけに見え、"ユーザ"には通知しない）。
+   * 本文に貼った添付は、コメントに合わせて内部・公開にする。groupMentions が false なら、まとめてのメンションは無視する（窓口からの返信）。
+   */
+  def addComment(op: Op,
+                 task: TaskCore,
+                 body: Json,
+                 internal: Boolean = false,
+                 groupMentions: Boolean = true): Res[CommentDto] = {
     val doc = if body.isString then RichText.fromMarkdown(body.asString.get) else body
     if !RichText.valid(doc) || RichText.isBlank(doc) then IO.pure(Left(AppError(ErrorCode.CommentRequired)))
     else if !op.s.canWrite then IO.pure(Left(AppError(ErrorCode.ApiKeyReadOnly)))
@@ -381,6 +392,7 @@ final class TaskService(tasks: TaskStore,
           "comment.add",
           "task.id" -> task.id.toString
         )(tasks.addComment(task.id, Some(op.userId), doc, RichText.toPlain(doc), op.via, internal))
+        _ <- tasks.markAttachments(task.id, RichText.attachmentRefs(doc), internal)
         _ <- sbirds.observe.Metrics.count("skea.comments.added", "via" -> op.via, "internal" -> internal.toString)
         _ <- hub.emit(
           op,
@@ -395,7 +407,7 @@ final class TaskService(tasks: TaskStore,
         )
         _ <- tasks.watch(task.id, op.userId).whenA(op.s.isSession)
         watchers <- tasks.watchers(task.id)
-        ms <- mentioned(task.projectId, doc)
+        ms <- mentioned(task.projectId, doc, groupMentions)
         _ <- mention(op, task, Some(c.id), ms, if internal then "内部コメント" else "コメント", internal)
         _ <- notifier.send(
           NotificationKind.Comment,
@@ -424,6 +436,7 @@ final class TaskService(tasks: TaskStore,
       case Some(old) =>
         for {
           _ <- tasks.updateComment(commentId, doc, RichText.toPlain(doc))
+          _ <- tasks.markAttachments(task.id, RichText.attachmentRefs(doc), old.internal)
           _ <- hub.emit(
             op,
             task.projectId,
@@ -460,10 +473,11 @@ final class TaskService(tasks: TaskStore,
   def addWorklog(op: Op, task: TaskCore, r: WorklogReq): Res[WorklogDto] =
     Dates.parse(Some(r.workDate), "作業日") match {
       case Left(f) => IO.pure(Left(f))
-      case Right(None) => IO.pure(Left(AppError(ErrorCode.WorklogDateRequired)))
-      case Right(Some(_)) if r.minutes <= 0 || r.minutes > 24 * 60 =>
+      case Right(_) if r.minutes <= 0 || r.minutes > 24 * 60 =>
         IO.pure(Left(AppError(ErrorCode.WorklogMinutesInvalid)))
-      case Right(Some(d)) =>
+      // 作業日を省くと、記録した人のタイムゾーンでの今日
+      case Right(date) =>
+        val d = date.getOrElse(op.today)
         for {
           w <- tasks.addWorklog(task.id, op.userId, d, r.minutes, r.note.getOrElse("").trim)
           _ <- hub.emit(
@@ -488,30 +502,31 @@ final class TaskService(tasks: TaskStore,
     parsePatch(patch) match {
       case Left(f) => IO.pure(Left(f))
       case Right(ch) =>
-        ids.distinct.traverse { id =>
-          access.task(op.s, id.toString, Role.Edit).flatMap {
-            case Left(_) => IO.pure(0)
-            case Right((t, _)) =>
-              val labels =
-                if add.isEmpty && remove.isEmpty then IO.pure(ch.labelIds)
-                else
-                  ch.labelIds.fold(tasks.labelIdsOf(t.id))(IO.pure).map(cur =>
-                    Some((cur ++ add).distinct.filterNot(remove.contains))
-                  )
-              labels.flatMap { ls =>
-                val c = ch.copy(expectedVersion = None, labelIds = ls)
-                if c.isEmpty then IO.pure(0) else update(op, t, c).map(_.fold(_ => 0, _ => 1))
-              }
+        editable(op, ids).flatMap(_.traverse { t =>
+          val labels =
+            if add.isEmpty && remove.isEmpty then IO.pure(ch.labelIds)
+            else
+              ch.labelIds.fold(tasks.labelIdsOf(t.id))(IO.pure).map(cur =>
+                Some((cur ++ add).distinct.filterNot(remove.contains))
+              )
+          labels.flatMap { ls =>
+            val c = ch.copy(expectedVersion = None, labelIds = ls)
+            if c.isEmpty then IO.pure(0) else update(op, t, c).map(_.fold(_ => 0, _ => 1))
           }
-        }.map(n => Right(n.sum))
+        }).map(n => Right(n.sum))
+    }
+
+  /** ids のうち編集できるタスク（権限はプロジェクトごとに 1 回だけ確かめる）。 */
+  private def editable(op: Op, ids: List[UUID]): IO[List[TaskCore]] =
+    ids.distinct.traverse(tasks.core).map(_.flatten).flatMap { ts =>
+      ts.map(_.projectId).distinct.traverse(pid => access.project(op.s, pid, Role.Edit).map(pid -> _.isRight))
+        .map(ok => ts.filter(t => ok.toMap.getOrElse(t.projectId, false)))
     }
 
   /** 一括削除（編集できるタスクだけ. 子タスクも消える. 消した数（選んだタスクのうち）を返す）. */
   def bulkDelete(op: Op, ids: List[UUID]): Res[Int] =
-    ids.distinct.traverse { id =>
-      access.task(op.s, id.toString, Role.Edit).flatMap {
-        case Left(_) => IO.pure(0)
-        case Right((t, _)) => delete(op, t).map(_.fold(_ => 0, _ => 1))
-      }
-    }.map(n => Right(n.sum))
+    // 親と一緒に消えた子は数えない（消す直前に読み直す）
+    editable(op, ids).flatMap(_.traverse(t =>
+      tasks.core(t.id).flatMap(_.fold(IO.pure(0))(c => delete(op, c).map(_.fold(_ => 0, _ => 1))))
+    )).map(n => Right(n.sum))
 }

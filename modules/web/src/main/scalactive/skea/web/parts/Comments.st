@@ -98,6 +98,8 @@ def post(s: State, props: Props): Unit = s.editor.v.foreach { ed =>
 def replace(s: State, c: CommentDto): Unit = s.list := s.list.v.map(x => if (x.id == c.id) c else x)
 def drop(s: State, id: UUID): Unit = s.list := s.list.v.filterNot(_.id == id)
 def isEditing(s: State, c: CommentDto): Boolean = s.editing.v.contains(c.id)
+// ヘルプデスクでは、コメントの欄に貼ったファイルは内部として上げる（公開のコメントで送ると、そのとき公開になる）
+def uploadUrl(taskId: UUID): Option[String] = Option.when(Store.helpdesk.v)(s"/api/tasks/$taskId/attachments?internal=true")
 def postLabel(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "内部メモを投稿" else "コメントする")
 def newClass(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "new internal" else "new")
 </script>
@@ -110,7 +112,7 @@ def newClass(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "new in
     <p v-if="s.list.mapC(_.isEmpty)" class="muted small">コメントはまだありません</p>
     <div v-for="d in s.draft.mapC(_.toList)" :class="newClass(s)">
       <RichEditor placeholder="コメントを書く（@でメンション、/でメニュー、画像は貼り付けで添付、Ctrl+Enter で送信）" :content="d"
-        :projectId="Some(props.projectId)" :taskId="Some(props.taskId)"
+        :projectId="Some(props.projectId)" :taskId="Some(props.taskId)" :uploadUrl="uploadUrl(props.taskId)"
         :onReady="h => s.editor := Some(h)" :onSubmit="_ => post(s, props)" :onChange="j => changed(s, props, j)" />
       <div class="row actions">
         <label v-if="Store.helpdesk" class="small internal-toggle" title="問い合わせした&quot;ユーザ&quot;には見えず、通知もしません">

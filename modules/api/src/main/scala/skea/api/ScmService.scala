@@ -76,23 +76,24 @@ final class ScmService(integ: IntegrationStore,
           val keys = TaskKeys.extract(c.message).filter(_.startsWith(p.key + "-"))
           val repo = c.repo.getOrElse(r.name)
           tasks.idsByKeys(p.id, keys).flatMap(_.values.toList.traverse { tid =>
-            tasks.linkCommit(tid, r.id, repo, c.sha, c.message, c.url, c.author, c.branch, c.at).flatMap { isNew =>
-              if !isNew then IO.pure(0)
-              else
-                hub.emitSystem(
-                  p.id,
-                  Some(tid),
-                  "scm",
-                  EventKind.CommitLinked,
-                  Json.obj(
-                    "sha" -> c.sha.asJson,
-                    "message" -> c.message.take(500).asJson,
-                    "url" -> safeUrl(c.url).asJson,
-                    "author" -> c.author.asJson,
-                    "repo" -> repo.asJson,
-                    "branch" -> c.branch.asJson
-                  )
-                ).as(1)
+            tasks.linkCommit(tid, r.id, repo, c.sha, c.message, safeUrl(c.url), c.author, c.branch, c.at).flatMap {
+              isNew =>
+                if !isNew then IO.pure(0)
+                else
+                  hub.emitSystem(
+                    p.id,
+                    Some(tid),
+                    "scm",
+                    EventKind.CommitLinked,
+                    Json.obj(
+                      "sha" -> c.sha.asJson,
+                      "message" -> c.message.take(500).asJson,
+                      "url" -> safeUrl(c.url).asJson,
+                      "author" -> c.author.asJson,
+                      "repo" -> repo.asJson,
+                      "branch" -> c.branch.asJson
+                    )
+                  ).as(1)
             }
           }).map(_.sum)
         }.map(_.sum)

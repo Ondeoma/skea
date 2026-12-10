@@ -79,7 +79,7 @@ def viaLabel(c: CommentDto): String = c.via match {
       <div v-if="!props.editing" class="rich" v-html="props.c.html" v-rich="props.c.html"></div>
       <div v-if="props.editing">
         <RichEditor :content="Some(props.c.body)" :projectId="Some(props.projectId)" :taskId="Some(props.taskId)" :autofocus="true"
-          :onReady="h => s.editor := Some(h)" :onSubmit="_ => save(s, props)" />
+          :uploadUrl="Comments.uploadUrl(props.taskId)" :onReady="h => s.editor := Some(h)" :onSubmit="_ => save(s, props)" />
         <div class="row actions"><button class="primary small" @click="save(s, props)">保存</button><button class="small" @click="props.onEdit(None)">キャンセル</button></div>
       </div>
       <div class="foot">

@@ -318,6 +318,7 @@ def ciLabel(st: String): String = st match {
                     <span v-else>📄</span>
                   </a>
                   <a :href="a.url" target="_blank" rel="noopener" class="grow ell small">{{ a.fileName }}</a>
+                  <span v-if="a.internal" class="small" title="内部メモに貼ったもの（問い合わせした&quot;ユーザ&quot;には見えません）">🔒</span>
                   <span class="muted small">{{ Formats.bytes(a.size) }}</span>
                   <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button>
                 </div>
@@ -328,7 +329,7 @@ def ciLabel(st: String): String = st match {
                     <img v-if="isImage(a)" :src="a.url" alt="" loading="lazy">
                     <span v-else class="file-icon">📄</span>
                   </a>
-                  <div class="small att-name"><a :href="a.url" target="_blank" rel="noopener">{{ a.fileName }}</a></div>
+                  <div class="small att-name"><span v-if="a.internal" title="内部メモに貼ったもの（問い合わせした&quot;ユーザ&quot;には見えません）">🔒 </span><a :href="a.url" target="_blank" rel="noopener">{{ a.fileName }}</a></div>
                   <div class="muted small">{{ Formats.bytes(a.size) }} <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button></div>
                 </div>
               </div>

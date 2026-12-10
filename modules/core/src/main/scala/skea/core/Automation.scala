@@ -5,7 +5,7 @@ import io.circe.{ACursor, Json}
 import java.time.{LocalDate, LocalTime}
 
 /**
- * 自動化（オートメーション）のルールの定義と、条件の評価・スマート値の展開（副作用なし）。
+ * 自動化（オートメーション）のルールの定義と、条件の評価・差し込みの値の展開（副作用なし）。
  * ルールは JSON で保存し、実行時にここで読み込む。実行（タスクの更新など）は api モジュールの AutomationEngine が行う。
  */
 object Automation {
@@ -125,7 +125,7 @@ object Automation {
     case Not(
       c: Condition)
 
-    /** path はスマート値のパス（task.status.category など）。value はテンプレート（{{...}} を展開してから比べる）。 */
+    /** path は差し込みの値のパス（task.status.category など）。value はテンプレート（{{...}} を展開してから比べる）。 */
     case Compare(
       path: String,
       op: String,
@@ -169,7 +169,7 @@ object Automation {
       } yield Condition.Compare(p, op, c.downField("value").focus.getOrElse(Json.Null))
   }
 
-  /** ctx はスマート値の元になる JSON（task / actor / event / vars / webResponse …）。 */
+  /** ctx は差し込みの値の元になる JSON（task / actor / event / vars / webResponse …）。 */
   def eval(cond: Condition, ctx: Json, today: LocalDate): Boolean = cond match {
     case Condition.All(cs) => cs.forall(eval(_, ctx, today))
     case Condition.AnyOf(cs) => cs.exists(eval(_, ctx, today))
@@ -227,7 +227,7 @@ object Automation {
       case "gte" => cmp(actual, expected).exists(_ >= 0)
       case "lt" => cmp(actual, expected).exists(_ < 0)
       case "lte" => cmp(actual, expected).exists(_ <= 0)
-      case "matches" => scala.util.Try(str(expected).r.findFirstIn(str(actual)).isDefined).getOrElse(false)
+      case "matches" => Automation.regexFind(str(expected), str(actual))
       case "changed" =>
         // event.changes に、path の task. を外したフィールド名が含まれるか
         val field = path.stripPrefix("task.")
@@ -236,7 +236,31 @@ object Automation {
     }
   }
 
-  // ------------------------------------------------------------------ スマート値
+  /** 条件 matches の式・対象の長さの上限と、1 回の評価の時間の上限（後戻りが爆発する式でワーカーを止めないため）。 */
+  val RegexMaxPattern = 500
+  val RegexMaxInput = 20000
+  val RegexTimeoutNanos: Long = 100L * 1000 * 1000
+
+  /** 時間を過ぎたら読み出しで止める文字列（java.util.regex は割り込めないので、charAt で打ち切る）。 */
+  private final class Deadline(s: CharSequence, until: Long) extends CharSequence {
+    def length(): Int = s.length()
+    def charAt(i: Int): Char = {
+      if System.nanoTime() > until then throw new java.util.concurrent.TimeoutException("regex")
+      s.charAt(i)
+    }
+    def subSequence(a: Int, b: Int): CharSequence = new Deadline(s.subSequence(a, b), until)
+    override def toString: String = s.toString
+  }
+
+  /** 正規表現の検索（長すぎる式・対象、時間切れ、書き方の誤りは「一致しない」）。 */
+  def regexFind(pattern: String, input: String): Boolean =
+    pattern.length <= RegexMaxPattern && scala.util.Try(
+      java.util.regex.Pattern.compile(pattern).matcher(
+        new Deadline(input.take(RegexMaxInput), System.nanoTime() + RegexTimeoutNanos)
+      ).find()
+    ).getOrElse(false)
+
+  // ------------------------------------------------------------------ 差し込みの値
 
   /** ドット区切りのパスで JSON をたどる（配列は .0 などの番号か、.size）。 */
   def lookup(ctx: Json, path: String): Json =

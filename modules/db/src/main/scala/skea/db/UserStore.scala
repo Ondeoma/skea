@@ -73,20 +73,22 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
           on conflict (name) do update set name = excluded.name returning id""".query[UUID].unique
   )
 
-  /** 一覧（管理画面・メンションの候補）。q で名前を絞る。 */
-  def list(q: Option[String], includeDisabled: Boolean, limit: Int = 500): IO[List[UserDto]] = tx {
-    val where = List(
-      q.filter(_.trim.nonEmpty).map(s =>
-        fr"(u.name &@~ ${SearchQuery.phrase(s.trim)} or u.name ilike ${"%" + s.trim + "%"} or lower(u.email) = ${s.trim.toLowerCase})"
-      ),
-      Option.when(!includeDisabled)(fr"not u.disabled")
-    ).flatten
-    (fr"""select u.id, u.name, u.email, u.avatar_url, u.is_admin, u.disabled, u.last_login_at,
+  /** 一覧（管理画面・メンションの候補）。q で名前を絞る（byEmail なら、メールアドレスが同じ人も出す）。 */
+  def list(q: Option[String], includeDisabled: Boolean, limit: Int = 500, byEmail: Boolean = true): IO[List[UserDto]] =
+    tx {
+      val where = List(
+        q.filter(_.trim.nonEmpty).map(s =>
+          fr"(u.name &@~ ${SearchQuery.phrase(s.trim)} or u.name ilike ${"%" + s.trim + "%"}" ++
+            (if byEmail then fr"or lower(u.email) = ${s.trim.toLowerCase})" else fr")")
+        ),
+        Option.when(!includeDisabled)(fr"not u.disabled")
+      ).flatten
+      (fr"""select u.id, u.name, u.email, u.avatar_url, u.is_admin, u.disabled, u.last_login_at,
                  coalesce((select array_agg(g.name order by g.name) from user_group g join group_member m on m.group_id = g.id where m.user_id = u.id), '{}')
           from app_user u""" ++ Sql.whereAnd(where) ++ fr"order by u.name limit $limit")
-      .query[(UUID, String, Option[String], Option[String], Boolean, Boolean, Option[Instant], List[String])]
-      .map((id, n, e, a, ad, d, l, g) => UserDto(id, n, e, a, ad, d, l, g)).to[List]
-  }
+        .query[(UUID, String, Option[String], Option[String], Boolean, Boolean, Option[Instant], List[String])]
+        .map((id, n, e, a, ad, d, l, g) => UserDto(id, n, e, a, ad, d, l, g)).to[List]
+    }
 
   def update(id: UUID, isAdmin: Option[Boolean], disabled: Option[Boolean]): IO[Boolean] = tx {
     val sets = List(isAdmin.map(v => fr"is_admin = $v"), disabled.map(v => fr"disabled = $v")).flatten
@@ -119,6 +121,22 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
   }
 
   /** 名前・メール・ID でユーザーを探す（自動化・API の指定用）。 */
+  /** ids の有効なユーザーの (ID, 名前, メールアドレス)。 */
+  def namesAndEmails(ids: List[UUID]): IO[List[(UUID, String, Option[String])]] =
+    if ids.isEmpty then IO.pure(Nil)
+    else
+      tx(sql"select id, name, email from app_user where id = any(${ids.toArray}) and not disabled".query[(
+        UUID,
+        String,
+        Option[String]
+      )].to[List])
+
+  /** メールアドレスが同じ有効なユーザー。 */
+  def idByEmail(addr: String): IO[Option[UUID]] =
+    tx(
+      sql"select id from app_user where not disabled and lower(email) = lower(${addr.trim}) limit 1".query[UUID].option
+    )
+
   def resolve(s: String): IO[Option[UUID]] = tx {
     val t = s.trim
     uuidOpt(t) match {

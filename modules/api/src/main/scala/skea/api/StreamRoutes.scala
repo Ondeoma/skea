@@ -22,17 +22,16 @@ enum FeedItem {
     userId: UUID)
 }
 
-final class StreamRoutes(feed: EventFeed, val sessions: SessionAuth, val access: Access2) extends RouteSupport {
+final class StreamRoutes(feed: EventFeed, val sessions: SessionAuth, val access: ProjectAccess) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
-
-    /** 画面の変更の通知（projectId を付けるとそのプロジェクトの変更も）。届いたら画面が変更を取りに行く。 */
     case req @ GET -> Root / "api" / "stream" => getStream(req)
   }
 
   private def sse(kind: String, data: Json): ServerSentEvent =
     ServerSentEvent(data = Some(data.noSpaces), eventType = Some(kind))
 
+  /** 画面の変更の通知（projectId を付けるとそのプロジェクトの変更も）。届いたら画面が変更を取りに行く。 */
   private def getStream(req: Request[IO]): IO[Response[IO]] =
     authed(req) { s =>
       val pid = param(req, "projectId").flatMap(uuidOpt)

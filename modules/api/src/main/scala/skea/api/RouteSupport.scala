@@ -12,7 +12,7 @@ import java.util.UUID
 
 trait RouteSupport extends RouteHelpers {
   protected def sessions: SessionAuth
-  protected def access: Access2
+  protected def access: ProjectAccess
 
   protected def bodyInvalid: sbirds.shared.ErrorCode = ErrorCode.RequestBodyInvalid
 

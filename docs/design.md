@@ -89,7 +89,7 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 - `notify_pref(user_id, kind, email, chat)` … 通知の種類ごとのメール・チャット（stui）への送信可否
 - `mail_outbox(id, user_id, subject, body, dedupe_key, not_before, attempts, sent_at, skipped, last_error)`
 - `webhook(id, project_id, name, url, secret, events text[], enabled)`, `webhook_delivery(...)` … 送信のアウトボックス（再試行つき）
-- `automation_rule(id, project_id, name, enabled, trigger jsonb, actions jsonb, run_as, created_by, incoming_token)`、`automation_run(...)`、`automation_queue(...)`
+- `automation_rule(id, project_id, name, enabled, trigger jsonb, actions jsonb, run_as, created_by, updated_by, incoming_token)`（run_as が無ければ、最後にトリガー・アクションを保存した人 updated_by の権限で動く）、`automation_run(...)`、`automation_queue(...)`
 - `scm_repo(id, project_id, provider, name, web_url, api_url, secret, token_enc, last_polled_at)`、`task_commit(task_id, repo_id, sha, message, url, author, committed_at)`
 - `integration_token(user_id, provider, token_enc)`、`integration_state(...)` … skiwi・skawau の OAuth トークン（暗号化）と認可の途中の state
 - `job_lock(name, holder, expires_at)`, `audit_log(...)`
@@ -177,8 +177,12 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 - **アクション**：フィールドの設定、ステータスの変更、担当者の設定、ラベル・ウォッチャーの追加、コメント、サブタスクの作成、
   タスクの作成、メール送信、Web リクエスト（メソッド・ヘッダー・本文。応答を変数 `{{webResponse}}` に入れる）、
   変数の設定、**条件分岐（if / else）**、ログ出力。
-- **スマート値**：`{{task.key}}`、`{{task.title}}`、`{{task.status}}`、`{{task.assignee.name}}`、`{{actor.name}}`、`{{webResponse.body.xxx}}` など。
+- **差し込みの値**：`{{task.key}}`、`{{task.title}}`、`{{task.status}}`、`{{task.assignee.name}}`、`{{actor.name}}`、`{{webResponse.body.xxx}}` など。
 - 実行はキュー（`automation_queue`）経由で非同期。ルールによる変更が別のルールを起動する連鎖は深さ5まで。実行結果は `automation_run` に記録する。
+- 差し込みの値にユーザーのメールアドレスは入れない（`log`・`web_request` で外に出せるため）。人は `id`・`name` で指す。
+- 条件 `matches` の正規表現は、式 500 字・対象 20,000 字まで、1 回の評価は 100 ミリ秒で打ち切る（一致しないとみなす）。
+- `send_email` の宛先は、そのプロジェクトを見られる人か、`AUTOMATION_MAIL_DOMAINS` のドメインのアドレスだけ。
+  `web_request` の応答は先頭の 512KB だけ読む。受信 Webhook の本文は 64KB まで。
 
 ## 9. 検索（日本語の曖昧検索）
 

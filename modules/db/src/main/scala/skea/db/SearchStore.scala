@@ -23,7 +23,8 @@ import java.util.UUID
 /** タスクの検索（絞り込み構文 + PGroonga の全文検索）。 */
 final class SearchStore(xa: Transactor[IO], tasks: TaskStore) extends TxStore(xa) {
 
-  final case class Ctx(userId: UUID, projectIds: List[UUID], today: LocalDate)
+  /** zone は日付の条件（created・updated・resolved）を読むタイムゾーン（利用者のもの）。 */
+  final case class Ctx(userId: UUID, projectIds: List[UUID], today: LocalDate, zone: String)
 
   private def filterSql(f: Filter, ctx: Ctx): Either[String, Fragment] = {
     val v = f.value
@@ -73,9 +74,9 @@ final class SearchStore(xa: Transactor[IO], tasks: TaskStore) extends TxStore(xa
         )
       case "due" => SearchSql.dateCol(fr"t.due_date", f.op, v, ctx.today)
       case "start" => SearchSql.dateCol(fr"t.start_date", f.op, v, ctx.today)
-      case "created" => SearchSql.dateCol(fr"(t.created_at at time zone 'Asia/Tokyo')", f.op, v, ctx.today)
-      case "updated" => SearchSql.dateCol(fr"(t.updated_at at time zone 'Asia/Tokyo')", f.op, v, ctx.today)
-      case "resolved" => SearchSql.dateCol(fr"(t.resolved_at at time zone 'Asia/Tokyo')", f.op, v, ctx.today)
+      case "created" => SearchSql.dateCol(fr"(t.created_at at time zone ${ctx.zone})", f.op, v, ctx.today)
+      case "updated" => SearchSql.dateCol(fr"(t.updated_at at time zone ${ctx.zone})", f.op, v, ctx.today)
+      case "resolved" => SearchSql.dateCol(fr"(t.resolved_at at time zone ${ctx.zone})", f.op, v, ctx.today)
       case "is" =>
         SearchSql.values(v).traverse {
           case "open" | "未完了" => Right(fr"s.category <> 'done'")
@@ -132,15 +133,6 @@ final class SearchStore(xa: Transactor[IO], tasks: TaskStore) extends TxStore(xa
     res.map(fr => if f.negate then fr"not (" ++ fr ++ fr")" else fr)
   }
 
-  private def orderSql(order: List[(String, Boolean)], hasText: Boolean, text: String): Fragment = {
-    val parts = order.map((k, asc) =>
-      (if k == "key" then fr"p.key, t.number" else SearchSql.orderCol(k)) ++
-        (if asc then fr"asc nulls last" else fr"desc nulls last")
-    )
-    val rel = if hasText then List(fr"(t.title &@~ $text) desc") else Nil
-    fr"order by" ++ Sql.commas(parts ++ rel ++ List(fr"t.updated_at desc", fr"t.id"))
-  }
-
   /** 検索する。exact で見つかった件数が少なければ、タイプミスを許容した一致（fuzzy）を下に足す。 */
   def search(q: SearchQuery.Query, ctx: Ctx, limit: Int, offset: Int): IO[Either[String, SearchResultDto]] =
     q.filters.traverse(filterSql(_, ctx)) match {
@@ -149,45 +141,34 @@ final class SearchStore(xa: Transactor[IO], tasks: TaskStore) extends TxStore(xa
         val text = q.text.map(SearchQuery.phrase).mkString(" ")
         val negs = q.negText.map(w => fr"not (array[t.key, t.title, t.description_text] &@~ ${SearchQuery.phrase(w)})")
         val hasText = q.text.nonEmpty
-        def textCond(fuzzy: Boolean): Fragment = SearchSql.textCond(text, fuzzy, publicOnly = false)
-        def run(fuzzy: Boolean,
-                exclude: List[UUID],
-                lim: Int,
-                off: Int): ConnectionIO[List[(UUID, String, Option[String], Long)]] = {
-          val where = List(
-            Some(fr"t.deleted_at is null"),
-            Some(fr"t.project_id = any(${ctx.projectIds.toArray})"),
-            Option.when(hasText)(textCond(fuzzy)),
-            Option.when(exclude.nonEmpty)(fr"t.id <> all(${exclude.toArray})")
-          ).flatten ++ fs ++ negs
-          val snippet =
-            if hasText then
-              fr"(pgroonga_snippet_html(t.description_text, pgroonga_query_extract_keywords($text), 160))[1]"
-            else fr"null::text"
-          (fr"select t.id, p.key," ++ snippet ++
-            fr", count(*) over () from task t join project p on p.id = t.project_id" ++
-            fr"join status s on s.id = t.status_id left join sprint sp on sp.id = t.sprint_id" ++
-            Sql.whereAnd(where) ++ orderSql(q.order, hasText, text) ++ fr"limit $lim offset $off")
-            .query[(UUID, String, Option[String], Long)].to[List]
-        }
-        val prog = for {
-          exact <- run(fuzzy = false, Nil, limit, offset)
-          total = exact.headOption.map(_._4.toInt).getOrElse(0)
-          fuzzy <-
-            if hasText && total < 5 && offset == 0 then run(fuzzy = true, exact.map(_._1), limit - exact.size, 0)
-            else List.empty.pure[ConnectionIO]
-        } yield (
-          exact.map(r => (r._1, r._2, r._3, false)) ++ fuzzy.map(r => (r._1, r._2, r._3, true)),
-          total + fuzzy.headOption.map(_._4.toInt).getOrElse(0)
+        val order = SearchSql.orderBy(
+          q.order,
+          hasText,
+          text,
+          k => if k == "key" then fr"p.key, t.number" else SearchSql.orderCol(k)
         )
+        val prog = SearchSql.exactThenFuzzy[(UUID, String, Option[String], Long)](hasText, limit, offset)(_._1, _._4) {
+          (fuzzy, exclude, lim, off) =>
+            val where = List(
+              Some(fr"t.deleted_at is null"),
+              Some(fr"t.project_id = any(${ctx.projectIds.toArray})"),
+              Option.when(hasText)(SearchSql.textCond(text, fuzzy, publicOnly = false)),
+              Option.when(exclude.nonEmpty)(fr"t.id <> all(${exclude.toArray})")
+            ).flatten ++ fs ++ negs
+            (fr"select t.id, p.key," ++ SearchSql.snippet(text, hasText) ++
+              fr", count(*) over () from task t join project p on p.id = t.project_id" ++
+              fr"join status s on s.id = t.status_id left join sprint sp on sp.id = t.sprint_id" ++
+              Sql.whereAnd(where) ++ order ++ fr"limit $lim offset $off")
+              .query[(UUID, String, Option[String], Long)].to[List]
+        }
         tx(prog).attempt.flatMap {
           case Left(e) =>
             Log.report(ErrorCode.SearchFailed, e.getMessage, e).as(Left("検索できませんでした。条件を見直してください"))
           case Right((rows, total)) =>
-            tasks.dtos(rows.map(_._1)).map { ds =>
+            tasks.dtos(rows.map(_._1._1)).map { ds =>
               val m = ds.map(d => d.id -> d).toMap
               Right(SearchResultDto(
-                rows.flatMap(r => m.get(r._1).map(t => SearchHitDto(t, r._2, r._3, r._4))),
+                rows.flatMap((r, fuzzy) => m.get(r._1).map(t => SearchHitDto(t, r._2, r._3, fuzzy))),
                 total,
                 None
               ))

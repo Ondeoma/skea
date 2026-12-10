@@ -22,8 +22,9 @@ final class ProjectRoutes(projects: ProjectStore,
                           activity: ActivityStore,
                           svc: TaskService,
                           hub: EventHub,
+                          files: Attachments,
                           val sessions: SessionAuth,
-                          val access: Access2,
+                          val access: ProjectAccess,
                           cfg: ApiConfig) extends RouteSupport {
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
@@ -51,9 +52,9 @@ final class ProjectRoutes(projects: ProjectStore,
     case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "statuses" / "order" =>
       putProjectStatusesOrder(req, pid)
     case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "statuses" / UuidVar(id) =>
-      putProjectStatuse(req, pid, id)
+      putProjectStatus(req, pid, id)
     case req @ DELETE -> Root / "api" / "projects" / UuidVar(pid) / "statuses" / UuidVar(id) =>
-      deleteProjectStatuse(req, pid, id)
+      deleteProjectStatus(req, pid, id)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "labels" => getProjectLabels(req, pid)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "labels" => postProjectLabels(req, pid)
     case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "labels" / UuidVar(id) => putProjectLabel(req, pid, id)
@@ -89,9 +90,6 @@ final class ProjectRoutes(projects: ProjectStore,
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "tasks" => postProjectTasks(req, pid)
     case req @ GET -> Root / "api" / "worklogs" => getWorklogs(req)
   }
-
-  private def audit(s: AuthSession, action: String, target: UUID, detail: Json = Json.obj()) =
-    activity.audit(Some(s.user.id), s.viaString, action, Some(target.toString), detail)
 
   private def validColor(c: Option[String]): Boolean = c.forall(_.matches("^#[0-9a-fA-F]{6}$"))
 
@@ -144,7 +142,7 @@ final class ProjectRoutes(projects: ProjectStore,
         else
           projects.create(key, r.name.trim, r.description.getOrElse(""), s.user.id).flatMap {
             case Left(f) => fail(f)
-            case Right(id) => audit(s, "project.create", id, Json.obj("key" -> key.asJson)) *>
+            case Right(id) => activity.auditBy(s, "project.create", id, Json.obj("key" -> key.asJson)) *>
                 projects.dto(id, Role.Admin).flatMap(p => Created(p))
           }
       }
@@ -171,7 +169,13 @@ final class ProjectRoutes(projects: ProjectStore,
     withProject(req, pid, Role.Admin)((s, _) =>
       body[UpdateProjectReq](req) { r =>
         if r.archived.isDefined && !s.canAdmin then err(ErrorCode.ProjectArchiveAdminOnly)
-        else projects.update(pid, r) *> audit(s, "project.update", pid, r.asJson) *> NoContent()
+        else
+          // リーダーは、そのプロジェクトを見られる人だけ（無い ID で外部キーの違反にしない）
+          svc.peopleOk(pid, r.leadId.toList).flatMap {
+            case Left(_) => err(ErrorCode.ProjectLeadNotMember)
+            case Right(_) =>
+              projects.update(pid, r) *> activity.auditBy(s, "project.update", pid, r.asJson) *> NoContent()
+          }
       }
     )
 
@@ -179,8 +183,11 @@ final class ProjectRoutes(projects: ProjectStore,
     admin(req)(s =>
       projects.find(pid).flatMap {
         case None => err(ErrorCode.ProjectNotFound)
-        case Some(p) => projects.delete(pid) *> audit(s, "project.delete", pid, Json.obj("key" -> p.key.asJson)) *>
-            NoContent()
+        // admin スコープの API キーでも、絞り込んだプロジェクトの外は消せない
+        case Some(_) if !s.allowsProject(pid) => err(ErrorCode.ProjectNotFound)
+        // 添付・窓口の一時置き場の中身（S3）も消す
+        case Some(p) => projects.delete(pid).flatMap(files.remove) *>
+            activity.auditBy(s, "project.delete", pid, Json.obj("key" -> p.key.asJson)) *> NoContent()
       }
     )
 
@@ -198,7 +205,7 @@ final class ProjectRoutes(projects: ProjectStore,
                 users.find(r.userId).flatMap {
                   case None => err(ErrorCode.UserNotFound)
                   case Some(_) => projects.setMember(pid, r.userId, role) *>
-                      audit(
+                      activity.auditBy(
                         s,
                         "project.member.set",
                         pid,
@@ -212,7 +219,8 @@ final class ProjectRoutes(projects: ProjectStore,
 
   private def deleteProjectMember(req: Request[IO], pid: UUID, uid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((s, _) =>
-      projects.removeMember(pid, uid) *> audit(s, "project.member.remove", pid, Json.obj("userId" -> uid.asJson)) *>
+      projects.removeMember(pid, uid) *>
+        activity.auditBy(s, "project.member.remove", pid, Json.obj("userId" -> uid.asJson)) *>
         NoContent()
     )
 
@@ -229,7 +237,12 @@ final class ProjectRoutes(projects: ProjectStore,
               case false => err(ErrorCode.MemberRequesterNeedsHelpdesk)
               case true =>
                 users.groupByName(g).flatMap(gid => projects.setGroupRole(pid, gid, role)) *>
-                  audit(s, "project.group.set", pid, Json.obj("group" -> g.asJson, "role" -> r.role.asJson)) *>
+                  activity.auditBy(
+                    s,
+                    "project.group.set",
+                    pid,
+                    Json.obj("group" -> g.asJson, "role" -> r.role.asJson)
+                  ) *>
                   NoContent()
             }
         }
@@ -238,7 +251,7 @@ final class ProjectRoutes(projects: ProjectStore,
 
   private def deleteProjectGroup(req: Request[IO], pid: UUID, gid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((s, _) =>
-      projects.removeGroupRole(pid, gid) *> audit(s, "project.group.remove", pid) *> NoContent()
+      projects.removeGroupRole(pid, gid) *> activity.auditBy(s, "project.group.remove", pid) *> NoContent()
     )
 
   private def getProjectMentionGroups(req: Request[IO], pid: UUID): IO[Response[IO]] =
@@ -250,14 +263,23 @@ final class ProjectRoutes(projects: ProjectStore,
   private def getProjectStatuses(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.View)((_, _) => projects.statuses(pid).flatMap(Ok(_)))
 
+  /** ステータスの入力を確かめ、名前を整えてから処理する（追加・変更で共通）。 */
+  private def withStatusReq(req: Request[IO])(f: StatusReq => IO[Response[IO]]): IO[Response[IO]] =
+    body[StatusReq](req)(r =>
+      statusReqOk(r).fold(f(r.copy(name = r.name.trim)))(e => err(ErrorCode.InvalidInput, e))
+    )
+
+  /** カスタムフィールドの入力を確かめ、選択肢を整えてから処理する（追加・変更で共通）。 */
+  private def withFieldReq(req: Request[IO])(f: CustomFieldReq => IO[Response[IO]]): IO[Response[IO]] =
+    body[CustomFieldReq](req)(r =>
+      fieldReqOk(r).fold(f(r.copy(options = r.options.map(_.trim).filter(_.nonEmpty).distinct)))(e =>
+        err(ErrorCode.InvalidInput, e)
+      )
+    )
+
   private def postProjectStatuses(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((_, _) =>
-      body[StatusReq](req)(r =>
-        statusReqOk(r) match {
-          case Some(e) => err(ErrorCode.InvalidInput, e)
-          case None => projects.addStatus(pid, r.copy(name = r.name.trim)).flatMap(_.fold(fail, Created(_)))
-        }
-      )
+      withStatusReq(req)(r => projects.addStatus(pid, r).flatMap(_.fold(fail, Created(_))))
     )
 
   private def putProjectStatusesOrder(req: Request[IO], pid: UUID): IO[Response[IO]] =
@@ -265,21 +287,12 @@ final class ProjectRoutes(projects: ProjectStore,
       body[ReorderReq](req)(r => projects.reorderStatuses(pid, r.ids) *> NoContent())
     )
 
-  private def putProjectStatuse(req: Request[IO], pid: UUID, id: UUID): IO[Response[IO]] =
+  private def putProjectStatus(req: Request[IO], pid: UUID, id: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((_, _) =>
-      body[StatusReq](req)(r =>
-        statusReqOk(r) match {
-          case Some(e) => err(ErrorCode.InvalidInput, e)
-          case None => projects.updateStatus(
-              pid,
-              id,
-              r.copy(name = r.name.trim)
-            ).flatMap(_.fold(fail, _ => NoContent()))
-        }
-      )
+      withStatusReq(req)(r => projects.updateStatus(pid, id, r).flatMap(_.fold(fail, _ => NoContent())))
     )
 
-  private def deleteProjectStatuse(req: Request[IO], pid: UUID, id: UUID): IO[Response[IO]] =
+  private def deleteProjectStatus(req: Request[IO], pid: UUID, id: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((_, _) =>
       param(req, "moveTo").flatMap(uuidOpt) match {
         case None => err(ErrorCode.StatusMoveToParamRequired)
@@ -315,15 +328,7 @@ final class ProjectRoutes(projects: ProjectStore,
 
   private def postProjectFields(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((_, _) =>
-      body[CustomFieldReq](req)(r =>
-        fieldReqOk(r) match {
-          case Some(e) => err(ErrorCode.InvalidInput, e)
-          case None => projects.addField(
-              pid,
-              r.copy(options = r.options.map(_.trim).filter(_.nonEmpty).distinct)
-            ).flatMap(_.fold(fail, Created(_)))
-        }
-      )
+      withFieldReq(req)(r => projects.addField(pid, r).flatMap(_.fold(fail, Created(_))))
     )
 
   private def putProjectFieldsOrder(req: Request[IO], pid: UUID): IO[Response[IO]] =
@@ -333,17 +338,7 @@ final class ProjectRoutes(projects: ProjectStore,
 
   private def putProjectField(req: Request[IO], pid: UUID, id: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((_, _) =>
-      body[CustomFieldReq](req)(r =>
-        fieldReqOk(r) match {
-          case Some(e) => err(ErrorCode.InvalidInput, e)
-          case None => projects.updateField(
-              pid,
-              id,
-              r.copy(options = r.options.map(_.trim).filter(_.nonEmpty).distinct)
-            )
-              .flatMap(_.fold(fail, _ => NoContent()))
-        }
-      )
+      withFieldReq(req)(r => projects.updateField(pid, id, r).flatMap(_.fold(fail, _ => NoContent())))
     )
 
   private def deleteProjectField(req: Request[IO], pid: UUID, id: UUID): IO[Response[IO]] =

@@ -318,9 +318,8 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
               Method.POST,
               path("api", "tasks", k, "worklogs"),
               Some(Json.obj(
-                "workDate" -> opt(a, "date").filter(
-                  _.nonEmpty
-                ).getOrElse(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Tokyo")).toString).asJson,
+                // 省くと、サーバーが利用者のタイムゾーンでの今日にする
+                "workDate" -> opt(a, "date").getOrElse("").asJson,
                 "minutes" -> m.asJson,
                 "note" -> opt(a, "note").asJson
               ))
@@ -456,7 +455,10 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
     def session(req: Request[IO], auth: Authorization) =
       sessions.fromRequest(Request[IO](Method.GET, Uri.unsafeFromString("/mcp")).putHeaders(auth))
     def unauthorized =
-      IO.pure(Response[IO](Status.Unauthorized).withEntity(ErrorDto("APIキー（Authorization: Bearer）が必要です")))
+      sbirds.http.Errors.respond(sbirds.shared.AppError(
+        ErrorCode.NotLoggedIn,
+        Some("APIキー（Authorization: Bearer）が必要です")
+      ))
     def context(req: Request[IO], auth: Authorization, s: AuthSession) =
       new McpCaller(api, auth, List("X-Skea-Mcp" -> "1"))
     def canWrite(s: AuthSession) = s.canWrite
