@@ -138,7 +138,7 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   /** 窓口のフォームに出す項目の、このタスクの値（フォームの並び順）。 */
   def formValues(taskId: UUID): IO[List[HelpFieldValueDto]] = tx(
-    sql"""select f.name, v.value from task_field_value v join custom_field f on f.id = v.field_id
+    sql"""select f.name, v.value, f.kind from task_field_value v join custom_field f on f.id = v.field_id
           where v.task_id = $taskId and f.help_form order by f.position, f.name""".query[HelpFieldValueDto].to[List]
   )
 

@@ -453,9 +453,72 @@ class HelpdeskApiSpec extends ApiDbSuite {
       )
       det <- env.get(rt, s"/api/help/tasks/$k").map(_._2.as[HelpTaskDetailDto].toOption.get)
       _ =
-        assertEquals(det.fields, List(HelpFieldValueDto("PC の番号", "A-1".asJson), HelpFieldValueDto("緊急度", "高".asJson)))
+        assertEquals(
+          det.fields,
+          List(
+            HelpFieldValueDto("PC の番号", "A-1".asJson, FieldKind.Text),
+            HelpFieldValueDto("緊急度", "高".asJson, FieldKind.Select)
+          )
+        )
       ag <- env.get(at, s"/api/tasks/${t.id}").map(_._2.as[TaskDetailDto].toOption.get.fields)
       _ = assertEquals(ag.get(cost.id.toString), Some("10万".asJson))
+    } yield ()
+  }
+
+  withEnv("URL・日時のフィールド: http(s) の URL とタイムゾーン付きの日時だけを受け付け、窓口では種類を添えて返す") { env =>
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r <- env.user("ユーザ")
+      (u, rt) = r
+      key = "D" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "URL と日時", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      url <- env.post(
+        at,
+        s"/api/projects/$pid/fields",
+        CustomFieldReq("画面URL", FieldKind.Url, Nil, required = false, Some(true)).asJson
+      )
+        .map(_._2.as[CustomFieldDto].toOption.get)
+      at0 <- env.post(
+        at,
+        s"/api/projects/$pid/fields",
+        CustomFieldReq("発生時刻", FieldKind.DateTime, Nil, required = false, Some(true)).asJson
+      ).map(_._2.as[CustomFieldDto].toOption.get)
+      _ = assertEquals((url.kind, at0.kind), (FieldKind.Url, FieldKind.DateTime))
+      send = (u0: String, t0: String) =>
+        env.post(
+          rt,
+          s"/api/help/projects/$pid/tasks",
+          HelpRequestReq(
+            "見られない",
+            None,
+            fields = Some(Map(url.id.toString -> u0.asJson, at0.id.toString -> t0.asJson))
+          ).asJson
+        )
+      bad <- List(
+        ("javascript:alert(1)", "2026-12-11T14:30:00+09:00"),
+        ("https://", "2026-12-11T14:30:00+09:00"),
+        ("https://example.com/a", "2026-12-11 14:30"),
+        ("https://example.com/a", "2026-12-11T14:30:00")
+      ).traverse((a, b) => send(a, b).map(_._1))
+      _ = assertEquals(bad, List.fill(4)(Status.BadRequest), "URL は http(s)、日時はタイムゾーン付き")
+      ok <- send("https://example.com/a?b=1", "2026-12-11T14:30:00+09:00")
+      _ = assertEquals(ok._1, Status.Created)
+      k = ok._2.hcursor.get[String]("key").toOption.get
+      det <- env.get(rt, s"/api/help/tasks/$k").map(_._2.as[HelpTaskDetailDto].toOption.get)
+      _ = assertEquals(
+        det.fields,
+        List(
+          HelpFieldValueDto("画面URL", "https://example.com/a?b=1".asJson, FieldKind.Url),
+          HelpFieldValueDto("発生時刻", "2026-12-11T14:30:00+09:00".asJson, FieldKind.DateTime)
+        )
+      )
+      // 検索（field:名前=値）は文字列の一部で探せる
+      hits <-
+        env.get(at, s"/api/search?projectId=$pid&q=${java.net.URLEncoder.encode("field:発生時刻=2026-12-11", "UTF-8")}")
+      _ = assert(hits._2.noSpaces.contains(k), hits._2.noSpaces.take(300))
     } yield ()
   }
 

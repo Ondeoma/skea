@@ -217,6 +217,27 @@ object Fmt {
     isoDate(dt)
   }
 
+  /** 日時のフィールドの値（2026-12-11T14:30:00+09:00）→ 入力欄（datetime-local）の値（この端末の時刻. 2026-12-11T14:30）. */
+  def localInput(v: String): String = {
+    val d = new js.Date(v)
+    if (v.isEmpty || d.getTime().isNaN) "" else f"${isoDate(d)}T${d.getHours().toInt}%02d:${d.getMinutes().toInt}%02d"
+  }
+
+  /** 入力欄（datetime-local）の値 → この端末のタイムゾーン付きの値（2026-12-11T14:30:00+09:00. 空なら空）. */
+  def fromLocalInput(v: String): String =
+    if (v.isEmpty) ""
+    else {
+      val off = -new js.Date(v).getTimezoneOffset().toInt
+      val a = math.abs(off)
+      f"${v.take(16)}:00${if (off >= 0) "+" else "-"}${a / 60}%02d:${a % 60}%02d"
+    }
+
+  /** 日時のフィールドの表示（この端末の時刻. 2026/12/11 14:30）. 読めなければそのまま. */
+  def fieldDateTime(v: String): String = localInput(v) match {
+    case "" => v
+    case l => l.replace('-', '/').replace('T', ' ')
+  }
+
   /** 外部の URL を href に入れるときの確認（http(s) 以外は無効にする）. */
   def href(u: String): String = skea.shared.Urls.http(u).getOrElse("#")
 

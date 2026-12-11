@@ -102,7 +102,7 @@ final class ProjectRoutes(projects: ProjectStore,
 
   private def fieldReqOk(r: CustomFieldReq): Option[String] =
     if r.name.trim.isEmpty then Some("名前を入力してください")
-    else if !FieldKind.all.contains(r.kind) then Some("種類は text / textarea / checkbox / radio / select です")
+    else if !FieldKind.all.contains(r.kind) then Some(s"種類は ${FieldKind.all.mkString(" / ")} です")
     else if FieldKind.hasOptions(r.kind) && r.options.map(_.trim).filter(_.nonEmpty).isEmpty then
       Some("選択肢を1つ以上入力してください")
     else None

@@ -279,6 +279,8 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
                   case Some(j) =>
                     val ok = kind match {
                       case FieldKind.Text | FieldKind.Textarea => j.isString
+                      case FieldKind.Url => j.asString.exists(x => x.isEmpty || FieldValues.url(x))
+                      case FieldKind.DateTime => j.asString.exists(x => x.isEmpty || FieldValues.dateTime(x))
                       case FieldKind.Checkbox => j.as[List[String]].toOption.exists(_.forall(options.contains))
                       case _ => j.asString.exists(s => s.isEmpty || options.contains(s))
                     }

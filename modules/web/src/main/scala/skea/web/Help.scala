@@ -100,6 +100,7 @@ object HelpQuery {
 
 /** 窓口の問い合わせの項目の値の表示（文字列・選んだもの）. */
 object HelpFields {
-  def show(v: io.circe.Json): String =
-    v.asString.orElse(v.asArray.map(_.flatMap(_.asString).mkString("、"))).getOrElse(v.noSpaces)
+  def show(v: io.circe.Json, kind: String): String =
+    if (kind == FieldKind.DateTime) v.asString.map(Fmt.fieldDateTime).getOrElse(v.noSpaces)
+    else v.asString.orElse(v.asArray.map(_.flatMap(_.asString).mkString("、"))).getOrElse(v.noSpaces)
 }

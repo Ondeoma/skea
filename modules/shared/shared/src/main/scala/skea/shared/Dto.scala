@@ -126,13 +126,21 @@ object FieldKind {
   val Checkbox = "checkbox"
   val Radio = "radio"
   val Select = "select"
-  val all: List[String] = List(Text, Textarea, Checkbox, Radio, Select)
+
+  /** http / https の URL（文字列. 画面ではリンクにする）. */
+  val Url = "url"
+
+  /** 日時（タイムゾーン付きの ISO 8601 の文字列. 例 2026-12-11T14:30:00+09:00）. */
+  val DateTime = "datetime"
+  val all: List[String] = List(Text, Textarea, Url, DateTime, Checkbox, Radio, Select)
   def label(k: String): String = k match {
     case Text => "テキスト"
     case Textarea => "複数行テキスト"
     case Checkbox => "チェックボックス"
     case Radio => "ラジオボタン"
     case Select => "選択肢"
+    case Url => "URL"
+    case DateTime => "日時"
     case _ => k
   }
   def hasOptions(k: String): Boolean = k == Checkbox || k == Radio || k == Select
@@ -1351,7 +1359,7 @@ final case class HelpTaskDetailDto(task: HelpTaskDto,
                                    fields: List[HelpFieldValueDto]) derives Encoder.AsObject, Decoder
 
 /** 窓口の問い合わせの項目（フォームに出すカスタムフィールド）の値. */
-final case class HelpFieldValueDto(name: String, value: Json) derives Encoder.AsObject, Decoder
+final case class HelpFieldValueDto(name: String, value: Json, kind: String) derives Encoder.AsObject, Decoder
 
 /** 窓口の検索の結果. snippet は説明の一致した部分（キーワードを強調した HTML）, fuzzy はタイプミスを許した一致. */
 final case class HelpHitDto(task: HelpTaskDto, snippet: Option[String], fuzzy: Boolean) derives Encoder.AsObject,

@@ -100,7 +100,9 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
       <p v-if="d.agent" class="muted small">エージェントとして表示しています。内部メモはここには出ません。<RouterLink :to='"/tasks/" + d.task.key'>タスクの画面へ →</RouterLink></p>
 
       <dl v-if="d.fields.nonEmpty" class="card fields">
-        <template v-for="f in d.fields"><dt class="muted small">{{ f.name }}</dt><dd>{{ HelpFields.show(f.value) }}</dd></template>
+        <template v-for="f in d.fields"><dt class="muted small">{{ f.name }}</dt>
+          <dd v-if='f.kind == "url"'><a :href="Fmt.href(HelpFields.show(f.value, f.kind))" target="_blank" rel="noopener noreferrer">{{ HelpFields.show(f.value, f.kind) }}</a></dd>
+          <dd v-else>{{ HelpFields.show(f.value, f.kind) }}</dd></template>
       </dl>
       <div v-if="d.descriptionHtml.nonEmpty" class="card rich desc" v-html="d.descriptionHtml" v-rich="d.descriptionHtml"></div>
 
