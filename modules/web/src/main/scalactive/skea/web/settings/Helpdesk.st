@@ -18,6 +18,8 @@ case class State(data: RV[Option[HelpdeskSettingsDto]] = RV(None),
                  newParent: RV[String] = RV(""),
                  newDomain: RV[String] = RV(""),
                  editDomain: RV[String] = RV(""),
+                 newOpen: RV[Boolean] = RV(false),
+                 editOpen: RV[Boolean] = RV(false),
                  editing: RV[Option[UUID]] = RV(None),
                  editName: RV[String] = RV(""),
                  editParent: RV[String] = RV(""))
@@ -55,9 +57,10 @@ def domainLabel(s: State, g: RequesterGroupDto): String =
     RequesterGroups.effectiveDomain(s.data.v.toList.flatMap(_.groups), g).fold("")(d => s"@$d（親から）"))
 
 def addGroup(s: State): Unit = if (s.newName.v.trim.nonEmpty)
-  Toasts.report(Api.post[io.circe.Json](s"/api/projects/$pid/requester-groups", RequesterGroupReq(s.newName.v.trim, parentOf(s.newParent.v), domainOf(s.newDomain.v)).asJson)) { _ =>
+  Toasts.report(Api.post[io.circe.Json](s"/api/projects/$pid/requester-groups", RequesterGroupReq(s.newName.v.trim, parentOf(s.newParent.v), domainOf(s.newDomain.v), Some(s.newOpen.v)).asJson)) { _ =>
     s.newName := ""
     s.newDomain := ""
+    s.newOpen := false
     load(s)
   }
 
@@ -66,10 +69,11 @@ def startEdit(s: State, g: RequesterGroupDto): Unit = {
   s.editName := g.name
   s.editParent := g.parentId.map(_.toString).getOrElse("")
   s.editDomain := g.domain.getOrElse("")
+  s.editOpen := g.openToAll
 }
 
 def saveGroup(s: State, g: RequesterGroupDto): Unit =
-  Toasts.report(Api.putUnit(s"/api/projects/$pid/requester-groups/${g.id}", RequesterGroupReq(s.editName.v.trim, parentOf(s.editParent.v), domainOf(s.editDomain.v)).asJson)) { _ =>
+  Toasts.report(Api.putUnit(s"/api/projects/$pid/requester-groups/${g.id}", RequesterGroupReq(s.editName.v.trim, parentOf(s.editParent.v), domainOf(s.editDomain.v), Some(s.editOpen.v)).asJson)) { _ =>
     s.editing := None
     load(s)
   }
@@ -121,10 +125,12 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
     <p class="muted small">タスクの画面の「共有」で、グループにタスクを見せて通知できます。親のグループに共有したタスクは、子のグループの人にも見えます。
       グループに入れられるのは「ユーザ（問い合わせ）」のメンバーです（メンバーと権限の画面で追加するか、ゲスト登録で参加します）。
       グループにメールのドメインを付けると、同じドメインのメールアドレスのユーザが、自分の問い合わせをそのグループに共有できます（空なら親のドメインを引き継ぎます）。
+      グループに入っているユーザは、そのグループと、同じグループのほかの人に共有できます。「所属しないユーザにも公開」にすると、どのユーザもそのグループに共有できます。
       共有したグループの人は、ウォッチャーにも登録します。</p>
     <div v-for="x in tree(s)" :key="x._1.id" class="group" :style="indent(x._2)">
       <div v-if="isEditing(s, x._1).mapC(!_)" class="row">
-        <b>👥 {{ x._1.name }}</b><span class="muted small grow">{{ domainLabel(s, x._1) }}</span>
+        <b>👥 {{ x._1.name }}</b><span v-if="x._1.openToAll" class="chip small" title="所属しないユーザも、このグループに共有できます">公開</span>
+        <span class="muted small grow">{{ domainLabel(s, x._1) }}</span>
         <button v-if="Store.isProjectAdmin" class="ghost small" @click="startEdit(s, x._1)">変更</button>
         <button v-if="Store.isProjectAdmin" class="ghost small" @click="removeGroup(s, x._1)">削除</button>
       </div>
@@ -132,6 +138,7 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
         <input type="text" v-model="s.editName" class="grow">
         <Combo :bind="Some(s.editParent)" :live="Some(editParentOpts(s, x._1))" clearLabel="（親なし）" placeholder="親のグループ" :small="true" />
         <input type="text" v-model="s.editDomain" placeholder="ドメイン（空なら親から）" class="dom">
+        <label class="small"><input type="checkbox" v-model="s.editOpen"> 所属しないユーザにも公開</label>
         <button type="submit" class="primary small">保存</button><button type="button" class="small" @click="s.editing := None">キャンセル</button>
       </form>
       <div class="members">
@@ -146,6 +153,7 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
       <input type="text" v-model="s.newName" placeholder="新しいグループの名前（例: A社 経理部）" class="grow">
       <Combo :bind="Some(s.newParent)" :live="Some(parentOpts(s))" clearLabel="（親なし）" placeholder="親のグループ" :small="true" />
       <input type="text" v-model="s.newDomain" placeholder="ドメイン（例: a-sha.example.com）" class="dom">
+      <label class="small"><input type="checkbox" v-model="s.newOpen"> 所属しないユーザにも公開</label>
       <button type="submit">追加</button>
     </form>
 

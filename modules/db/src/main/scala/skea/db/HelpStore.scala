@@ -300,13 +300,14 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   private def groupsC(projectId: UUID): ConnectionIO[List[RequesterGroupDto]] =
     for {
-      gs <- sql"select id, parent_id, name, domain from requester_group where project_id = $projectId order by name"
-        .query[(UUID, Option[UUID], String, Option[String])].to[List]
+      gs <-
+        sql"select id, parent_id, name, domain, open_to_all from requester_group where project_id = $projectId order by name"
+          .query[(UUID, Option[UUID], String, Option[String], Boolean)].to[List]
       ms <-
         sql"""select m.group_id, u.id, u.name, u.avatar_url from requester_group_member m join requester_group g on g.id = m.group_id
                   join app_user u on u.id = m.user_id where g.project_id = $projectId and not u.disabled order by u.name"""
           .query[(UUID, UserBrief)].to[List]
-    } yield gs.map((id, p, n, d) => RequesterGroupDto(id, p, n, ms.filter(_._1 == id).map(_._2), d))
+    } yield gs.map((id, p, n, d, o) => RequesterGroupDto(id, p, n, ms.filter(_._1 == id).map(_._2), d, o))
 
   /** 親がこのプロジェクトのグループで、自分自身や子孫を親にしない（循環しない）ことを確かめる。 */
   private def parentOkC(projectId: UUID, id: Option[UUID], parent: Option[UUID]): ConnectionIO[Either[AppError, Unit]] =
@@ -336,8 +337,10 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       case Right(_) =>
         val id = UUID.randomUUID()
         uniqueName(
-          sql"""insert into requester_group (id, project_id, parent_id, name, domain)
-                       values ($id, $projectId, ${r.parentId}, ${r.name.trim}, ${domainOf(r)})"""
+          sql"""insert into requester_group (id, project_id, parent_id, name, domain, open_to_all)
+                       values ($id, $projectId, ${r.parentId}, ${r.name.trim}, ${domainOf(
+              r
+            )}, ${r.openToAll.getOrElse(false)})"""
             .update.run.as(id),
           r.name.trim
         )
@@ -349,7 +352,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       case Left(e) => fail(e)
       case Right(_) =>
         uniqueName(
-          sql"""update requester_group set name = ${r.name.trim}, parent_id = ${r.parentId}, domain = ${domainOf(r)}
+          sql"""update requester_group set name = ${r.name.trim}, parent_id = ${r.parentId}, domain = ${domainOf(r)},
+                       open_to_all = coalesce(${r.openToAll}, open_to_all)
                        where id = $id and project_id = $projectId"""
             .update.run,
           r.name.trim

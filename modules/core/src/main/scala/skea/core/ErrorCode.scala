@@ -127,7 +127,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case HelpPortalNotFound extends ErrorCode("SKEA-4009", 404, "窓口が見つかりません")
   case HelpFormFieldUnknown extends ErrorCode("SKEA-4010", 400, "窓口のフォームにない項目は入力できません")
   case HelpFormFieldRequired extends ErrorCode("SKEA-4011", 400, "「…」を入力してください")
-  case HelpShareDomainMismatch extends ErrorCode("SKEA-4012", 403, "共有できるのは、自分のメールアドレスと同じドメインのグループか、自分が入っているグループだけです")
+  case HelpShareDomainMismatch
+    extends ErrorCode("SKEA-4012", 403, "共有できるのは、自分のメールアドレスと同じドメインのグループ、自分が入っているグループ、公開しているグループだけです")
   case HelpShareNotOwner extends ErrorCode("SKEA-4013", 403, "共有できるのは自分の問い合わせだけです")
   case HelpGuestDomainDenied extends ErrorCode("SKEA-4014", 403, "この窓口に登録できるのは … のメールアドレスの人だけです")
   case HelpGuestNotAllowed extends ErrorCode("SKEA-4015", 404, "この窓口にはゲスト登録できません")

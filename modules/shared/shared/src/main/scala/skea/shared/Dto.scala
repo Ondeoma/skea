@@ -1266,14 +1266,21 @@ final case class HelpdeskSettingsReq(helpdesk: Boolean,
 /**
  * "ユーザ"のグループ（プロジェクトごと. 親に共有したタスクは子のメンバーにも見える）.
  * domain はメールのドメイン（空なら親のものを引き継ぐ）. 同じドメインのメールアドレスの"ユーザ"は、自分の問い合わせをこのグループに共有できる.
+ * openToAll なら、所属しない"ユーザ"も（ドメインを問わず）このグループに共有できる.
  */
 final case class RequesterGroupDto(id: UUID,
                                    parentId: Option[UUID],
                                    name: String,
                                    members: List[UserBrief],
-                                   domain: Option[String])
+                                   domain: Option[String],
+                                   openToAll: Boolean = false)
   derives Encoder.AsObject, Decoder
-final case class RequesterGroupReq(name: String, parentId: Option[UUID], domain: Option[String] = None)
+
+/** openToAll を省くと、変更のときは今の値のまま（作るときは公開しない）. */
+final case class RequesterGroupReq(name: String,
+                                   parentId: Option[UUID],
+                                   domain: Option[String] = None,
+                                   openToAll: Option[Boolean] = None)
   derives Encoder.AsObject, Decoder
 
 /** "ユーザ"のグループの階層の補助（サーバーと画面で共通）. */
@@ -1292,9 +1299,11 @@ object RequesterGroups {
     up(g, Set.empty)
   }
 
-  /** このメールアドレスの"ユーザ"が共有できるグループ（実効のドメインがメールのドメインと同じもの）. */
-  def shareable(gs: List[RequesterGroupDto], email: Option[String]): List[RequesterGroupDto] =
-    emailDomain(email).fold(List.empty[RequesterGroupDto])(d => gs.filter(g => effectiveDomain(gs, g).contains(d)))
+  /** このメールアドレスの"ユーザ"が共有できるグループ（実効のドメインがメールのドメインと同じものと、所属しないユーザにも公開しているもの）. */
+  def shareable(gs: List[RequesterGroupDto], email: Option[String]): List[RequesterGroupDto] = {
+    val d = emailDomain(email)
+    gs.filter(g => g.openToAll || d.exists(x => effectiveDomain(gs, g).contains(x)))
+  }
 
   /** 「A社 › 経理部」. */
   def path(gs: List[RequesterGroupDto], g: RequesterGroupDto): String = {
@@ -1325,7 +1334,7 @@ final case class HelpShareUserDto(userId: UUID, name: String, removable: Boolean
 
 /**
  * 窓口: 共有先と、自分が共有できるもの（canShare は自分の問い合わせのときだけ）.
- * 共有できるグループは、自分のメールアドレスと同じドメインのものと、自分が入っているもの.
+ * 共有できるグループは、自分のメールアドレスと同じドメインのもの、自分が入っているもの、所属しないユーザにも公開しているもの.
  * 共有できる人は、自分が入っているグループのほかのメンバー.
  */
 final case class HelpSharesDto(current: List[HelpShareItemDto],
@@ -1401,7 +1410,7 @@ object HelpSearch {
   )
 }
 
-/** 問い合わせ. groupIds は作成と同時に共有するグループ（自分のメールアドレスと同じドメインのもの）. */
+/** 問い合わせ. groupIds・userIds は作成と同時に共有するグループと人（共有できるものは HelpSharesDto を参照）. */
 final case class HelpRequestReq(title: String,
                                 description: Option[Json],
                                 groupIds: Option[List[UUID]] = None,

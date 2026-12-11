@@ -440,6 +440,22 @@ class HelpdeskApiSpec extends ApiDbSuite {
       // 共有された人は、共有を変えられない
       _ <- env.put(t2, s"/api/help/tasks/$ck/shares", HelpSharesReq(Nil, Some(List(u1.id))).asJson)
         .map(r => assertEquals(r._1, Status.Forbidden))
+      // 「所属しないユーザにも公開」にしたグループには、入っていなくても共有できる（名前を変えても公開のまま）
+      _ <- env.put(
+        at,
+        s"/api/projects/$pid/requester-groups/$other",
+        RequesterGroupReq("営業", None, openToAll = Some(true)).asJson
+      ).map(r => assertEquals(r._1, Status.NoContent))
+      _ <- env.put(at, s"/api/projects/$pid/requester-groups/$other", RequesterGroupReq("営業部", None).asJson)
+      gs2 <- env.get(t1, s"/api/help/projects/$pid/share-options").map(_._2.as[List[HelpShareItemDto]].toOption.get)
+      _ = assertEquals(gs2.map(_.groupId).toSet, Set(g, other))
+      us2 <-
+        env.get(t1, s"/api/help/projects/$pid/share-user-options").map(_._2.as[List[HelpShareUserDto]].toOption.get)
+      _ = assertEquals(us2.map(_.userId), List(u2.id), "公開のグループの人には、個人では共有できない")
+      ok <- env.post(t1, s"/api/help/projects/$pid/tasks", HelpRequestReq("営業にも", None, Some(List(other))).asJson)
+      _ = assertEquals(ok._1, Status.Created)
+      _ <- env.get(t3, s"/api/help/tasks/${ok._2.hcursor.get[String]("key").toOption.get}")
+        .map(r => assertEquals(r._1, Status.Ok, "公開のグループの人に見える"))
     } yield ()
   }
 
