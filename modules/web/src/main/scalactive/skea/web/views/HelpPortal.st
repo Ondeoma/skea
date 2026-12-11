@@ -22,6 +22,8 @@ case class State(portal: RV[Option[HelpPortalDto]] = RV(None),
                  shareSel: RV[List[java.util.UUID]] = RV(Nil),
                  shareUserOpts: RV[List[HelpShareUserDto]] = RV(Nil),
                  shareUserSel: RV[List[java.util.UUID]] = RV(Nil),
+                 // 共有先のグループ名に親（「全社 › 」など）を付けて出すか
+                 showParent: RV[Boolean] = RV(false),
                  form: RV[List[CustomFieldDto]] = RV(Nil),
                  layout: RV[List[String]] = RV(FormLayout.helpStandard),
                  // フォームの項目の値. 画面の描き直しのきっかけにしない（入力のたびに入力欄が作り直されてフォーカスが外れるため）.
@@ -113,6 +115,12 @@ def shareClass(s: State, id: java.util.UUID) = s.shareSel.mapC(l => if (l.contai
 def toggleShareUser(s: State, id: java.util.UUID): Unit =
   s.shareUserSel := (if (s.shareUserSel.v.contains(id)) s.shareUserSel.v.filterNot(_ == id) else s.shareUserSel.v :+ id)
 def shareUserClass(s: State, id: java.util.UUID) = s.shareUserSel.mapC(l => if (l.contains(id)) "chip active" else "chip")
+/** 共有先のグループの名前（親を出さないときは、階層のいちばん下の名前だけ）. */
+def groupName(s: State, o: HelpShareItemDto) = s.showParent.mapC(p => if (p) o.name else o.name.split(" › ").last)
+
+/** 親のあるグループが候補にあるか（なければ「親を表示」は出さない）. */
+def hasParents(s: State) = s.shareOpts.mapC(_.exists(_.name.contains(" › ")))
+
 def canShareAny(s: State) = computed { s.shareOpts.v.nonEmpty || s.shareUserOpts.v.nonEmpty }
 
 def member(s: State) = s.portal.mapC(_.exists(_.role.isDefined))
@@ -166,9 +174,11 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
               </div>
             </template>
           </template>
-          <div v-if="canShareAny(s)" class="field"><span>共有先（任意。選んだグループや人もこの問い合わせを見られ、更新の通知が届きます）</span>
+          <div v-if="canShareAny(s)" class="field">
+            <div class="row"><span class="grow">共有先（任意。選んだグループや人もこの問い合わせを見られ、更新の通知が届きます）</span>
+              <label v-if="hasParents(s)" class="small"><input type="checkbox" v-model="s.showParent"> 親を表示</label></div>
             <div class="chips">
-              <button v-for="o in s.shareOpts" :key="o.groupId" type="button" :class="shareClass(s, o.groupId)" @click="toggleShare(s, o.groupId)">👥 {{ o.name }}</button>
+              <button v-for="o in s.shareOpts" :key="o.groupId" type="button" :class="shareClass(s, o.groupId)" @click="toggleShare(s, o.groupId)" :title="o.name">👥 {{ groupName(s, o) }}</button>
               <button v-for="u in s.shareUserOpts" :key="u.userId" type="button" :class="shareUserClass(s, u.userId)" @click="toggleShareUser(s, u.userId)">👤 {{ u.name }}</button>
             </div>
           </div>
