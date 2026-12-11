@@ -13,6 +13,7 @@ case class State(tab: RV[String] = RV("users"),
                  users: RV[List[UserDto]] = RV(Nil),
                  q: RV[String] = RV(""),
                  projects: RV[List[ProjectDto]] = RV(Nil),
+                 creatingProject: RV[Boolean] = RV(false),
                  audit: RV[List[AuditDto]] = RV(Nil),
                  agents: RV[List[AgentAccountDto]] = RV(Nil),
                  agentName: RV[String] = RV(""),
@@ -30,6 +31,12 @@ def load(s: State): Unit = {
   Api.projects(archived = true).foreach(s.projects := _)
   Api.get[List[AuditDto]]("/api/admin/audit?limit=200").foreach(s.audit := _)
   loadAgents(s)
+}
+
+/** 管理画面で作ったプロジェクトを一覧に足す. */
+def projectCreated(s: State, p: ProjectDto): Unit = {
+  Toasts.show(s"${p.key} を作りました")
+  load(s)
 }
 
 // ---------------------------------------------------------------- エージェント専用アカウント
@@ -173,7 +180,8 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
       <p v-if="s.agents.mapC(_.isEmpty)" class="muted">エージェント専用アカウントはまだありません。</p>
     </div>
     <div v-if='isTab(s, "projects")'>
-      <p class="muted small">プロジェクトの作成はホームの「＋ プロジェクトを作成」から行えます。</p>
+      <div class="row"><span class="grow"></span><button class="small" @click="s.creatingProject := true">＋ プロジェクトを作成</button></div>
+      <CreateProjectDialog v-if="s.creatingProject" :onClose="_ => s.creatingProject := false" :onCreated="p => projectCreated(s, p)" />
       <div class="table-wrap">
         <table class="list">
           <thead><tr><th>キー</th><th>名前</th><th>リーダー</th><th>作成</th><th></th></tr></thead>

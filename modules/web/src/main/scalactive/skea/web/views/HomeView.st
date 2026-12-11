@@ -1,19 +1,14 @@
 <script lang="scala">
 import skea.web.*
-import io.circe.syntax.*
 import skea.shared.*
 import skea.web.parts.*
 
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
-import scala.util.{Failure, Success}
 
 // ホーム: 自分の担当・メンション・プロジェクト
 case class State(mine: RV[List[SearchHitDto]] = RV(Nil),
                  mentions: RV[List[NotificationDto]] = RV(Nil),
-                 creating: RV[Boolean] = RV(false),
-                 key: RV[String] = RV(""),
-                 name: RV[String] = RV(""),
-                 error: RV[String] = RV(""))
+                 creating: RV[Boolean] = RV(false))
 
 def initState() = State()
 
@@ -27,16 +22,8 @@ def mounted(s: State): Unit = {
   load(s)
 }
 
-def create(s: State): Unit = {
-  s.error := ""
-  Api.post[ProjectDto]("/api/projects", CreateProjectReq(s.key.v.trim.toUpperCase, s.name.v.trim, None).asJson).onComplete {
-    case Success(p) =>
-      s.creating := false
-      Store.loadProjects()
-      Router.go(s"/p/${p.key}/board")
-    case Failure(e) => s.error := e.getMessage
-  }
-}
+/** 作ったプロジェクトのボードを開く. */
+def opened(p: ProjectDto): Unit = Router.go(s"/p/${p.key}/board")
 
 def hello = Store.me.mapC(_.map(m => s"${m.name} さん、こんにちは").getOrElse(""))
 def noProjects = Store.projects.mapC(_.isEmpty)
@@ -89,15 +76,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
         <p class="small"><RouterLink to="/worklogs">作業時間の一覧 →</RouterLink></p>
       </section>
     </div>
-    <Modal v-if="s.creating" :onClose="_ => s.creating := false">
-      <form @submit.prevent="create(s)">
-          <h2>プロジェクトを作成</h2>
-          <label class="field"><span>キー（英大文字で始まる2〜10文字。タスクIDの頭になります）</span><input type="text" v-model="s.key" placeholder="SKEA"></label>
-          <label class="field"><span>名前</span><input type="text" v-model="s.name"></label>
-          <p v-if="s.error.mapC(_.nonEmpty)" class="error">{{ s.error }}</p>
-          <div class="actions"><button type="button" @click="s.creating := false">キャンセル</button><button type="submit" class="primary">作成</button></div>
-        </form>
-    </Modal>
+    <CreateProjectDialog v-if="s.creating" :onClose="_ => s.creating := false" :onCreated="p => opened(p)" />
   </div>
 </template>
 
