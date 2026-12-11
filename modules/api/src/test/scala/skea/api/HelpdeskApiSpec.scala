@@ -603,6 +603,180 @@ class HelpdeskApiSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("MCP: \"ユーザ\"が自分のキーで窓口を探し、フォームを読み、問い合わせを作れる") { env =>
+    def tool(key: String, name: String, args: Json) =
+      env.callKey(
+        key,
+        Method.POST,
+        "/mcp",
+        Some(Json.obj(
+          "jsonrpc" -> "2.0".asJson,
+          "id" -> 1.asJson,
+          "method" -> "tools/call".asJson,
+          "params" -> Json.obj("name" -> name.asJson, "arguments" -> args)
+        ))
+      ).map { r =>
+        val c = r._2.hcursor.downField("result")
+        (
+          c.get[Boolean]("isError").getOrElse(false),
+          c.downField("content").downArray.get[String]("text").getOrElse(r._2.noSpaces)
+        )
+      }
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r <- env.user("ユーザ")
+      (u, rt) = r
+      key = "M" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "MCPの窓口", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      _ <- env.post(
+        at,
+        s"/api/projects/$pid/fields",
+        CustomFieldReq("画面URL", FieldKind.Url, Nil, required = true, Some(true)).asJson
+      )
+      g <- env.post(
+        at,
+        s"/api/projects/$pid/requester-groups",
+        RequesterGroupReq("総務", None, openToAll = Some(true)).asJson
+      )
+        .map(_._2.hcursor.get[UUID]("id").toOption.get)
+      k <- env.post(rt, "/api/me/api-keys", CreateApiKeyReq("skakapo", List("read", "write"), None, Some(1)).asJson)
+        .map(_._2.hcursor.get[String]("key").toOption.get)
+      ps <- tool(k, "list_help_projects", Json.obj())
+      _ = assert(!ps._1 && ps._2.contains(key), ps)
+      form <- tool(k, "get_help_form", Json.obj("projectKey" -> key.toLowerCase.asJson))
+      _ = assert(!form._1 && form._2.contains("画面URL") && form._2.contains("総務"), form)
+      // 必須のフィールドがない・知らないフィールド・共有できない先は、作らずにエラー
+      ng1 <- tool(k, "create_help_request", Json.obj("projectKey" -> key.asJson, "title" -> "URLなし".asJson))
+      _ = assert(ng1._1, ng1)
+      ng2 <- tool(
+        k,
+        "create_help_request",
+        Json.obj("projectKey" -> key.asJson, "title" -> "x".asJson, "fields" -> Json.obj("ないもの" -> "1".asJson))
+      )
+      _ = assert(ng2._1 && ng2._2.contains("ないもの"), ng2)
+      ng3 <- tool(
+        k,
+        "create_help_request",
+        Json.obj("projectKey" -> key.asJson, "title" -> "x".asJson, "groups" -> List("営業").asJson)
+      )
+      _ = assert(ng3._1 && ng3._2.contains("営業"), ng3)
+      _ <- env.help.visibleTasks(pid, u.id, done = true).map(l => assertEquals(l.size, 0))
+      ok <- tool(
+        k,
+        "create_help_request",
+        Json.obj(
+          "projectKey" -> key.asJson,
+          "title" -> "画面が崩れる".asJson,
+          "description" -> "**手順**: 開くだけ".asJson,
+          "fields" -> Json.obj("画面URL" -> "https://example.com/a".asJson),
+          "groups" -> List("総務").asJson
+        )
+      )
+      _ = assert(!ok._1 && ok._2.contains("で受け付けました") && ok._2.contains("/help/t/"), ok)
+      tk = ok._2.takeWhile(_ != ' ')
+      t <- env.tasks.coreByKey(tk).map(_.get)
+      _ = assertEquals((t.reporterId, t.assigneeId), (Some(u.id), Some(agent.id)), "起票者はキーの持ち主、担当者はリーダー")
+      _ <- env.get(rt, s"/api/help/tasks/$tk").map(x => assertEquals(x._1, Status.Ok))
+      sh <- env.get(rt, s"/api/help/tasks/$tk/shares").map(_._2.as[HelpSharesDto].toOption.get)
+      _ = assertEquals(sh.current.map(_.groupId), List(g))
+    } yield ()
+  }
+
+  withEnv("代理の起票: 窓口のエージェントであるエージェント専用アカウントだけが、窓口のメンバーの代理で問い合わせを作れる") { env =>
+    def tool(key: String, name: String, args: Json) =
+      env.callKey(
+        key,
+        Method.POST,
+        "/mcp",
+        Some(Json.obj(
+          "jsonrpc" -> "2.0".asJson,
+          "id" -> 1.asJson,
+          "method" -> "tools/call".asJson,
+          "params" -> Json.obj("name" -> name.asJson, "arguments" -> args)
+        ))
+      ).map { r =>
+        val c = r._2.hcursor.downField("result")
+        (
+          c.get[Boolean]("isError").getOrElse(false),
+          c.downField("content").downArray.get[String]("text").getOrElse(r._2.noSpaces)
+        )
+      }
+    val mail = s"daiko-${UUID.randomUUID().toString.take(8)}@example.com"
+    for {
+      a <- env.user("管理者")
+      (adm, at) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      r <- env.user("依頼 太郎", Some(mail))
+      (u, rt) = r
+      o <- env.user("部外 次郎")
+      (other, _) = o
+      key = "B" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "代理の窓口", "", adm.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      // 依頼者だけが入っているグループ（公開しない）
+      g <- env.post(at, s"/api/projects/$pid/requester-groups", RequesterGroupReq("総務", None).asJson)
+        .map(_._2.hcursor.get[UUID]("id").toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/requester-groups/$g/members", GroupMemberReq(u.id).asJson)
+      ag <- env.post(
+        at,
+        "/api/admin/agents",
+        CreateAgentReq("skakapo").asJson
+      ).map(_._2.hcursor.get[UUID]("id").toOption.get)
+      ak <- env.post(
+        at,
+        s"/api/admin/agents/$ag/keys",
+        CreateApiKeyReq("skakapo", List("read", "write"), None, Some(1)).asJson
+      )
+        .map(_._2.hcursor.get[String]("key").toOption.get)
+      uk <- env.post(rt, "/api/me/api-keys", CreateApiKeyReq("mine", List("read", "write"), None, Some(1)).asJson)
+        .map(_._2.hcursor.get[String]("key").toOption.get)
+      req = (by: UUID) => HelpRequestReq("代理", None, onBehalfOf = Some(by)).asJson
+      // エージェント専用アカウントでない人は、代理で起票できない
+      _ <- env.callKey(uk, Method.POST, s"/api/help/projects/$pid/tasks", Some(req(adm.id)))
+        .map(x => assertEquals(x._1, Status.Forbidden))
+      // 窓口に"ユーザ"として入っているだけの専用アカウントも不可（エージェントであること）
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(ag, Roles.Requester).asJson)
+      _ <- env.callKey(ak, Method.POST, s"/api/help/projects/$pid/tasks", Some(req(u.id)))
+        .map(x => assertEquals(x._1, Status.Forbidden))
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(ag, "edit").asJson)
+      // 窓口のメンバーでない人の代理はできない
+      _ <- env.callKey(ak, Method.POST, s"/api/help/projects/$pid/tasks", Some(req(other.id)))
+        .map(x => assertEquals(x._1, Status.BadRequest))
+      _ <- env.help.visibleTasks(pid, u.id, done = true).map(l => assertEquals(l.size, 0))
+      // MCP で、依頼者をメールで指定し、依頼者のグループに共有して起票する
+      ok <- tool(
+        ak,
+        "create_help_request",
+        Json.obj(
+          "projectKey" -> key.asJson,
+          "title" -> "プリンターが動かない".asJson,
+          "requester" -> mail.asJson,
+          "groups" -> List("総務").asJson
+        )
+      )
+      _ = assert(!ok._1 && ok._2.contains("で受け付けました"), ok)
+      tk = ok._2.takeWhile(_ != ' ')
+      t <- env.tasks.coreByKey(tk).map(_.get)
+      _ = assertEquals(t.reporterId, Some(u.id), "起票者は依頼者")
+      _ <- env.get(rt, s"/api/help/tasks/$tk").map(x => assertEquals(x._1, Status.Ok, "依頼者の窓口に見える"))
+      sh <- env.get(rt, s"/api/help/tasks/$tk/shares").map(_._2.as[HelpSharesDto].toOption.get)
+      _ = assertEquals(sh.current.map(c => c.groupId -> c.removable), List(g -> true), "共有は依頼者のもの（依頼者が外せる）")
+      cs <- env.get(at, s"/api/tasks/$tk/comments").map(_._2.noSpaces)
+      _ = assert(cs.contains("代理で起票しました"), cs)
+      // 見つからない依頼者
+      ng <- tool(
+        ak,
+        "create_help_request",
+        Json.obj("projectKey" -> key.asJson, "title" -> "x".asJson, "requester" -> "nobody@example.com".asJson)
+      )
+      _ = assert(ng._1, ng)
+    } yield ()
+  }
+
   withEnv("フォームの並び: 標準の項目とカスタムフィールドを混ぜて並べ、窓口には窓口の項目だけを返す") { env =>
     for {
       a <- env.user("エージェント")

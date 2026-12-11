@@ -52,6 +52,52 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
   private def find(list: Json, k: String, name: String): Option[String] =
     list.asArray.toList.flatten.find(x => s(x, k) == name || s(x, "id") == name).map(x => s(x, "id"))
 
+  /** 窓口（ヘルプデスク）のプロジェクトの ID をキーで引く（参加している窓口だけ）。 */
+  private def helpProjectId(call: Caller, key: String): IO[Either[String, String]] =
+    call(Method.GET, path("api", "help", "projects")).map(_.flatMap(j =>
+      j.asArray.toList.flatten.find(p => s(p, "key").equalsIgnoreCase(key.trim)).map(p => s(p, "projectId"))
+        .toRight(s"窓口「$key」が見つかりません（list_help_projects を参照）")
+    ))
+
+  /** 共有先の名前（「全社 › 営業部」か、いちばん下の「営業部」）を ID にする。 */
+  private def shareIds(list: Json, idKey: String, names: List[String], what: String): Either[String, List[String]] =
+    names.traverse { n =>
+      val xs = list.asArray.toList.flatten
+      xs.find(x => s(x, "name") == n.trim).orElse(xs.find(x => s(x, "name").split(" › ").last == n.trim))
+        .map(x => s(x, idKey)).toRight(s"共有できる${what}に「$n」がありません（get_help_form を参照）")
+    }
+
+  /** 代理の起票の依頼者（ID かメール）を REST API の本文の項目にする。名前は同じ名前の別人がいるので受け付けない。 */
+  private def requesterId(call: Caller, v: String): IO[Either[String, (String, Json)]] =
+    IO.pure(
+      if uuidOpt(v).isDefined then Right("onBehalfOf" -> v.asJson)
+      else if v.contains("@") then Right("onBehalfOfEmail" -> v.asJson)
+      else Left(s"依頼者「$v」はメールか ID で指定してください")
+    )
+
+  /** 窓口のすべてのグループ（名前は「親 › 子」）と、グループに入っている人（代理の起票で共有先の名前を引くため）。 */
+  private def allShareTargets(call: Caller, pid: String): IO[Either[String, (Json, Json)]] =
+    call(Method.GET, path("api", "projects", pid, "helpdesk")).map(_.flatMap(j =>
+      j.hcursor.get[List[RequesterGroupDto]]("groups").left.map(_.getMessage).map(gs =>
+        (
+          Json.fromValues(gs.map(g =>
+            Json.obj("groupId" -> g.id.asJson, "name" -> RequesterGroups.path(gs, g).asJson)
+          )),
+          Json.fromValues(gs.flatMap(_.members).distinctBy(_.id).map(u =>
+            Json.obj("userId" -> u.id.asJson, "name" -> u.name.asJson)
+          ))
+        )
+      )
+    ))
+
+  /** 窓口のフォーム（入力するカスタムフィールド）と、共有できるグループ・人。 */
+  private def helpForm(call: Caller, pid: String): IO[Either[String, (Json, Json, Json)]] =
+    (
+      call(Method.GET, path("api", "help", "projects", pid, "form")),
+      call(Method.GET, path("api", "help", "projects", pid, "share-options")),
+      call(Method.GET, path("api", "help", "projects", pid, "share-user-options"))
+    ).mapN((f, g, u) => (f, g, u).tupled)
+
   /** ユーザーの指定（me・名前・メール・ID）を ID にする。 */
   private def userId(call: Caller, v: String): IO[Either[String, Option[String]]] =
     v.trim match {
@@ -406,6 +452,110 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
         call(Method.GET, u).asText
     },
     Tool(
+      "list_help_projects",
+      "参加している窓口（ヘルプデスクのプロジェクト）の一覧。問い合わせは create_help_request で、ユーザ（問い合わせ）の立場で作る。",
+      schema(Nil),
+      readOnly = true
+    ) {
+      (call, _) =>
+        call(Method.GET, path("api", "help", "projects")).map(_.map(j =>
+          j.asArray.toList.flatten.map(p =>
+            s"- ${s(p, "key")}: ${s(p, "name")}（${p.hcursor.get[String]("role").getOrElse("未参加")}） ${s(p, "description")}"
+          ).mkString("\n")
+        ))
+    },
+    Tool(
+      "get_help_form",
+      "窓口の新しい問い合わせのフォーム（入力するカスタムフィールドと必須か・選択肢）と、共有できるグループ・人。",
+      schema(List("projectKey"), "projectKey" -> str("窓口のキー")),
+      readOnly = true
+    ) {
+      (call, a) =>
+        need(a, "projectKey").withArgs(k =>
+          helpProjectId(call, k).flatMap {
+            case Left(e) => IO.pure(Left(e))
+            case Right(pid) => helpForm(call, pid).map(_.map((f, g, u) =>
+                Json.obj(
+                  "fields" -> Json.fromValues(f.asArray.toList.flatten.map(x =>
+                    Json.obj(
+                      "name" -> s(x, "name").asJson,
+                      "kind" -> s(x, "kind").asJson,
+                      "required" -> x.hcursor.get[Boolean]("required").getOrElse(false).asJson,
+                      "options" -> x.hcursor.downField("options").focus.getOrElse(Json.arr()),
+                      "hint" -> x.hcursor.get[String]("helpHint").getOrElse("").asJson
+                    )
+                  )),
+                  "groups" -> Json.fromValues(g.asArray.toList.flatten.map(x => s(x, "name").asJson)),
+                  "users" -> Json.fromValues(u.asArray.toList.flatten.map(x => s(x, "name").asJson))
+                ).spaces2
+              ))
+          }
+        )
+    },
+    Tool(
+      "create_help_request",
+      "窓口に新しい問い合わせを作る（このキーの持ち主が、ユーザ（問い合わせ）として起票する。担当者は窓口のリーダーになる）。" +
+        "fields はフォームのカスタムフィールドを名前で指定し、groups・users は作成と同時に共有する先（get_help_form を参照）。" +
+        "requester を指定すると、その人の代理で起票する（エージェント専用アカウントだけ。起票者・共有の範囲はその人のものになる）。",
+      schema(
+        List("projectKey", "title"),
+        "projectKey" -> str("窓口のキー"),
+        "title" -> str("件名"),
+        "description" -> str("内容（Markdown）"),
+        "fields" -> obj("カスタムフィールド {名前: 値}"),
+        "groups" -> strs("共有するグループの名前"),
+        "users" -> strs("共有する人の名前（同じグループの人）"),
+        "requester" -> str("代理で起票するときの依頼者（メールか ID）")
+      ),
+      readOnly = false
+    ) {
+      (call, a) =>
+        (need(a, "projectKey"), need(a, "title")).tupled.withArgs((k, title) =>
+          (
+            helpProjectId(call, k),
+            opt(a, "requester").filter(_.nonEmpty).traverse(v => requesterId(call, v))
+          ).tupled.flatMap {
+            case (Left(e), _) => IO.pure(Left(e))
+            case (_, Some(Left(e))) => IO.pure(Left(e))
+            case (Right(pid), behalf) => helpForm(call, pid).flatMap {
+                case Left(e) => IO.pure(Left(e))
+                case Right((form, mine, mineU)) =>
+                  // 代理の起票では、共有の候補は依頼者のもの。名前は窓口のすべてのグループ・人から引き、共有できるかは REST API が確かめる
+                  behalf.fold(IO.pure(Right((mine, mineU)): Either[String, (Json, Json)]))(_ =>
+                    allShareTargets(call, pid)
+                  ).flatMap {
+                    case Left(e) => IO.pure(Left(e))
+                    case Right((gs, us)) =>
+                      val names = (k: String) => a.get[List[String]](k).toOption.getOrElse(Nil)
+                      (
+                        shareIds(gs, "groupId", names("groups"), "グループ"),
+                        shareIds(us, "userId", names("users"), "人"),
+                        a.downField("fields").as[Map[String, Json]].toOption.getOrElse(Map.empty).toList.traverse(
+                          (n, v) =>
+                            find(form, "name", n).toRight(s"窓口のフォームにフィールド「$n」がありません（get_help_form を参照）")
+                              .map(_ -> v)
+                        )
+                      ).tupled match {
+                        case Left(e) => IO.pure(Left(e))
+                        case Right((g, u, fs)) =>
+                          val body = Json.fromFields(List(
+                            Some("title" -> title.asJson),
+                            opt(a, "description").filter(_.nonEmpty).map("description" -> _.asJson),
+                            Option(g).filter(_.nonEmpty).map("groupIds" -> _.asJson),
+                            Option(u).filter(_.nonEmpty).map("userIds" -> _.asJson),
+                            Option(fs).filter(_.nonEmpty).map(x => "fields" -> Json.fromFields(x)),
+                            behalf.flatMap(_.toOption)
+                          ).flatten)
+                          call(Method.POST, path("api", "help", "projects", pid, "tasks"), Some(body)).map(_.map(t =>
+                            s"${s(t, "key")} で受け付けました: $base/help/t/${s(t, "key")}"
+                          ))
+                      }
+                  }
+              }
+          }
+        )
+    },
+    Tool(
       "list_api_endpoints",
       "REST API の一覧。専用のツールがない操作（スプリントの開始・設定の変更など）は call_api で行える。",
       schema(Nil),
@@ -465,6 +615,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
     def instructions(s: AuthSession) =
       "skea（チームのタスク管理）のプロジェクト・タスク・スプリント・コメント・作業時間を読み書きするツールです。" +
         "タスクは search_tasks（絞り込み構文が使える）で探し、get_task で詳細を読みます。タスクIDは SKEA-12 の形です。" +
+        "窓口（ヘルプデスク）への問い合わせは、list_help_projects で窓口を探し、create_help_request で作ります。" +
         "専用のツールがない操作は list_api_endpoints で REST API を調べ、call_api で行えます。権限はこの APIキーの持ち主と同じです。"
   }
 }

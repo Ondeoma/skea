@@ -1410,9 +1410,15 @@ object HelpSearch {
   )
 }
 
-/** 問い合わせ. groupIds・userIds は作成と同時に共有するグループと人（共有できるものは HelpSharesDto を参照）. */
+/**
+ * 問い合わせ. groupIds・userIds は作成と同時に共有するグループと人（共有できるものは HelpSharesDto を参照）.
+ * onBehalfOf（ID）か onBehalfOfEmail（メール）は代理の起票の依頼者（窓口のエージェントであるエージェント専用アカウントだけが指定できる.
+ * 共有の範囲は依頼者のもの）.
+ */
 final case class HelpRequestReq(title: String,
                                 description: Option[Json],
                                 groupIds: Option[List[UUID]] = None,
                                 userIds: Option[List[UUID]] = None,
-                                fields: Option[Map[String, Json]] = None) derives Encoder.AsObject, Decoder
+                                fields: Option[Map[String, Json]] = None,
+                                onBehalfOf: Option[UUID] = None,
+                                onBehalfOfEmail: Option[String] = None) derives Encoder.AsObject, Decoder

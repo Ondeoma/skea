@@ -138,6 +138,9 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case HelpdeskSettingsNotFound extends ErrorCode("SKEA-4020", 404, "ヘルプデスクの設定が見つかりません")
   case HelpPendingTooMany extends ErrorCode("SKEA-4021", 400, "送信していないファイルが多すぎます。問い合わせを送信するか、しばらくたってから貼り付けてください")
   case HelpShareUserNotMate extends ErrorCode("SKEA-4022", 403, "個人で共有できるのは、自分と同じグループの人だけです")
+  case HelpOnBehalfNotAllowed
+    extends ErrorCode("SKEA-4023", 403, "代理で起票できるのは、窓口のエージェントであるエージェント専用アカウントだけです")
+  case HelpOnBehalfNotMember extends ErrorCode("SKEA-4024", 400, "代理の起票の依頼者は、この窓口のメンバーである必要があります")
   case HelpGroupNameTooLong extends ErrorCode("SKEA-4019", 400, "グループの名前を 100 文字までで入力してください")
   case LinkServiceNotConfigured extends ErrorCode("SKEA-5001", 404, "… との連携は設定されていません")
   case LinkTitlesTooMany extends ErrorCode("SKEA-5002", 400, "ids は100件までです")

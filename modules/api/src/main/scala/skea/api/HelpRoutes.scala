@@ -417,54 +417,96 @@ final class HelpRoutes(help: HelpStore,
     withHelpProject(req, pid)((s, _, _) => shareUserOptions(s, pid).flatMap(Ok(_)))
 
   private def postHelpProjectTasks(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withHelpProject(req, pid)((s, _, _) =>
-      body[HelpRequestReq](req) { r =>
-        val op = Op(s)
-        val groups = r.groupIds.getOrElse(Nil).distinct
-        val users = r.userIds.getOrElse(Nil).distinct
-        // 共有先とフォームの入力を先に確かめる（だめなら作らない）
-        (shareables(s, pid), formFields(pid)).tupled.flatMap {
-          case ((_, os, mates), form) =>
-            (if !groups.forall(g => os.exists(_.id == g)) then Left(notSameDomain)
-             else if !users.forall(u => mates.exists(_.id == u)) then Left(AppError(ErrorCode.HelpShareUserNotMate))
-             else formInput(form, r.fields.getOrElse(Map.empty))) match {
+    withHelpProject(req, pid)((caller, _, role) =>
+      body[HelpRequestReq](req)(r =>
+        r.onBehalfOf.fold(r.onBehalfOfEmail.filter(_.trim.nonEmpty).traverse(e =>
+          sessions.userIdByEmail(e).map(_.toRight(AppError(ErrorCode.HelpOnBehalfNotMember)))
+        ).map(_.sequence))(id => IO.pure(Right(Some(id)))).flatMap {
+          case Left(f) => IO.pure(Left(f))
+          case Right(by) => reporter(caller, role, pid, by)
+        }.flatMap {
+          case Left(f) => fail(f)
+          case Right(s) => createRequest(s, caller, pid, r)
+        }
+      )
+    )
+
+  /**
+   * 起票する人: ふつうは本人。onBehalfOf は、窓口のエージェントであるエージェント専用アカウント（skakapo など）だけが、
+   * 窓口のメンバーを依頼者に指定できる（代理の起票）。
+   */
+  private def reporter(s: AuthSession, role: Role, pid: UUID, onBehalfOf: Option[UUID]): Res[AuthSession] =
+    onBehalfOf.filterNot(_ == s.user.id) match {
+      case None => IO.pure(Right(s))
+      case Some(_) if !AgentAccounts.isAgent(s.user.sub) || !role.isAgent =>
+        IO.pure(Left(AppError(ErrorCode.HelpOnBehalfNotAllowed)))
+      case Some(uid) => sessions.onBehalfOf(s, uid).flatMap {
+          case None => IO.pure(Left(AppError(ErrorCode.HelpOnBehalfNotMember)))
+          case Some(rs) =>
+            access.project(rs, pid, Role.Requester).map(_.left.map(_ => AppError(ErrorCode.HelpOnBehalfNotMember)).map(
+              _ => rs
+            ))
+        }
+    }
+
+  /** 問い合わせを作る（s は起票する人。代理の起票なら、caller が代理で起票したことを社内メモに残す）。 */
+  private def createRequest(s: AuthSession, caller: AuthSession, pid: UUID, r: HelpRequestReq): IO[Response[IO]] = {
+    val op = Op(s)
+    val groups = r.groupIds.getOrElse(Nil).distinct
+    val users = r.userIds.getOrElse(Nil).distinct
+    // 共有先とフォームの入力を先に確かめる（だめなら作らない）
+    (shareables(s, pid), formFields(pid)).tupled.flatMap {
+      case ((_, os, mates), form) =>
+        (if !groups.forall(g => os.exists(_.id == g)) then Left(notSameDomain)
+         else if !users.forall(u => mates.exists(_.id == u)) then Left(AppError(ErrorCode.HelpShareUserNotMate))
+         else formInput(form, r.fields.getOrElse(Map.empty))) match {
+          case Left(f) => fail(f)
+          case Right(values) =>
+            Telemetry.span("helpdesk.request.create", "project.id" -> pid.toString) {
+              // 説明は Tiptap の文書か、文字列（Markdown）。貼った画像（一時置き場）は添付の URL にする
+              val desc0 = r.description.map(d => d.asString.fold(d)(RichText.fromMarkdown))
+              (help.pendingIds(pendingRefs(desc0), s.user.id, pid), leadAssignee(pid)).tupled.flatMap {
+                (pend, lead) =>
+                  val desc = desc0.map(toAttachmentUrls(_, pend))
+                  svc.create(
+                    op,
+                    pid,
+                    CreateTaskReq(r.title.trim.take(300), desc, assigneeId = lead, fields = values),
+                    need = Role.Requester
+                  )
+                    .flatTap(_.traverse_(t =>
+                      IO.whenA(pend.nonEmpty)(help.attachPending(pend, s.user.id, t.id).void)
+                    ))
+              }
+            }.flatMap {
               case Left(f) => fail(f)
-              case Right(values) =>
-                Telemetry.span("helpdesk.request.create", "project.id" -> pid.toString) {
-                  // 説明は Tiptap の文書か、文字列（Markdown）。貼った画像（一時置き場）は添付の URL にする
-                  val desc0 = r.description.map(d => d.asString.fold(d)(RichText.fromMarkdown))
-                  (help.pendingIds(pendingRefs(desc0), s.user.id, pid), leadAssignee(pid)).tupled.flatMap {
-                    (pend, lead) =>
-                      val desc = desc0.map(toAttachmentUrls(_, pend))
-                      svc.create(
-                        op,
-                        pid,
-                        CreateTaskReq(r.title.trim.take(300), desc, assigneeId = lead, fields = values),
-                        need = Role.Requester
-                      )
-                        .flatTap(_.traverse_(t =>
-                          IO.whenA(pend.nonEmpty)(help.attachPending(pend, s.user.id, t.id).void)
-                        ))
-                  }
-                }.flatMap {
-                  case Left(f) => fail(f)
-                  case Right(t) =>
-                    val share = if groups.isEmpty && users.isEmpty then IO.pure(Right(()))
-                    else
-                      tasks.core(t.id).flatMap(_.fold(IO.pure(Right(()): Either[AppError, Unit]))(c =>
-                        requesterShare(s, c, groups, Some(users))
-                      ))
-                    share *> notifyAgents(op, t) *> Metrics.count(
-                      "skea.helpdesk.requests.created",
-                      "via" -> op.via,
-                      "shared" -> (groups.nonEmpty || users.nonEmpty).toString
-                    ) *>
-                      help.task(t.id, s.user.id).flatMap(_.fold(err(ErrorCode.TaskNotFound))(Created(_)))
-                }
+              case Right(t) =>
+                val share = if groups.isEmpty && users.isEmpty then IO.pure(Right(()))
+                else
+                  tasks.core(t.id).flatMap(_.fold(IO.pure(Right(()): Either[AppError, Unit]))(c =>
+                    requesterShare(s, c, groups, Some(users))
+                  ))
+                val behalf = IO.whenA(caller.user.id != s.user.id)(
+                  tasks.core(t.id).flatMap(_.traverse_(c =>
+                    svc.addComment(
+                      Op(caller),
+                      c,
+                      s"${caller.user.name} が ${s.user.name} さんの代理で起票しました。".asJson,
+                      internal = true
+                    )
+                  ))
+                )
+                share *> behalf *> notifyAgents(op, t) *> Metrics.count(
+                  "skea.helpdesk.requests.created",
+                  "via" -> op.via,
+                  "shared" -> (groups.nonEmpty || users.nonEmpty).toString,
+                  "on_behalf" -> (caller.user.id != s.user.id).toString
+                ) *>
+                  help.task(t.id, s.user.id).flatMap(_.fold(err(ErrorCode.TaskNotFound))(Created(_)))
             }
         }
-      }
-    )
+    }
+  }
 
   /** 窓口の問い合わせの担当者（問い合わせる側は選べない）: プロジェクトのリーダー. 担当者にできない人（無効・プロジェクトを外れた）なら空. */
   private def leadAssignee(pid: UUID): IO[Option[UUID]] =

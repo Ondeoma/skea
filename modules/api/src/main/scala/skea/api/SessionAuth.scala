@@ -42,6 +42,18 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
         }
     }
 
+  /**
+   * 代理の操作のための、ほかの利用者のセッション（無効な人は不可）。経路（APIキーとそのスコープ・プロジェクトの制限）は元のまま引き継ぎ、
+   * システム管理者の権限は持たせない。
+   */
+  /** 代理の操作の相手をメールで引く（無効な人は除く）。 */
+  def userIdByEmail(addr: String): IO[Option[java.util.UUID]] = users.idByEmail(addr)
+
+  def onBehalfOf(s: AuthSession, userId: java.util.UUID): IO[Option[AuthSession]] =
+    users.withGroups(userId).map(_.filterNot(_._1.disabled).map((u, gs) =>
+      AuthSession(u, gs, isAdmin = false, via = s.via)
+    ))
+
   def publicUrl: String = cfg.publicUrl
   def devLogin: Boolean = cfg.devLogin
 
