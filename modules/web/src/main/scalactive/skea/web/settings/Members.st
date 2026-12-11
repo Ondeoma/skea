@@ -78,10 +78,12 @@ def roleOpts: List[Opt] =
     </div>
     <h3>グループの権限</h3>
     <p class="muted small">IdP のグループ（ID トークンの groups）に入っている人にまとめて権限を付けます。</p>
-    <div v-for="g in s.groups" :key="g.groupId" class="row">
-      <b>{{ g.groupName }}</b><span>{{ Roles.label(g.role) }}</span><button v-if="Store.isProjectAdmin" class="ghost small" @click="removeGroup(s, g)">外す</button>
+    <div v-if="s.groups.mapC(_.nonEmpty)" class="groups">
+      <div v-for="g in s.groups" :key="g.groupId" class="row">
+        <b>{{ g.groupName }}</b><span>{{ Roles.label(g.role) }}</span><button v-if="Store.isProjectAdmin" class="ghost small" @click="removeGroup(s, g)">外す</button>
+      </div>
     </div>
-    <form v-if="Store.isProjectAdmin" class="row" @submit.prevent="addGroup(s)">
+    <form v-if="Store.isProjectAdmin" class="row group-add" @submit.prevent="addGroup(s)">
       <input type="text" v-model="s.group" placeholder="グループ名">
       <Combo :bind="Some(s.groupRole)" :options="roleOpts" />
       <button type="submit">追加</button>
@@ -92,4 +94,6 @@ def roleOpts: List[Opt] =
 <style scoped>
 .cands { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
 .table-wrap { margin: 1rem 0; }
+.groups { display: flex; flex-direction: column; gap: .5rem; margin: .8rem 0 1.2rem; }
+.group-add { margin-top: .8rem; }
 </style>

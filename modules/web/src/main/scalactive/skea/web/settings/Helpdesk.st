@@ -99,7 +99,8 @@ def editParentOpts(s: State, g: RequesterGroupDto) = groups(s).mapC { gs =>
   HelpGroups.options(gs.filterNot(x => ng(x.id)))
 }
 def memberOpts(s: State, g: RequesterGroupDto) = s.data.mapC(d => Opts.users(d.toList.flatMap(_.requesters).filterNot(u => g.members.exists(_.id == u.id))))
-def indent(depth: Int): String = s"padding-left:${depth * 1.4}rem"
+/** 階層の字下げ（最上位も左の線から .8rem 空ける）. */
+def indent(depth: Int): String = s"padding-left:${0.8 + depth * 1.4}rem"
 def portalUrl: String = s"${dom.window.location.origin}/help/${Store.meta.v.map(_.project.key).getOrElse("")}"
 def requesters(s: State) = s.data.mapC(_.toList.flatMap(_.requesters))
 def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
