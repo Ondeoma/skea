@@ -35,24 +35,33 @@ def loadShares(s: State, props: Props): Unit =
   Api.get[HelpSharesDto](s"/api/help/tasks/${Api.enc(props.taskKey)}/shares").foreach(x => s.shares := Some(x))
 
 /** 自分の共有をこの一覧にする（エージェントが共有したものは残る）. */
-def saveShares(s: State, props: Props, ids: List[java.util.UUID], msg: String): Unit =
-  Toasts.report(Api.put[HelpSharesDto](s"/api/help/tasks/${Api.enc(props.taskKey)}/shares", HelpSharesReq(ids).asJson)) { x =>
+def saveShares(s: State, props: Props, ids: List[java.util.UUID], msg: String, userIds: Option[List[java.util.UUID]] = None): Unit =
+  Toasts.report(Api.put[HelpSharesDto](s"/api/help/tasks/${Api.enc(props.taskKey)}/shares", HelpSharesReq(ids, userIds).asJson)) { x =>
     s.shares := Some(x)
     Toasts.show(msg)
     load(s, props)
   }
 
 def mineIds(s: State): List[java.util.UUID] = s.shares.v.toList.flatMap(_.current.filter(_.removable).map(_.groupId))
+def mineUserIds(s: State): List[java.util.UUID] = s.shares.v.toList.flatMap(_.users.filter(_.removable).map(_.userId))
 
-def addShare(s: State, props: Props, v: String): Unit = if (v.nonEmpty)
-  saveShares(s, props, (mineIds(s) :+ java.util.UUID.fromString(v)).distinct, "共有しました（グループの人に通知し、ウォッチャーにも登録しました）")
+/** 共有先を足す（"g:" はグループ、"u:" は人）. */
+def addShare(s: State, props: Props, v: String): Unit = {
+  val msg = "共有しました（相手に通知し、ウォッチャーにも登録しました）"
+  if (v.startsWith("g:")) saveShares(s, props, (mineIds(s) :+ java.util.UUID.fromString(v.drop(2))).distinct, msg)
+  else if (v.startsWith("u:")) saveShares(s, props, mineIds(s), msg, Some((mineUserIds(s) :+ java.util.UUID.fromString(v.drop(2))).distinct))
+}
 
 def removeShare(s: State, props: Props, id: java.util.UUID): Unit =
   saveShares(s, props, mineIds(s).filterNot(_ == id), "共有をやめました")
 
-def shareOpts(s: State) = s.shares.mapC(_.toList.flatMap(_.options).map(o => Opt(o.groupId.toString, o.name, icon = "👥")))
+def removeShareUser(s: State, props: Props, id: java.util.UUID): Unit =
+  saveShares(s, props, mineIds(s), "共有をやめました", Some(mineUserIds(s).filterNot(_ == id)))
+
+def shareOpts(s: State) = s.shares.mapC(_.toList.flatMap(x =>
+  x.options.map(o => Opt("g:" + o.groupId, o.name, icon = "👥")) ++ x.userOptions.map(u => Opt("u:" + u.userId, u.name, icon = "👤"))))
 def canShare(s: State) = s.shares.mapC(_.exists(_.canShare))
-def showShares(s: State) = s.shares.mapC(_.exists(x => x.canShare || x.current.nonEmpty))
+def showShares(s: State) = s.shares.mapC(_.exists(x => x.canShare || x.current.nonEmpty || x.users.nonEmpty))
 
 def mounted(s: State, props: Props): Unit = {
   load(s, props)
@@ -114,13 +123,15 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
       </section>
 
       <section v-if="showShares(s)" class="card shares">
-        <div class="row"><b>共有</b><span class="muted small grow">共有したグループの人もこの問い合わせを見られ、更新の通知が届きます</span></div>
+        <div class="row"><b>共有</b><span class="muted small grow">共有したグループや人もこの問い合わせを見られ、更新の通知が届きます</span></div>
         <div class="chips">
           <span v-for="c in s.shares.mapC(_.toList.flatMap(_.current))" :key="c.groupId" class="chip">👥 {{ c.name }}
             <button v-if="c.removable" class="ghost small x" @click="removeShare(s, props, c.groupId)" title="共有をやめる">×</button></span>
-          <span v-if="s.shares.mapC(_.exists(_.current.isEmpty))" class="muted small">まだ共有していません</span>
+          <span v-for="u in s.shares.mapC(_.toList.flatMap(_.users))" :key="u.userId" class="chip">👤 {{ u.name }}
+            <button v-if="u.removable" class="ghost small x" @click="removeShareUser(s, props, u.userId)" title="共有をやめる">×</button></span>
+          <span v-if="s.shares.mapC(_.exists(x => x.current.isEmpty && x.users.isEmpty))" class="muted small">まだ共有していません</span>
         </div>
-        <Combo v-if="canShare(s)" :live="Some(shareOpts(s))" :small="true" :keep="false" placeholder="＋ 同じドメインのグループに共有"
+        <Combo v-if="canShare(s)" :live="Some(shareOpts(s))" :small="true" :keep="false" placeholder="＋ グループや同じグループの人に共有"
           :onChange="v => addShare(s, props, v)" />
       </section>
 

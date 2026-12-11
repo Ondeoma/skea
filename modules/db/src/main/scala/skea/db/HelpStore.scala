@@ -410,6 +410,11 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       UUID
     ].to[List].map(_.toSet)
 
+  /** 個人の共有と、共有した人（窓口で"ユーザ"が自分の共有だけを外せるようにする）。 */
+  def userShares(taskId: UUID): IO[List[(UserBrief, Option[UUID])]] =
+    tx(sql"""select u.id, u.name, u.avatar_url, s.created_by from task_share s join app_user u on u.id = s.user_id
+             where s.task_id = $taskId order by u.name""".query[(UserBrief, Option[UUID])].to[List])
+
   /** グループの共有と、共有した人（窓口で"ユーザ"が自分の共有だけを外せるようにする）。 */
   def groupShares(taskId: UUID): IO[List[(UUID, Option[UUID])]] =
     tx(sql"select group_id, created_by from task_share where task_id = $taskId and group_id is not null".query[(

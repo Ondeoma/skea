@@ -49,6 +49,8 @@ final class HelpRoutes(help: HelpStore,
     case req @ GET -> Root / "api" / "help" / "uploads" / UuidVar(id) => getHelpUpload(req, id)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "share-options" =>
       getHelpProjectShareOptions(req, pid)
+    case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "share-user-options" =>
+      getHelpProjectShareUserOptions(req, pid)
     case req @ POST -> Root / "api" / "help" / "projects" / UuidVar(pid) / "tasks" => postHelpProjectTasks(req, pid)
     case req @ GET -> Root / "api" / "help" / "tasks" / id => getHelpTask(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "comments" => postHelpTaskComments(req, id)
@@ -280,34 +282,56 @@ final class HelpRoutes(help: HelpStore,
    * 窓口での共有先: 今の共有（自分が共有したものは外せる）と、共有できるグループ（自分のメールアドレスと同じドメインのもの）。
    * 共有できるのは、自分が問い合わせたタスクだけ。
    */
-  private def helpShares(s: AuthSession, t: TaskCore): IO[HelpSharesDto] =
-    (help.groups(t.projectId), help.groupShares(t.id)).tupled.map {
-      (gs, cur) =>
-        {
-          val mine = t.reporterId.contains(s.user.id)
-          val allowed = if mine then RequesterGroups.shareable(gs, s.user.email) else Nil
-          val curIds = cur.map(_._1).toSet
-          HelpSharesDto(
-            cur.flatMap((gid, by) =>
-              gs.find(_.id == gid).map(g =>
-                HelpShareItemDto(gid, RequesterGroups.path(gs, g), mine && by.contains(s.user.id))
-              )
-            ),
-            allowed.filterNot(g => curIds(g.id)).map(g =>
-              HelpShareItemDto(g.id, RequesterGroups.path(gs, g), removable = true)
+  private def helpShares(s: AuthSession, t: TaskCore): IO[HelpSharesDto] = {
+    val mine = t.reporterId.contains(s.user.id)
+    (shareables(s, t.projectId), help.groupShares(t.id), help.userShares(t.id)).tupled.map {
+      case ((gs, groups, mates), cur, curU) => {
+        val (allowed, allowedU) = if mine then (groups, mates) else (Nil, Nil)
+        val curIds = cur.map(_._1).toSet
+        val curUIds = curU.map(_._1.id).toSet
+        HelpSharesDto(
+          cur.flatMap((gid, by) =>
+            gs.find(_.id == gid).map(g =>
+              HelpShareItemDto(gid, RequesterGroups.path(gs, g), mine && by.contains(s.user.id))
             )
-              .sortBy(_.name),
-            mine && allowed.nonEmpty
+          ),
+          allowed.filterNot(g => curIds(g.id)).map(g =>
+            HelpShareItemDto(g.id, RequesterGroups.path(gs, g), removable = true)
           )
-        }
+            .sortBy(_.name),
+          mine && (allowed.nonEmpty || allowedU.nonEmpty),
+          curU.map((u, by) => HelpShareUserDto(u.id, u.name, mine && by.contains(s.user.id))),
+          allowedU.filterNot(u => curUIds(u.id)).map(u => HelpShareUserDto(u.id, u.name, removable = true))
+        )
+      }
+    }
+  }
+
+  /**
+   * "ユーザ"が共有できるもの: グループ（自分のメールアドレスと同じドメインのものと、自分が入っているもの）と、
+   * 人（自分が入っているグループのほかのメンバーで、このプロジェクトの"ユーザ"）。プロジェクトの全グループも返す。
+   */
+  private def shareables(s: AuthSession,
+                         projectId: UUID): IO[(List[RequesterGroupDto], List[RequesterGroupDto], List[UserBrief])] =
+    (help.groups(projectId), projects.members(projectId)).mapN { (gs, ms) =>
+      val mine = gs.filter(_.members.exists(_.id == s.user.id))
+      val requesters = ms.filter(_.role == Roles.Requester).map(_.user.id).toSet
+      (
+        gs,
+        (RequesterGroups.shareable(gs, s.user.email) ++ mine).distinctBy(_.id),
+        mine.flatMap(_.members).distinctBy(_.id).filter(u => u.id != s.user.id && requesters(u.id)).sortBy(_.name)
+      )
     }
 
   /** このメールアドレスの"ユーザ"が共有できるグループ（id と階層の名前）。 */
   private def shareOptions(s: AuthSession, projectId: UUID): IO[List[HelpShareItemDto]] =
-    help.groups(projectId).map(gs =>
-      RequesterGroups.shareable(gs, s.user.email)
-        .map(g => HelpShareItemDto(g.id, RequesterGroups.path(gs, g), removable = true)).sortBy(_.name)
+    shareables(s, projectId).map((gs, groups, _) =>
+      groups.map(g => HelpShareItemDto(g.id, RequesterGroups.path(gs, g), removable = true)).sortBy(_.name)
     )
+
+  /** 個人で共有できる人（自分が入っているグループのほかのメンバー）。 */
+  private def shareUserOptions(s: AuthSession, projectId: UUID): IO[List[HelpShareUserDto]] =
+    shareables(s, projectId).map(_._3.map(u => HelpShareUserDto(u.id, u.name, removable = true)))
 
   /** 窓口のフォームに出す項目（カスタムフィールドのうち helpForm のもの）。 */
   private def formFields(projectId: UUID): IO[List[CustomFieldDto]] =
@@ -344,57 +368,66 @@ final class HelpRoutes(help: HelpStore,
   private val notSameDomain = AppError(ErrorCode.HelpShareDomainMismatch)
 
   /**
-   * "ユーザ"が自分の問い合わせの共有先を want（自分が共有したいグループの全体）にする。
-   * ほかの人（エージェント）が共有したものはそのまま残し、外せるのは自分が共有したものだけ。共有したグループの人はウォッチャーにも登録し、通知する。
+   * "ユーザ"が自分の問い合わせの共有先を want（自分が共有したいグループの全体）と wantU（個人の全体. None なら変えない）にする。
+   * ほかの人（エージェント）が共有したものはそのまま残し、外せるのは自分が共有したものだけ。共有した人はウォッチャーにも登録し、通知する。
    */
-  private def requesterShare(s: AuthSession, t: TaskCore, want0: List[UUID]): Res[Unit] =
+  private def requesterShare(s: AuthSession, t: TaskCore, want0: List[UUID], wantU0: Option[List[UUID]]): Res[Unit] =
     if !t.reporterId.contains(s.user.id) then IO.pure(Left(AppError(ErrorCode.HelpShareNotOwner)))
     else
-      (help.groups(t.projectId), help.groupShares(t.id), help.shares(t.id, t.projectId)).tupled.flatMap {
-        (gs, cur, all) =>
-          {
-            val allowed = RequesterGroups.shareable(gs, s.user.email).map(_.id).toSet
-            val want = want0.distinct
-            val kept = cur.filter((gid, by) => !by.contains(s.user.id) || want.contains(gid)).map(_._1)
-            val adding = want.filterNot(kept.contains)
-            if adding.exists(g => !allowed(g)) then IO.pure(Left(notSameDomain))
-            else {
-              val op = Op(s)
-              Telemetry.span("helpdesk.share", "task.id" -> t.id.toString, "by" -> "requester")(
-                help.setShares(t.id, t.projectId, (kept ++ adding).distinct, all.users.map(_.id), s.user.id)
-              ).flatMap {
-                case Left(f) => IO.pure(Left(f))
-                case Right(added) =>
-                  (hub.touched(op, t, "shares") *> Metrics.count("skea.helpdesk.shares", "by" -> "requester") *>
-                    notifier.send(
-                      NotificationKind.Shared,
-                      added,
-                      Some(op.userId),
-                      t.projectId,
-                      Some(t.id),
-                      None,
-                      s"${t.key} が共有されました",
-                      t.title,
-                      s"/tasks/${t.key}"
-                    )).as(Right(()))
-              }
+      (shareables(s, t.projectId), help.groupShares(t.id), help.userShares(t.id)).tupled.flatMap {
+        case ((_, groups, mates), cur, curU) => {
+          def merge(cur: List[(UUID, Option[UUID])], want: List[UUID]) = {
+            val kept = cur.filter((id, by) => !by.contains(s.user.id) || want.contains(id)).map(_._1)
+            (kept, want.filterNot(kept.contains))
+          }
+          val (kept, adding) = merge(cur, want0.distinct)
+          val curUIds = curU.map((u, by) => (u.id, by))
+          val (keptU, addingU) = wantU0.fold((curUIds.map(_._1), Nil))(w => merge(curUIds, w.distinct))
+          if adding.exists(g => !groups.exists(_.id == g)) then IO.pure(Left(notSameDomain))
+          else if addingU.exists(u => !mates.exists(_.id == u)) then
+            IO.pure(Left(AppError(ErrorCode.HelpShareUserNotMate)))
+          else {
+            val op = Op(s)
+            Telemetry.span("helpdesk.share", "task.id" -> t.id.toString, "by" -> "requester")(
+              help.setShares(t.id, t.projectId, (kept ++ adding).distinct, (keptU ++ addingU).distinct, s.user.id)
+            ).flatMap {
+              case Left(f) => IO.pure(Left(f))
+              case Right(added) =>
+                (hub.touched(op, t, "shares") *> Metrics.count("skea.helpdesk.shares", "by" -> "requester") *>
+                  notifier.send(
+                    NotificationKind.Shared,
+                    added,
+                    Some(op.userId),
+                    t.projectId,
+                    Some(t.id),
+                    None,
+                    s"${t.key} が共有されました",
+                    t.title,
+                    s"/tasks/${t.key}"
+                  )).as(Right(()))
             }
           }
+        }
       }
 
   private def getHelpProjectShareOptions(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withHelpProject(req, pid)((s, _, _) => shareOptions(s, pid).flatMap(Ok(_)))
+
+  private def getHelpProjectShareUserOptions(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withHelpProject(req, pid)((s, _, _) => shareUserOptions(s, pid).flatMap(Ok(_)))
 
   private def postHelpProjectTasks(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withHelpProject(req, pid)((s, _, _) =>
       body[HelpRequestReq](req) { r =>
         val op = Op(s)
         val groups = r.groupIds.getOrElse(Nil).distinct
+        val users = r.userIds.getOrElse(Nil).distinct
         // 共有先とフォームの入力を先に確かめる（だめなら作らない）
-        (shareOptions(s, pid), formFields(pid)).tupled.flatMap {
-          (os, form) =>
-            (if groups.forall(g => os.exists(_.groupId == g)) then formInput(form, r.fields.getOrElse(Map.empty))
-             else Left(notSameDomain)) match {
+        (shareables(s, pid), formFields(pid)).tupled.flatMap {
+          case ((_, os, mates), form) =>
+            (if !groups.forall(g => os.exists(_.id == g)) then Left(notSameDomain)
+             else if !users.forall(u => mates.exists(_.id == u)) then Left(AppError(ErrorCode.HelpShareUserNotMate))
+             else formInput(form, r.fields.getOrElse(Map.empty))) match {
               case Left(f) => fail(f)
               case Right(values) =>
                 Telemetry.span("helpdesk.request.create", "project.id" -> pid.toString) {
@@ -416,15 +449,15 @@ final class HelpRoutes(help: HelpStore,
                 }.flatMap {
                   case Left(f) => fail(f)
                   case Right(t) =>
-                    val share = if groups.isEmpty then IO.pure(Right(()))
+                    val share = if groups.isEmpty && users.isEmpty then IO.pure(Right(()))
                     else
                       tasks.core(t.id).flatMap(_.fold(IO.pure(Right(()): Either[AppError, Unit]))(c =>
-                        requesterShare(s, c, groups)
+                        requesterShare(s, c, groups, Some(users))
                       ))
                     share *> notifyAgents(op, t) *> Metrics.count(
                       "skea.helpdesk.requests.created",
                       "via" -> op.via,
-                      "shared" -> groups.nonEmpty.toString
+                      "shared" -> (groups.nonEmpty || users.nonEmpty).toString
                     ) *>
                       help.task(t.id, s.user.id).flatMap(_.fold(err(ErrorCode.TaskNotFound))(Created(_)))
                 }
@@ -482,7 +515,7 @@ final class HelpRoutes(help: HelpStore,
   private def putHelpTaskShares(req: Request[IO], id: String): IO[Response[IO]] =
     withHelpTask(req, id)((s, t, _) =>
       body[HelpSharesReq](req)(r =>
-        respond(requesterShare(s, t, r.groupIds))(_ => helpShares(s, t).flatMap(Ok(_)))
+        respond(requesterShare(s, t, r.groupIds, r.userIds))(_ => helpShares(s, t).flatMap(Ok(_)))
       )
     )
 

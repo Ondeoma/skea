@@ -1320,10 +1320,24 @@ final case class TaskSharesReq(groupIds: List[UUID],
 /** 窓口: 問い合わせの共有先（グループ）. removable は自分が共有したもの（外せる）. */
 final case class HelpShareItemDto(groupId: UUID, name: String, removable: Boolean) derives Encoder.AsObject, Decoder
 
-/** 窓口: 共有先と、自分が共有できるグループ（自分のメールアドレスと同じドメインのもの. canShare は自分の問い合わせのときだけ）. */
-final case class HelpSharesDto(current: List[HelpShareItemDto], options: List[HelpShareItemDto], canShare: Boolean)
+/** 窓口: 問い合わせの共有先（個人）. removable は自分が共有したもの（外せる）. */
+final case class HelpShareUserDto(userId: UUID, name: String, removable: Boolean) derives Encoder.AsObject, Decoder
+
+/**
+ * 窓口: 共有先と、自分が共有できるもの（canShare は自分の問い合わせのときだけ）.
+ * 共有できるグループは、自分のメールアドレスと同じドメインのものと、自分が入っているもの.
+ * 共有できる人は、自分が入っているグループのほかのメンバー.
+ */
+final case class HelpSharesDto(current: List[HelpShareItemDto],
+                               options: List[HelpShareItemDto],
+                               canShare: Boolean,
+                               users: List[HelpShareUserDto],
+                               userOptions: List[HelpShareUserDto])
   derives Encoder.AsObject, Decoder
-final case class HelpSharesReq(groupIds: List[UUID]) derives Encoder.AsObject, Decoder
+
+/** 自分が共有した先を置き換える. userIds を省くと、個人の共有は変えない. */
+final case class HelpSharesReq(groupIds: List[UUID], userIds: Option[List[UUID]] = None) derives Encoder.AsObject,
+    Decoder
 
 /** 窓口（/help/KEY）の案内. ログインしていなくても、ゲスト登録を許可していれば名前と説明を返す. role はログインしていて参加済みなら入る. */
 final case class HelpPortalDto(projectId: UUID,
@@ -1391,4 +1405,5 @@ object HelpSearch {
 final case class HelpRequestReq(title: String,
                                 description: Option[Json],
                                 groupIds: Option[List[UUID]] = None,
+                                userIds: Option[List[UUID]] = None,
                                 fields: Option[Map[String, Json]] = None) derives Encoder.AsObject, Decoder

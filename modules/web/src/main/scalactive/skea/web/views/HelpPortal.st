@@ -20,6 +20,8 @@ case class State(portal: RV[Option[HelpPortalDto]] = RV(None),
                  act: ActionState,
                  shareOpts: RV[List[HelpShareItemDto]] = RV(Nil),
                  shareSel: RV[List[java.util.UUID]] = RV(Nil),
+                 shareUserOpts: RV[List[HelpShareUserDto]] = RV(Nil),
+                 shareUserSel: RV[List[java.util.UUID]] = RV(Nil),
                  form: RV[List[CustomFieldDto]] = RV(Nil),
                  layout: RV[List[String]] = RV(FormLayout.helpStandard),
                  // フォームの項目の値. 画面の描き直しのきっかけにしない（入力のたびに入力欄が作り直されてフォーカスが外れるため）.
@@ -69,11 +71,12 @@ def join(s: State, props: Props): Unit =
 def submit(s: State): Unit = (s.portal.v, s.editor.v) match {
   case (Some(p), Some(ed)) if s.title.v.trim.nonEmpty && !s.act.busy.v =>
     val desc = if (ed.isEmpty()) None else Some(Editor.fromJs(ed.getJSON()))
-    s.act.run(Api.createRequest(p.projectId, HelpRequestReq(s.title.v.trim, desc, Option(s.shareSel.v).filter(_.nonEmpty), Option(s.values.toMap).filter(_.nonEmpty)))).onComplete {
+    s.act.run(Api.createRequest(p.projectId, HelpRequestReq(s.title.v.trim, desc, groupIds = Option(s.shareSel.v).filter(_.nonEmpty), userIds = Option(s.shareUserSel.v).filter(_.nonEmpty), fields = Option(s.values.toMap).filter(_.nonEmpty)))).onComplete {
       case Success(t) =>
         s.asking := false
         s.title := ""
         s.shareSel := Nil
+        s.shareUserSel := Nil
         s.values.clear()
         Toasts.show(s"${t.key} で受け付けました")
         Router.go(s"/help/t/${t.key}")
@@ -84,12 +87,13 @@ def submit(s: State): Unit = (s.portal.v, s.editor.v) match {
   case _ => ()
 }
 
-/** 問い合わせの入力欄を開く（共有できるグループ＝自分のメールアドレスと同じドメインのものを読む）. */
+/** 問い合わせの入力欄を開く（共有できるグループと、同じグループの人を読む）. */
 def ask(s: State): Unit = {
   s.values.clear()
   s.asking := true
   s.portal.v.foreach { p =>
     Api.get[List[HelpShareItemDto]](s"/api/help/projects/${p.projectId}/share-options").foreach(s.shareOpts := _)
+    Api.get[List[HelpShareUserDto]](s"/api/help/projects/${p.projectId}/share-user-options").foreach(s.shareUserOpts := _)
     Api.get[List[CustomFieldDto]](s"/api/help/projects/${p.projectId}/form").foreach(s.form := _)
     Api.get[List[String]](s"/api/help/projects/${p.projectId}/form-layout").foreach(s.layout := _)
   }
@@ -106,6 +110,10 @@ def setValue(s: State, f: CustomFieldDto, v: io.circe.Json): Unit =
 def toggleShare(s: State, id: java.util.UUID): Unit =
   s.shareSel := (if (s.shareSel.v.contains(id)) s.shareSel.v.filterNot(_ == id) else s.shareSel.v :+ id)
 def shareClass(s: State, id: java.util.UUID) = s.shareSel.mapC(l => if (l.contains(id)) "chip active" else "chip")
+def toggleShareUser(s: State, id: java.util.UUID): Unit =
+  s.shareUserSel := (if (s.shareUserSel.v.contains(id)) s.shareUserSel.v.filterNot(_ == id) else s.shareUserSel.v :+ id)
+def shareUserClass(s: State, id: java.util.UUID) = s.shareUserSel.mapC(l => if (l.contains(id)) "chip active" else "chip")
+def canShareAny(s: State) = computed { s.shareOpts.v.nonEmpty || s.shareUserOpts.v.nonEmpty }
 
 def member(s: State) = s.portal.mapC(_.exists(_.role.isDefined))
 def guest(s: State) = s.portal.mapC(_.exists(p => p.role.isEmpty))
@@ -158,9 +166,10 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
               </div>
             </template>
           </template>
-          <div v-if="s.shareOpts.mapC(_.nonEmpty)" class="field"><span>共有先（任意。選んだグループの人もこの問い合わせを見られ、更新の通知が届きます）</span>
+          <div v-if="canShareAny(s)" class="field"><span>共有先（任意。選んだグループや人もこの問い合わせを見られ、更新の通知が届きます）</span>
             <div class="chips">
               <button v-for="o in s.shareOpts" :key="o.groupId" type="button" :class="shareClass(s, o.groupId)" @click="toggleShare(s, o.groupId)">👥 {{ o.name }}</button>
+              <button v-for="u in s.shareUserOpts" :key="u.userId" type="button" :class="shareUserClass(s, u.userId)" @click="toggleShareUser(s, u.userId)">👤 {{ u.name }}</button>
             </div>
           </div>
           <div class="row actions"><span class="grow"></span>

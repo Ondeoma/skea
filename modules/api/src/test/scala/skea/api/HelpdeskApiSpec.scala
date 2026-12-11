@@ -378,6 +378,71 @@ class HelpdeskApiSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("作成と同時の共有: 自分が入っているグループと、そのほかのメンバーに共有でき、ほかの人には共有できない") { env =>
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r1 <- env.user("一郎")
+      (u1, t1) = r1
+      r2 <- env.user("二郎")
+      (u2, t2) = r2
+      r3 <- env.user("三郎")
+      (u3, t3) = r3
+      key = "S" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "共有", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- List(u1, u2, u3).traverse_(u =>
+        env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      )
+      // ドメインを決めていないグループでも、入っていれば共有できる
+      g <- env.post(at, s"/api/projects/$pid/requester-groups", RequesterGroupReq("総務", None).asJson)
+        .map(_._2.hcursor.get[UUID]("id").toOption.get)
+      other <- env.post(at, s"/api/projects/$pid/requester-groups", RequesterGroupReq("営業", None).asJson)
+        .map(_._2.hcursor.get[UUID]("id").toOption.get)
+      _ <- List(u1, u2).traverse_(u =>
+        env.put(at, s"/api/projects/$pid/requester-groups/$g/members", GroupMemberReq(u.id).asJson)
+      )
+      _ <- env.put(at, s"/api/projects/$pid/requester-groups/$other/members", GroupMemberReq(u3.id).asJson)
+      gs <- env.get(t1, s"/api/help/projects/$pid/share-options").map(_._2.as[List[HelpShareItemDto]].toOption.get)
+      _ = assertEquals(gs.map(_.groupId), List(g))
+      us <- env.get(t1, s"/api/help/projects/$pid/share-user-options").map(_._2.as[List[HelpShareUserDto]].toOption.get)
+      _ = assertEquals(us.map(_.userId), List(u2.id), "同じグループのほかの人だけ（自分は除く）")
+      // ほかのグループの人・ほかのグループには共有できない（作らない）
+      ng1 <-
+        env.post(t1, s"/api/help/projects/$pid/tasks", HelpRequestReq("三郎にも", None, userIds = Some(List(u3.id))).asJson)
+      _ = assertEquals(ng1._1, Status.Forbidden)
+      ng2 <- env.post(t1, s"/api/help/projects/$pid/tasks", HelpRequestReq("営業にも", None, Some(List(other))).asJson)
+      _ = assertEquals(ng2._1, Status.Forbidden)
+      _ <- env.help.visibleTasks(pid, u1.id, done = true).map(l => assertEquals(l.size, 0, "共有できないときは作らない"))
+      cr <-
+        env.post(t1, s"/api/help/projects/$pid/tasks", HelpRequestReq("二郎にも", None, userIds = Some(List(u2.id))).asJson)
+      _ = assertEquals(cr._1, Status.Created)
+      ck = cr._2.hcursor.get[String]("key").toOption.get
+      _ <- env.get(t2, s"/api/help/tasks/$ck").map(r => assertEquals(r._1, Status.Ok, "共有した人に見える"))
+      _ <- env.get(t3, s"/api/help/tasks/$ck").map(r => assertEquals(r._1, Status.NotFound, "ほかの人には見えない"))
+      ct <- env.tasks.coreByKey(ck).map(_.get)
+      _ <- env.tasks.watchers(ct.id).map(w => assert(w.contains(u2.id)))
+      sh <- env.get(t1, s"/api/help/tasks/$ck/shares").map(_._2.as[HelpSharesDto].toOption.get)
+      _ = assertEquals(sh.users.map(u => u.userId -> u.removable), List(u2.id -> true))
+      _ = assertEquals(sh.options.map(_.groupId), List(g))
+      _ = assert(sh.userOptions.isEmpty)
+      // グループの共有だけを変えても（userIds を省く）、人の共有は残る
+      s2 <- env.put(
+        t1,
+        s"/api/help/tasks/$ck/shares",
+        HelpSharesReq(List(g)).asJson
+      ).map(_._2.as[HelpSharesDto].toOption.get)
+      _ = assertEquals((s2.current.map(_.groupId), s2.users.map(_.userId)), (List(g), List(u2.id)))
+      // 人の共有をやめる
+      s3 <- env.put(t1, s"/api/help/tasks/$ck/shares", HelpSharesReq(List(g), Some(Nil)).asJson)
+        .map(_._2.as[HelpSharesDto].toOption.get)
+      _ = assertEquals(s3.users, Nil)
+      // 共有された人は、共有を変えられない
+      _ <- env.put(t2, s"/api/help/tasks/$ck/shares", HelpSharesReq(Nil, Some(List(u1.id))).asJson)
+        .map(r => assertEquals(r._1, Status.Forbidden))
+    } yield ()
+  }
+
   withEnv("問い合わせのフォーム: 選んだカスタムフィールドだけを入力でき、必須を確かめ、値は\"ユーザ\"にも見える") { env =>
     for {
       a <- env.user("エージェント")
