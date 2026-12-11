@@ -34,6 +34,7 @@ def key = Store.meta.mapC(_.map(_.project.key).getOrElse(""))
     <label class="field"><span>名前</span><input type="text" v-model="s.name"></label>
     <label class="field"><span>説明</span><textarea v-model="s.desc"></textarea></label>
     <div class="field"><span>リーダー</span><Combo :bind="Some(s.lead)" :live="Some(members.mapC(Opts.users))" clearLabel="なし" /></div>
+    <p class="muted small">ヘルプデスクの窓口からの問い合わせは、リーダーが担当者になります（問い合わせる人は担当者を選べません）。</p>
     <button class="primary" @click="save(s)">保存</button>
   </section>
 </template>

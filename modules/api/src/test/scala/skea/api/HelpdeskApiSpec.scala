@@ -140,6 +140,40 @@ class HelpdeskApiSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("窓口の問い合わせの担当者はプロジェクトのリーダーになり、リーダーを担当者にできなければ空にする") { env =>
+    def assignee(r: (Status, Json)) = r._2.as[TaskDetailDto].toOption.flatMap(_.task.assignee.map(_.id))
+    for {
+      a <- env.user("リーダー 一郎")
+      (lead, at) = a
+      b <- env.user("リーダー 二郎")
+      (lead2, _) = b
+      r <- env.user("ユーザ 三郎")
+      (req1, rt) = r
+      key = "L" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "リーダーに割り当て", "", lead.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, true, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(req1.id, Roles.Requester).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(lead2.id, Roles.Edit).asJson)
+      // 作った人（lead）がリーダー
+      c1 <- env.post(rt, s"/api/help/projects/$pid/tasks", HelpRequestReq("質問 1", None).asJson)
+      _ = assertEquals(c1._1, Status.Created)
+      t1 <- env.get(at, s"/api/tasks/${c1._2.hcursor.get[String]("key").toOption.get}")
+      _ = assertEquals(assignee(t1), Some(lead.id))
+      // リーダーを替えて、その人を無効にすると、担当者は空で作る（問い合わせは失敗させない）
+      _ <- env.call(
+        at,
+        Method.PATCH,
+        s"/api/projects/$pid",
+        Some(UpdateProjectReq(None, None, Some(lead2.id), None).asJson)
+      )
+      _ <- env.users.update(lead2.id, None, Some(true))
+      c2 <- env.post(rt, s"/api/help/projects/$pid/tasks", HelpRequestReq("質問 2", None).asJson)
+      _ = assertEquals(c2._1, Status.Created)
+      t2 <- env.get(at, s"/api/tasks/${c2._2.hcursor.get[String]("key").toOption.get}")
+      _ = assertEquals(assignee(t2), None)
+    } yield ()
+  }
+
   withEnv("ゲスト登録: 許可していない窓口・ドメインの違う人は参加できない") { env =>
     for {
       a <- env.user("エージェント")

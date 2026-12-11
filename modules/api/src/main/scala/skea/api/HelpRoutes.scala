@@ -392,17 +392,18 @@ final class HelpRoutes(help: HelpStore,
                 Telemetry.span("helpdesk.request.create", "project.id" -> pid.toString) {
                   // 説明は Tiptap の文書か、文字列（Markdown）。貼った画像（一時置き場）は添付の URL にする
                   val desc0 = r.description.map(d => d.asString.fold(d)(RichText.fromMarkdown))
-                  help.pendingIds(pendingRefs(desc0), s.user.id, pid).flatMap { pend =>
-                    val desc = desc0.map(toAttachmentUrls(_, pend))
-                    svc.create(
-                      op,
-                      pid,
-                      CreateTaskReq(r.title.trim.take(300), desc, fields = values),
-                      need = Role.Requester
-                    )
-                      .flatTap(_.traverse_(t =>
-                        IO.whenA(pend.nonEmpty)(help.attachPending(pend, s.user.id, t.id).void)
-                      ))
+                  (help.pendingIds(pendingRefs(desc0), s.user.id, pid), leadAssignee(pid)).tupled.flatMap {
+                    (pend, lead) =>
+                      val desc = desc0.map(toAttachmentUrls(_, pend))
+                      svc.create(
+                        op,
+                        pid,
+                        CreateTaskReq(r.title.trim.take(300), desc, assigneeId = lead, fields = values),
+                        need = Role.Requester
+                      )
+                        .flatTap(_.traverse_(t =>
+                          IO.whenA(pend.nonEmpty)(help.attachPending(pend, s.user.id, t.id).void)
+                        ))
                   }
                 }.flatMap {
                   case Left(f) => fail(f)
@@ -422,6 +423,12 @@ final class HelpRoutes(help: HelpStore,
             }
         }
       }
+    )
+
+  /** 窓口の問い合わせの担当者（問い合わせる側は選べない）: プロジェクトのリーダー. 担当者にできない人（無効・プロジェクトを外れた）なら空. */
+  private def leadAssignee(pid: UUID): IO[Option[UUID]] =
+    (projects.find(pid), projects.audience(pid, cfg.adminGroups)).mapN((p, a) =>
+      p.flatMap(_.leadId).filter(id => a.exists(_.id == id))
     )
 
   private def getHelpTask(req: Request[IO], id: String): IO[Response[IO]] =
