@@ -24,36 +24,57 @@ final class TaskService(tasks: TaskStore,
 
   private def link(key: String) = s"/tasks/$key"
 
-  /** 担当者などは、そのプロジェクトを見られる人だけ。報告者（reporters）は、ヘルプデスクの"ユーザ"でもよい。 */
-  def peopleOk(projectId: UUID, ids: List[UUID], reporters: List[UUID] = Nil): IO[Either[AppError, Unit]] =
-    if ids.isEmpty && reporters.isEmpty then IO.pure(Right(()))
+  /**
+   * 担当者などは、そのプロジェクトを見られる人だけ。報告者（reporters）は、ヘルプデスクの"ユーザ"でもよい。
+   * imported は取り込みで作った、ログインできない利用者（担当者・報告者のどちらにもしてよい）。
+   */
+  def peopleOk(projectId: UUID,
+               ids: List[UUID],
+               reporters: List[UUID] = Nil,
+               imported: Set[UUID] = Set.empty): IO[Either[AppError, Unit]] = {
+    val (ids2, reporters2) = (ids.filterNot(imported), reporters.filterNot(imported))
+    if ids2.isEmpty && reporters2.isEmpty then IO.pure(Right(()))
     else
       (
         projects.audience(projectId, adminGroups),
-        if reporters.isEmpty then IO.pure(Nil) else projects.requesters(projectId, adminGroups)
+        if reporters2.isEmpty then IO.pure(Nil) else projects.requesters(projectId, adminGroups)
       ).mapN { (a, rq) =>
         val members = a.map(_.id).toSet
         Either.cond(
-          ids.forall(members) && reporters.forall(id => members(id) || rq.exists(_.id == id)),
+          ids2.forall(members) && reporters2.forall(id => members(id) || rq.exists(_.id == id)),
           (),
           AppError(ErrorCode.TaskAssigneeNotMember)
         )
       }
+  }
 
   private def needWrite(op: Op): Either[AppError, Unit] =
     Either.cond(op.s.canWrite, (), AppError(ErrorCode.ApiKeyReadOnly))
 
   // ---------------------------------------------------------------- 作成
 
-  /** タスクを作る。notify が false なら担当・メンションの通知を出さない（取り込み）。need は必要な権限（ヘルプデスクの問い合わせは Requester）。 */
-  def create(op: Op, projectId: UUID, r: CreateTaskReq, notify: Boolean = true, need: Role = Role.Edit): Res[TaskDto] =
+  /**
+   * タスクを作る。notify が false なら担当・メンションの通知を出さない（取り込み）。need は必要な権限（ヘルプデスクの問い合わせは Requester）。
+   * imported は取り込みで作った、ログインできない利用者（担当者・報告者にしてよい）。
+   */
+  def create(op: Op,
+             projectId: UUID,
+             r: CreateTaskReq,
+             notify: Boolean = true,
+             need: Role = Role.Edit,
+             imported: Set[UUID] = Set.empty): Res[TaskDto] =
     sbirds.observe.Telemetry.span(
       "task.create",
       "project.id" -> projectId.toString
-    )(createImpl(op, projectId, r, notify, need))
+    )(createImpl(op, projectId, r, notify, need, imported))
       .flatTap(res => IO.whenA(res.isRight)(sbirds.observe.Metrics.count("skea.tasks.created", "via" -> op.via)))
 
-  private def createImpl(op: Op, projectId: UUID, r: CreateTaskReq, notify: Boolean, need: Role): Res[TaskDto] =
+  private def createImpl(op: Op,
+                         projectId: UUID,
+                         r: CreateTaskReq,
+                         notify: Boolean,
+                         need: Role,
+                         imported: Set[UUID]): Res[TaskDto] =
     (needWrite(op), Dates.parse(r.startDate, "開始日"), Dates.parse(r.dueDate, "期日")).tupled match {
       case Left(f) => IO.pure(Left(f))
       case Right(_) if r.title.trim.isEmpty => IO.pure(Left(AppError(ErrorCode.TaskTitleRequired)))
@@ -70,7 +91,7 @@ final class TaskService(tasks: TaskStore,
       case Right((_, start, due)) =>
         access.project(op.s, projectId, need).flatMap {
           case Left(f) => IO.pure(Left(f): Either[AppError, Unit])
-          case Right(_) => peopleOk(projectId, r.assigneeId.toList, r.reporterId.toList)
+          case Right(_) => peopleOk(projectId, r.assigneeId.toList, r.reporterId.toList, imported)
         }.flatMap {
           case Left(f) => IO.pure(Left(f))
           case Right(_) =>

@@ -90,6 +90,16 @@ object AgentAccounts {
   }
 }
 
+/**
+ * 取り込みで作る、ログインできない利用者（元のツールにいて、ここにはいない人. 報告者・担当者・コメントの作成者として名前を残す）。
+ * sub はこの接頭辞で始まり、無効（disabled）で作る。IdP と照らし合わせる対象にもしない。
+ */
+object ImportedPeople {
+  val Prefix = "import:"
+  def isImported(sub: String): Boolean = sub.startsWith(Prefix)
+  def newSub(): String = Prefix + UUID.randomUUID()
+}
+
 /** 認証手段。 */
 enum AuthVia {
   case Session

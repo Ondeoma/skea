@@ -40,7 +40,8 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   /** TaskDto の列。 */
   private[db] val dtoSelect: Fragment =
     fr"""select t.id, t.key, t.project_id, t.parent_id, t.title, t.status_id, t.sprint_id,
-           a.id, a.name, a.avatar_url, r.id, r.name, r.avatar_url,
+           a.id,""" ++ UserSql.shownName("a") ++ fr""", a.avatar_url, r.id,""" ++ UserSql.shownName("r") ++
+      fr""", r.avatar_url,
            t.start_date::text, t.due_date::text,
            coalesce((select sum(w.minutes) from worklog w where w.task_id = t.id), 0)::int,
            t.rank,
@@ -164,8 +165,9 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   def attachments(id: UUID): IO[List[AttachmentDto]] = tx(attachmentsC(id))
 
   def attachmentsC(id: UUID): ConnectionIO[List[AttachmentDto]] =
-    sql"""select a.id, a.file_name, a.size, a.content_type, u.id, u.name, u.avatar_url, a.created_at, a.internal
-          from attachment a left join app_user u on u.id = a.created_by where a.task_id = $id order by a.created_at"""
+    (fr"""select a.id, a.file_name, a.size, a.content_type, u.id,""" ++ UserSql.shownName("u") ++
+      fr""", u.avatar_url, a.created_at, a.internal
+          from attachment a left join app_user u on u.id = a.created_by where a.task_id = $id order by a.created_at""")
       .query[(UUID, String, Long, String, Option[UserBrief], Instant, Boolean)]
       .map((aid, n, size, ct, by, at, internal) =>
         AttachmentDto(aid, n, size, ct, by, at, s"/api/attachments/$aid", internal)
@@ -651,7 +653,8 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- コメント
 
   private val commentSelect =
-    fr"""select c.id, c.task_id, u.id, u.name, u.avatar_url, c.body, c.via, c.created_at, c.updated_at, c.internal
+    fr"""select c.id, c.task_id, u.id,""" ++ UserSql.shownName("u") ++
+      fr""", u.avatar_url, c.body, c.via, c.created_at, c.updated_at, c.internal
          from comment c left join app_user u on u.id = c.author_id"""
 
   private type CommentRow = (UUID, UUID, Option[UserBrief], Json, String, Instant, Instant, Boolean)
@@ -892,7 +895,8 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
     tx(eventC(projectId, taskId, actor, via, kind, detail))
 
   private val eventSelect =
-    fr"""select e.id, e.project_id, e.task_id, t.key, u.id, u.name, u.avatar_url, e.via, e.kind, e.detail, e.at
+    fr"""select e.id, e.project_id, e.task_id, t.key, u.id,""" ++ UserSql.shownName("u") ++
+      fr""", u.avatar_url, e.via, e.kind, e.detail, e.at
          from task_event e left join task t on t.id = e.task_id left join app_user u on u.id = e.actor_id"""
 
   /** since より新しい変更（画面の自動同期）。 */

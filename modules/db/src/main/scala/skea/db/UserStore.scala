@@ -132,6 +132,21 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
       )].to[List])
 
   /** メールアドレスが同じ有効なユーザー。 */
+  /**
+   * 取り込みで作る、ログインできない利用者（ImportedPeople）。同じ名前で取り込みが作ったものがあれば、それを使う
+   * （取り込み直しても増やさない）。
+   */
+  def importedPerson(name: String): IO[UUID] = tx(
+    sql"""select id from app_user where sub like ${ImportedPeople.Prefix +
+        "%"} and name = $name order by created_at limit 1"""
+      .query[UUID].option.flatMap {
+        case Some(id) => id.pure[ConnectionIO]
+        case None =>
+          sql"""insert into app_user (id, sub, name, disabled) values (${UUID.randomUUID()}, ${ImportedPeople.newSub()}, $name, true)
+                returning id""".query[UUID].unique
+      }
+  )
+
   def idByEmail(addr: String): IO[Option[UUID]] =
     tx(
       sql"select id from app_user where not disabled and lower(email) = lower(${addr.trim}) limit 1".query[UUID].option

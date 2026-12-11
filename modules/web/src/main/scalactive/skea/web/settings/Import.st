@@ -20,6 +20,7 @@ case class State(fileName: RV[String] = RV(""),
                  people: RV[Map[String, String]] = RV(Map.empty),
                  members: RV[List[UserBrief]] = RV(Nil),
                  requesters: RV[List[UserBrief]] = RV(Nil),
+                 newNames: RV[Map[String, String]] = RV(Map.empty),
                  act: ActionState)
 
 def initState() = State(act = useAction())
@@ -157,8 +158,9 @@ def run(s: State, dryRun: Boolean): Unit = {
     // 添付ファイルがあり、トークンを入れたときだけ Jira の認証を送る（保存しない）
     val jira = Option.when(rows.exists(_.attachments.nonEmpty) && s.jiraToken.v.trim.nonEmpty)(
       JiraAuth(s.jiraSite.v.trim, Some(s.jiraEmail.v.trim).filter(_.nonEmpty), s.jiraToken.v.trim))
-    val people = names(s).map(n => n -> personOf(s, n)).toMap
-    val req = ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty), jira, people, isJira(s).v)
+    val (made, people) = names(s).map(n => n -> personOf(s, n)).partition(_._2 == NewPerson)
+    val req = ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty), jira, people.toMap, isJira(s).v,
+      made.map((n, _) => n -> newName(s, n)).toMap)
     Toasts.report(s.act.run(Api.post[ImportResultDto](s"/api/projects/${Store.pid}/import", req.asJson))) { r =>
       s.result := Some((dryRun, r))
       if (!dryRun) { Toasts.show(s"${r.created} 件のタスクを取り込みました"); Store.reloadMeta(); Store.changed() }
@@ -178,9 +180,16 @@ def personOf(s: State, n: String): String =
   s.people.v.getOrElse(n, (s.members.v ++ s.requesters.v).find(_.name.equalsIgnoreCase(n)).fold("")(_.id.toString))
 
 def peopleList(s: State) = computed { names(s) }
-/** メンバーと、ヘルプデスクの"ユーザ"（報告者・コメントの作成者にだけなる） */
+/** 人の対応で「名前を入れて作る」を選んだ印 */
+val NewPerson = "new"
+
+/** 作る人の名前（入れていなければ元の名前） */
+def newName(s: State, n: String): String = s.newNames.v.getOrElse(n, n)
+
+/** メンバーと、ヘルプデスクの"ユーザ"（報告者・コメントの作成者にだけなる）と、名前を入れて作る */
 def memberOpts(s: State) = computed {
-  s.members.v.map(u => Opt(u.id.toString, u.name)) ++ s.requesters.v.map(u => Opt(u.id.toString, s"${u.name}（ユーザ）"))
+  s.members.v.map(u => Opt(u.id.toString, u.name)) ++ s.requesters.v.map(u => Opt(u.id.toString, s"${u.name}（ユーザ）")) :+
+    Opt(NewPerson, "（名前を入れて作る）")
 }
 def personShows(s: State, n: String) = computed { personOf(s, n) }
 
@@ -236,11 +245,15 @@ def template(): Unit = {
         <h3>人の対応</h3>
         <p class="muted small">担当者・報告者・コメントの作成者を、このプロジェクトのメンバーに対応付けます。同じ名前のメンバーがいれば、最初からその人にしてあります。
           「（空にする）」の人は、担当者・報告者を空にし、コメントは取り込んだ人の名前で作って先頭に元の作成者を書きます。
-          「（ユーザ）」はヘルプデスクの問い合わせをする人で、報告者・コメントの作成者にはなりますが、担当者は空にします。</p>
+          「（ユーザ）」はヘルプデスクの問い合わせをする人で、報告者・コメントの作成者にはなりますが、担当者は空にします。
+          ここにいない人は「（名前を入れて作る）」を選ぶと、入れた名前でログインできない（無効な）利用者を作り、担当者・報告者・コメントの作成者にします
+          （画面では「名前（無効）」と出ます。同じ名前で作った人がいれば、その人を使います）。</p>
         <div class="maps">
           <div v-for="n in peopleList(s)" class="field"><span>{{ n }}</span>
             <Combo :live="Some(memberOpts(s))" :shows="Some(personShows(s, n))" clearLabel="（空にする）" :small="true"
               :onChange="v => s.people := s.people.v.updated(n, v)" />
+            <input v-if="personShows(s, n).mapC(_ == NewPerson)" type="text" class="small" maxlength="100" placeholder="作る人の名前"
+              :value="newName(s, n)" @input="s.newNames := s.newNames.v.updated(n, Dom.value(event))">
           </div>
         </div>
       </template>

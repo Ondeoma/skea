@@ -160,6 +160,15 @@ final class ImportService(projects: ProjectStore,
     ).tupled.void
   }
 
+  /**
+   * 名前を入れた、ここにいない人（元の名前の小文字 → 利用者）. 取り込みでは、ログインできない利用者として作る（同じ名前があれば使う）.
+   * 確認では作らず、仮の ID にする.
+   */
+  private def newPeople(req: ImportReq): IO[Map[String, UUID]] =
+    req.newPeople.toList.flatMap((k, v) => Some(v.trim.take(100)).filter(_.nonEmpty).map(k.trim.toLowerCase -> _))
+      .traverse((k, n) => (if req.dryRun then IO(UUID.randomUUID()) else users.importedPerson(n)).map(k -> _))
+      .map(_.toMap)
+
   /** 作成・更新・解決の日時. */
   private def stamps(r: ImportRow, zone: ZoneId): (Option[Instant], Option[Instant], Option[Instant]) = {
     def at(v: Option[String]) = v.flatMap(ImportService.dateTime(_, zone))
@@ -176,11 +185,12 @@ final class ImportService(projects: ProjectStore,
       projects.sprints(projectId, includeClosed = true),
       projects.audience(projectId, cfg.adminGroups),
       projects.requesters(projectId, cfg.adminGroups),
-      tasks.importRefs(projectId)
-    ).tupled.flatMap { (sts, sprints, aud, rq, imported) =>
-      users.namesAndEmails((aud ++ rq).map(_.id)).map((sts, sprints, aud.map(_.id).toSet, _, imported))
+      tasks.importRefs(projectId),
+      newPeople(req)
+    ).tupled.flatMap { (sts, sprints, aud, rq, imported, made) =>
+      users.namesAndEmails((aud ++ rq).map(_.id)).map((sts, sprints, aud.map(_.id).toSet, _, imported, made))
     }.flatMap {
-      (sts, sprints, agents, all, imported) =>
+      (sts, sprints, agents, all, imported, made) =>
         // members は報告者・コメントの作成者にできる人（ヘルプデスクの"ユーザ"を含む）. 担当者は agents（閲覧以上）だけ
         val members = all.map(_._1).toSet
         val warnings = List.newBuilder[String]
@@ -189,9 +199,11 @@ final class ImportService(projects: ProjectStore,
         missingSprints(req, sprints).foreach(n => warnings += s"スプリント「$n」を、完了済みのスプリントとして作ります")
 
         // 画面で対応付けた人（元の名前 → メンバー. 空文字・メンバーでない ID は空にする）
+        // 名前を入れた、ここにいない人（ログインできない利用者として作った. 担当者にもする）が優先
+        val placeholders = made.values.toSet
         val people = req.people.map((k, v) =>
           k.trim.toLowerCase -> scala.util.Try(UUID.fromString(v.trim)).toOption.filter(members)
-        )
+        ) ++ made.map((k, id) => k -> Some(id))
         def byName(n: String): Option[UUID] =
           all.find((_, name, email) => name.toLowerCase == n || email.exists(_.toLowerCase == n)).map(_._1)
 
@@ -210,7 +222,7 @@ final class ImportService(projects: ProjectStore,
                 }
             }
             found.filter(id =>
-              !assignee || agents(id) || {
+              !assignee || agents(id) || placeholders(id) || {
                 warnings += s"${row}行目: 「$name」はユーザ（問い合わせ）のため、担当者を空にしました"; false
               }
             )
@@ -307,7 +319,8 @@ final class ImportService(projects: ProjectStore,
                     priority = r.priority.flatMap(Priority.parse),
                     taskType = r.taskType.flatMap(TaskType.parse)
                   ),
-                  notify = false
+                  notify = false,
+                  imported = placeholders
                 )
               } yield res match {
                 case Right(t) =>

@@ -1050,13 +1050,15 @@ object JiraAuth {
 /**
  * people: 取り込む元の人の名前（担当者・報告者・コメントの作成者）→ メンバーのユーザー ID（空文字なら空にする）. 載っていない名前は、名前かメールで探す.
  * jiraMarkup: 説明・コメントを Jira の記法として読む（Jira の書き出し. false なら Markdown 風）
+ * newPeople: ここにいない人の元の名前 → 作る利用者の名前. ログインできない（無効な）利用者として作り、担当者・報告者・コメントの作成者にする. people より優先する
  */
 final case class ImportReq(rows: List[ImportRow],
                            dryRun: Boolean,
                            keyField: Option[String] = None,
                            jira: Option[JiraAuth] = None,
                            people: Map[String, String] = Map.empty,
-                           jiraMarkup: Boolean = false) derives Encoder.AsObject
+                           jiraMarkup: Boolean = false,
+                           newPeople: Map[String, String] = Map.empty) derives Encoder.AsObject
 object ImportReq {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportReq] = ConfiguredDecoder.derived[ImportReq]

@@ -253,6 +253,48 @@ class ImportSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("ここにいない人は、名前を入れるとログインできない利用者として作り、取り込み直しても同じ人を使う") { env =>
+    val pkey = "N" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val leaver = "退職 太郎 " + UUID.randomUUID().toString.take(6)
+    for {
+      a <- env.user("取り込み 八郎")
+      (adm, at) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "いない人の取り込み", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      rows = List(ImportRow(
+        "作業",
+        ref = Some("N-1"),
+        assignee = Some("Old Taro"),
+        reporter = Some("Old Taro"),
+        comments = List("15/Nov/26 10:05 AM;Old Taro;済みました")
+      ))
+      req = ImportReq(rows, dryRun = false, None, None, Map("Old Taro" -> ""), newPeople = Map("Old Taro" -> leaver))
+      // 確認では作らないが、警告も出さない
+      d <- env.post(at, s"/api/projects/$pid/import", req.copy(dryRun = true).asJson)
+      _ = assertEquals(d._2.as[ImportResultDto].toOption.get.warnings, Nil)
+      r <- env.post(at, s"/api/projects/$pid/import", req.asJson)
+      res = r._2.as[ImportResultDto].toOption.get
+      _ = assertEquals(res.warnings, Nil)
+      t <- env.get(at, s"/api/tasks/${res.keys("N-1")}").map(_._2.as[TaskDetailDto].toOption.get)
+      shown = s"$leaver（無効）"
+      _ = assertEquals((t.task.assignee.map(_.name), t.task.reporter.map(_.name)), (Some(shown), Some(shown)))
+      cs <- env.get(at, s"/api/tasks/${res.keys("N-1")}/comments").map(_._2.as[List[CommentDto]].toOption.get)
+      _ = assertEquals(cs.map(_.author.map(_.name)), List(Some(shown)))
+      _ = assert(!cs.head.html.contains("Jira でのコメント"), cs.head.html)
+      // 取り込み直しても、同じ名前の人を使う（増やさない）
+      r2 <- env.post(at, s"/api/projects/$pid/import", req.copy(rows = rows.map(_.copy(ref = Some("N-2")))).asJson)
+      t2 <- env.get(
+        at,
+        s"/api/tasks/${r2._2.as[ImportResultDto].toOption.get.keys("N-2")}"
+      ).map(_._2.as[TaskDetailDto].toOption.get)
+      _ = assertEquals(t2.task.reporter.map(_.id), t.task.reporter.map(_.id))
+      // ログインできる利用者の候補（担当者の候補）には出ない
+      aud <- env.get(at, s"/api/projects/$pid/audience").map(_._2.as[List[UserBrief]].toOption.get)
+      _ = assert(!aud.exists(u => t.task.reporter.exists(_.id == u.id)))
+    } yield ()
+  }
+
   withEnv("ないスプリントは完了済みで作り、終わっていないタスクはバックログに入れる") { env =>
     val pkey = "S" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
     for {

@@ -65,8 +65,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       fr")").query[Boolean].unique)
 
   private val taskCols =
-    fr"""t.id, t.key, t.project_id, t.title, s.name, s.category, s.color, r.id, r.name, r.avatar_url, a.id, a.name, a.avatar_url,
-         t.created_at, t.updated_at"""
+    fr"""t.id, t.key, t.project_id, t.title, s.name, s.category, s.color, r.id,""" ++ UserSql.shownName("r") ++
+      fr""", r.avatar_url, a.id,""" ++ UserSql.shownName("a") ++ fr""", a.avatar_url, t.created_at, t.updated_at"""
   private val taskFrom =
     fr"""from task t join status s on s.id = t.status_id left join app_user r on r.id = t.reporter_id left join app_user a on a.id = t.assignee_id"""
 
