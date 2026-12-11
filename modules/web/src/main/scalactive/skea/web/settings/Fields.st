@@ -62,7 +62,8 @@ def hasOptions(s: State) = s.kind.mapC(FieldKind.hasOptions)
         </tbody>
       </table>
     </div>
-    <p v-if="Store.helpdesk" class="muted small">ヘルプデスク: 「窓口のフォームに出す」にした項目は、窓口の「新しい問い合わせ」でユーザが入力し、問い合わせの画面でユーザにも見えます（並び順・必須もこの設定のとおり）。</p>
+    <p v-if="Store.helpdesk" class="muted small">ヘルプデスク: 「窓口のフォームに出す」にした項目は、窓口の「新しい問い合わせ」でユーザが入力し、問い合わせの画面でユーザにも見えます（必須もこの設定のとおり）。</p>
+    <p class="muted small">作成フォームや窓口での項目の順は「フォームの並び」で決められます。</p>
     <p class="muted small">検索では <code>field:名前=値</code> で絞り込めます。自動化では <code>&#123;&#123;task.fields.名前&#125;&#125;</code> で参照できます。</p>
     <Modal v-if="s.editing.mapC(_.isDefined)" :onClose="_ => s.editing := None">
       <form @submit.prevent="save(s)">

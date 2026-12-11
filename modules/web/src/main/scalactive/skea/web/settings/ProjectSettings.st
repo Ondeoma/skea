@@ -12,6 +12,7 @@ val routes: PathPatternRoutes = List(
   ("statuses", _ => Statuses()),
   ("labels", _ => Labels()),
   ("fields", _ => Fields()),
+  ("form-order", _ => FormOrder()),
   ("templates", _ => Templates()),
   ("import", _ => Import()),
   ("automations", _ => Automations()),
@@ -22,7 +23,7 @@ val routes: PathPatternRoutes = List(
 /** 左のメニュー（見出しごとにまとめる）. */
 val groups: List[(String, List[(String, String)])] = List(
   "プロジェクト" -> List("general" -> "一般", "members" -> "メンバーと権限", "helpdesk" -> "ヘルプデスク"),
-  "課題の項目" -> List("statuses" -> "ステータス", "labels" -> "ラベル", "fields" -> "カスタムフィールド", "templates" -> "テンプレート・繰り返し"),
+  "課題の項目" -> List("statuses" -> "ステータス", "labels" -> "ラベル", "fields" -> "カスタムフィールド", "form-order" -> "フォームの並び", "templates" -> "テンプレート・繰り返し"),
   "自動化と連携" -> List("import" -> "取り込み（CSV・Jira）", "automations" -> "自動化", "webhooks" -> "Webhook", "repos" -> "リポジトリ連携"),
 )
 

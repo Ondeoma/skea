@@ -415,7 +415,8 @@ final case class ProjectMetaDto(project: ProjectDto,
                                 sprints: List[SprintDto],
                                 fields: List[CustomFieldDto],
                                 members: List[MemberDto],
-                                latestEventId: Long) derives Encoder.AsObject, Decoder
+                                latestEventId: Long,
+                                layout: FormLayoutDto = FormLayoutDto()) derives Encoder.AsObject, Decoder
 
 // ------------------------------------------------------------------ タスク
 

@@ -522,6 +522,73 @@ class HelpdeskApiSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("フォームの並び: 標準の項目とカスタムフィールドを混ぜて並べ、窓口には窓口の項目だけを返す") { env =>
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r <- env.user("ユーザ")
+      (u, rt) = r
+      key = "O" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "並び", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      pub <- env.post(
+        at,
+        s"/api/projects/$pid/fields",
+        CustomFieldReq("画面URL", FieldKind.Url, Nil, required = false, Some(true)).asJson
+      )
+        .map(_._2.as[CustomFieldDto].toOption.get)
+      inner <-
+        env.post(at, s"/api/projects/$pid/fields", CustomFieldReq("社内メモ", FieldKind.Text, Nil, required = false).asJson)
+          .map(_._2.as[CustomFieldDto].toOption.get)
+      (fp, fi) = (FormLayout.field(pub.id), FormLayout.field(inner.id))
+      // 何も決めていなければ既定の並び（カスタムフィールドは末尾）
+      d <- env.get(rt, s"/api/help/projects/$pid/form-layout").map(_._2.as[List[String]].toOption.get)
+      _ = assertEquals(d, List("title", "description", fp))
+      // 知らない項目・重なった項目・窓口にない標準の項目は受け付けない
+      bad <- List(
+        FormLayoutDto(task = List("title", "nope")),
+        FormLayoutDto(task = List("title", "title")),
+        FormLayoutDto(help = List("assignee")),
+        FormLayoutDto(help = List(FormLayout.field(UUID.randomUUID())))
+      ).traverse(l => env.put(at, s"/api/projects/$pid/form-layout", l.asJson).map(_._1))
+      _ = assertEquals(bad, List.fill(4)(Status.BadRequest))
+      // "ユーザ"は並びを変えられない（エージェント向けの API は見えない）
+      forbidden <- env.put(rt, s"/api/projects/$pid/form-layout", FormLayoutDto(help = List(fp)).asJson)
+      _ = assertEquals(forbidden._1, Status.NotFound, "エージェント向けの API は\"ユーザ\"には見えない")
+      ok <- env.put(
+        at,
+        s"/api/projects/$pid/form-layout",
+        FormLayoutDto(task = List(fi, "title", FormLayout.More, "priority"), help = List(fp, "title", fi)).asJson
+      )
+      _ = assertEquals(ok._1, Status.NoContent)
+      // 窓口: 窓口に出さないフィールドは除き、並びにない標準の項目は末尾に足す
+      h <- env.get(rt, s"/api/help/projects/$pid/form-layout").map(_._2.as[List[String]].toOption.get)
+      _ = assertEquals(h, List(fp, "title", "description"))
+      // 作成フォーム: 保存した並び（meta の layout）
+      m <- env.get(at, s"/api/projects/$pid/meta").map(_._2.as[ProjectMetaDto].toOption.get)
+      _ = assertEquals(m.layout.task, List(fi, "title", FormLayout.More, "priority"))
+      _ = assertEquals(
+        FormLayout.task(m.layout.task, m.fields),
+        List(
+          fi,
+          "title",
+          FormLayout.More,
+          "priority",
+          "type",
+          "status",
+          "assignee",
+          "sprint",
+          "due",
+          "description",
+          "start",
+          "labels",
+          fp
+        )
+      )
+    } yield ()
+  }
+
   withEnv("新しい問い合わせの内容に貼った画像: 送信前は本人だけが見られ、送信すると問い合わせの添付になる") { env =>
     val png = Array[Byte](-119, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3)
     def imgDoc(src: String) = Json.obj(

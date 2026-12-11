@@ -21,6 +21,7 @@ case class State(portal: RV[Option[HelpPortalDto]] = RV(None),
                  shareOpts: RV[List[HelpShareItemDto]] = RV(Nil),
                  shareSel: RV[List[java.util.UUID]] = RV(Nil),
                  form: RV[List[CustomFieldDto]] = RV(Nil),
+                 layout: RV[List[String]] = RV(FormLayout.helpStandard),
                  // フォームの項目の値. 画面の描き直しのきっかけにしない（入力のたびに入力欄が作り直されてフォーカスが外れるため）.
                  // 値は入力欄（FieldInput）自身が持っていて、ここは送信に使うだけ
                  values: scala.collection.mutable.Map[String, io.circe.Json] = scala.collection.mutable.Map.empty,
@@ -90,10 +91,15 @@ def ask(s: State): Unit = {
   s.portal.v.foreach { p =>
     Api.get[List[HelpShareItemDto]](s"/api/help/projects/${p.projectId}/share-options").foreach(s.shareOpts := _)
     Api.get[List[CustomFieldDto]](s"/api/help/projects/${p.projectId}/form").foreach(s.form := _)
+    Api.get[List[String]](s"/api/help/projects/${p.projectId}/form-layout").foreach(s.layout := _)
   }
 }
 
 /** フォームの項目の値（空なら消す）. */
+/** その項目のカスタムフィールド（窓口のフォームに出すもの）. */
+def formField(s: State, k: String) =
+  s.form.mapC(l => FormLayout.fieldId(k).toList.flatMap(id => l.find(_.id == id)))
+
 def setValue(s: State, f: CustomFieldDto, v: io.circe.Json): Unit =
   if (v.isNull) s.values -= f.id.toString else s.values(f.id.toString) = v
 
@@ -138,16 +144,20 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
         </div>
         <form v-if="s.asking" class="card ask" @submit.prevent="submit(s)">
           <h2>新しい問い合わせ</h2>
-          <label class="field"><span>件名</span><input type="text" v-model="s.title" placeholder="例: ログインできません" v-focus></label>
-          <div class="field"><span>内容</span>
-            <RichEditor placeholder="状況をできるだけ詳しく書いてください（画像・ファイルはドロップか貼り付けで添付できます）"
-              :uploadUrl='s.portal.v.map(p => "/api/help/projects/" + p.projectId + "/uploads")' :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s)" />
-          </div>
-          <div v-for="f in s.form" :key="f.id" class="field">
-            <span>{{ f.name }}<b v-if="f.required" class="req"> *</b></span>
-            <FieldInput :field="f" :value="None" :live="true" :onChange="v => setValue(s, f, v)" />
-            <span v-if="f.helpHint.nonEmpty" class="muted small hint">{{ f.helpHint }}</span>
-          </div>
+          <template v-for="k in s.layout" :key="k">
+            <label v-if='k == "title"' class="field"><span>件名</span><input type="text" v-model="s.title" placeholder="例: ログインできません" v-focus></label>
+            <div v-else-if='k == "description"' class="field"><span>内容</span>
+              <RichEditor placeholder="状況をできるだけ詳しく書いてください（画像・ファイルはドロップか貼り付けで添付できます）"
+                :uploadUrl='s.portal.v.map(p => "/api/help/projects/" + p.projectId + "/uploads")' :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s)" />
+            </div>
+            <template v-else>
+              <div v-for="f in formField(s, k)" :key="f.id" class="field">
+                <span>{{ f.name }}<b v-if="f.required" class="req"> *</b></span>
+                <FieldInput :field="f" :value="None" :live="true" :onChange="v => setValue(s, f, v)" />
+                <span v-if="f.helpHint.nonEmpty" class="muted small hint">{{ f.helpHint }}</span>
+              </div>
+            </template>
+          </template>
           <div v-if="s.shareOpts.mapC(_.nonEmpty)" class="field"><span>共有先（任意。選んだグループの人もこの問い合わせを見られ、更新の通知が届きます）</span>
             <div class="chips">
               <button v-for="o in s.shareOpts" :key="o.groupId" type="button" :class="shareClass(s, o.groupId)" @click="toggleShare(s, o.groupId)">👥 {{ o.name }}</button>

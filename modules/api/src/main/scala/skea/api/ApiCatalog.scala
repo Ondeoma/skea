@@ -37,7 +37,12 @@ object ApiCatalog {
     Endpoint(
       "POST",
       "/api/projects/{projectId}/fields",
-      "カスタムフィールドを追加 {name, kind: text|textarea|checkbox|radio|select, options, required}"
+      "カスタムフィールドを追加 {name, kind: text|textarea|url|datetime|checkbox|radio|select, options, required}"
+    ),
+    Endpoint(
+      "PUT",
+      "/api/projects/{projectId}/form-layout",
+      "作成フォームと窓口の新しい問い合わせの項目の並び {task: [キー], help: [キー]}（キーは title・description などと field:<ID>。作成フォームの more より後ろは「詳細」に畳む。空は既定。並びはプロジェクトの meta の layout）"
     ),
     Endpoint("PUT", "/api/projects/{projectId}/fields/{fieldId}", "カスタムフィールドを変える"),
     Endpoint("DELETE", "/api/projects/{projectId}/fields/{fieldId}", "カスタムフィールドを削除"),

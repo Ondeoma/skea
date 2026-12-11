@@ -64,6 +64,7 @@ final class ProjectRoutes(projects: ProjectStore,
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "fields" => getProjectFields(req, pid)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "fields" => postProjectFields(req, pid)
     case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "fields" / "order" => putProjectFieldsOrder(req, pid)
+    case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "form-layout" => putProjectFormLayout(req, pid)
     case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "fields" / UuidVar(id) => putProjectField(req, pid, id)
     case req @ DELETE -> Root / "api" / "projects" / UuidVar(pid) / "fields" / UuidVar(id) =>
       deleteProjectField(req, pid, id)
@@ -339,6 +340,22 @@ final class ProjectRoutes(projects: ProjectStore,
   private def putProjectFieldsOrder(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((_, _) =>
       body[ReorderReq](req)(r => projects.reorderFields(pid, r.ids) *> NoContent())
+    )
+
+  /** 作成フォームと窓口の新しい問い合わせの項目の並び（標準の項目のキーと field:<ID>. 空の並びは既定に戻す）. */
+  private def putProjectFormLayout(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withProject(req, pid, Role.Admin)((_, _) =>
+      body[FormLayoutDto](req)(r =>
+        projects.fields(pid).flatMap { fs =>
+          val ids = fs.map(f => FormLayout.field(f.id))
+          def ok(l: List[String], standard: List[String]) =
+            l.size <= FormLayout.MaxItems && l.distinct.size == l.size &&
+              l.forall(k => standard.contains(k) || ids.contains(k))
+          if ok(r.task, FormLayout.taskStandard) && ok(r.help, FormLayout.helpStandard) then
+            projects.setLayout(pid, r) *> NoContent()
+          else err(ErrorCode.ProjectFormLayoutInvalid)
+        }
+      )
     )
 
   private def putProjectField(req: Request[IO], pid: UUID, id: UUID): IO[Response[IO]] =

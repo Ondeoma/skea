@@ -114,6 +114,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case MilestoneNotFound extends ErrorCode("SKEA-3026", 404, "マイルストーンが見つかりません")
   case PeriodTooLong extends ErrorCode("SKEA-3027", 400, "期間は1年以内で指定してください")
   case ProjectLeadNotMember extends ErrorCode("SKEA-3028", 400, "リーダーには、このプロジェクトのメンバーを指定してください")
+  case ProjectFormLayoutInvalid extends ErrorCode("SKEA-3029", 400, "フォームの並びに、知らない項目か重なった項目があります")
   case HelpGroupParentNotFound extends ErrorCode("SKEA-4001", 400, "親のグループが見つかりません")
   case HelpGroupParentCycle extends ErrorCode("SKEA-4002", 400, "自分自身や子のグループを親にはできません")
   case HelpGroupNameTaken extends ErrorCode("SKEA-4003", 409, "グループ「…」はすでにあります")

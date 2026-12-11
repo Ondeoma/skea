@@ -144,7 +144,35 @@ def isTop(props: Props): Boolean = props.parentId.isEmpty
 def statuses(s: State) = s.meta.mapC(_.map(_.statuses).getOrElse(Nil))
 def sprints(s: State) = s.meta.mapC(_.map(_.sprints).getOrElse(Nil))
 def labels(s: State) = s.meta.mapC(_.map(_.labels).getOrElse(Nil))
-def fields(s: State) = s.meta.mapC(_.map(_.fields).getOrElse(Nil))
+
+/** 項目の並び（プロジェクトの設定のとおり. ヘルプデスクではスプリントを出さない. 畳む項目がなければ区切りも出さない）. */
+def order(m: ProjectMetaDto): List[String] = {
+  val l = FormLayout.task(m.layout.task, m.fields).filterNot(k => k == "sprint" && m.project.helpdesk)
+  if (l.lastOption.contains(FormLayout.More)) l.init else l
+}
+def items(s: State) = s.meta.mapC(_.map(order).getOrElse(Nil))
+
+/** 詳細の区切りより後ろ（「▸ 詳細」を開くまで隠す）. */
+def folded(s: State, k: String): Boolean = s.meta.v.exists { m =>
+  val l = order(m)
+  l.contains(FormLayout.More) && l.indexOf(k) > l.indexOf(FormLayout.More)
+}
+
+/** 畳んでいる項目の名前（「▸ 詳細（開始日・ラベル）」）. */
+def foldedNames(s: State): String = s.meta.v.map { m =>
+  val l = order(m)
+  l.drop(l.indexOf(FormLayout.More) + 1).map(k => FormLayout.label(k, m.fields, help = false).stripSuffix("（カスタムフィールド）")).mkString("・")
+}.getOrElse("")
+
+def fieldOf(s: State, k: String): List[CustomFieldDto] =
+  FormLayout.fieldId(k).toList.flatMap(id => s.meta.v.toList.flatMap(_.fields).find(_.id == id))
+
+/** 1 行を使う項目（タイトル・説明・ラベル・区切り・広い入力のフィールド）と、横に並べる項目. */
+def itemClass(s: State, k: String): String = {
+  val wide = Set("title", "description", "labels", FormLayout.More)(k) ||
+    fieldOf(s, k).exists(f => Set(FieldKind.Textarea, FieldKind.Url, FieldKind.Checkbox, FieldKind.Radio)(f.kind))
+  if (wide) "field wide" else "field"
+}
 </script>
 
 <template>
@@ -153,38 +181,37 @@ def fields(s: State) = s.meta.mapC(_.map(_.fields).getOrElse(Nil))
     <div v-if="s.templates.mapC(_.nonEmpty)" class="field"><span>テンプレート</span>
       <Combo :live="Some(templateOpts(s))" clearLabel="使わない" placeholder="テンプレートを選ぶ（名前で検索）" :onChange="v => applyTemplate(s, v)" />
     </div>
-    <div class="field">
-      <span>タイトル</span>
-      <input type="text" v-model="s.title" placeholder="何をしますか？" v-focus>
-    </div>
-    <div class="grid">
-      <div class="field"><span>種類</span><Combo :bind="Some(s.taskType)" :options="Opts.types" /></div>
-      <div class="field"><span>優先度</span><Combo :bind="Some(s.priority)" :options="Opts.priorities" /></div>
-      <div class="field"><span>ステータス</span><Combo :bind="Some(s.statusId)" :live="Some(statusOpts(s))" /></div>
-      <div class="field"><span>担当者</span><Combo :bind="Some(s.assignee)" :live="Some(s.audience.mapC(Opts.users))" clearLabel="未割り当て" /></div>
-      <div v-if="s.meta.mapC(!_.exists(_.project.helpdesk))" class="field"><span>スプリント</span><Combo :bind="Some(s.sprint)" :live="Some(sprintOpts(s))" clearLabel="バックログ" /></div>
-      <label class="field"><span>期日</span><input type="date" v-model="s.due"></label>
-    </div>
-    <a href="#" class="small" @click.prevent="s.more := !s.more.v">{{ s.more.mapC(m => if (m) "▾ 詳細を閉じる" else "▸ 開始日・ラベル・カスタムフィールド") }}</a>
-    <div v-show="s.more" class="more">
-      <div class="grid">
-        <label class="field"><span>開始日</span><input type="date" v-model="s.start"></label>
+    <div class="items">
+      <div v-for="k in items(s)" :key="k" :class="itemClass(s, k)" v-show="computed { !folded(s, k) || s.more.v }">
+        <template v-if='k == "title"'><span>タイトル</span><input type="text" v-model="s.title" placeholder="何をしますか？" v-focus></template>
+        <template v-else-if='k == "type"'><span>種類</span><Combo :bind="Some(s.taskType)" :options="Opts.types" /></template>
+        <template v-else-if='k == "priority"'><span>優先度</span><Combo :bind="Some(s.priority)" :options="Opts.priorities" /></template>
+        <template v-else-if='k == "status"'><span>ステータス</span><Combo :bind="Some(s.statusId)" :live="Some(statusOpts(s))" /></template>
+        <template v-else-if='k == "assignee"'><span>担当者</span><Combo :bind="Some(s.assignee)" :live="Some(s.audience.mapC(Opts.users))" clearLabel="未割り当て" /></template>
+        <template v-else-if='k == "sprint"'><span>スプリント</span><Combo :bind="Some(s.sprint)" :live="Some(sprintOpts(s))" clearLabel="バックログ" /></template>
+        <template v-else-if='k == "due"'><span>期日</span><input type="date" v-model="s.due"></template>
+        <template v-else-if='k == "start"'><span>開始日</span><input type="date" v-model="s.start"></template>
+        <template v-else-if='k == "labels"'>
+          <span>ラベル</span>
+          <div class="chips">
+            <label v-for="l in labels(s)" :key="l.id" class="chip"><input type="checkbox" :value="l.id.toString" v-model="s.labels"> {{ l.name }}</label>
+            <span v-if="labels(s).mapC(_.isEmpty)" class="muted small">ラベルはありません（タスクの画面で作れます）</span>
+          </div>
+        </template>
+        <template v-else-if='k == "description"'>
+          <span>説明</span>
+          <RichEditor placeholder="詳しい内容（@でメンション）" :projectId="Some(props.projectId)" :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s, props)" />
+        </template>
+        <template v-else-if='k == "more"'>
+          <a href="#" class="small" @click.prevent="s.more := !s.more.v">{{ s.more.mapC(m => if (m) "▾ 詳細を閉じる" else "▸ 詳細（" + foldedNames(s) + "）") }}</a>
+        </template>
+        <template v-else>
+          <template v-for="f in fieldOf(s, k)">
+            <span>{{ f.name }}{{ if (f.required) " *" else "" }}</span>
+            <FieldInput :field="f" :value="None" :live="true" :onChange="v => setField(s, f.id, v)" />
+          </template>
+        </template>
       </div>
-      <div class="field">
-        <span>ラベル</span>
-        <div class="chips">
-          <label v-for="l in labels(s)" :key="l.id" class="chip"><input type="checkbox" :value="l.id.toString" v-model="s.labels"> {{ l.name }}</label>
-          <span v-if="labels(s).mapC(_.isEmpty)" class="muted small">ラベルはありません（タスクの画面で作れます）</span>
-        </div>
-      </div>
-      <div v-for="f in fields(s)" :key="f.id" class="field">
-        <span>{{ f.name }}{{ if (f.required) " *" else "" }}</span>
-        <FieldInput :field="f" :value="None" :live="true" :onChange="v => setField(s, f.id, v)" />
-      </div>
-    </div>
-    <div class="field">
-      <span>説明</span>
-      <RichEditor placeholder="詳しい内容（@でメンション）" :projectId="Some(props.projectId)" :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s, props)" />
     </div>
     <p v-if="s.error.mapC(_.nonEmpty)" class="error">{{ s.error }}</p>
     <div v-if="s.saving" class="panel tpl-save">
@@ -208,8 +235,8 @@ def fields(s: State) = s.meta.mapC(_.map(_.fields).getOrElse(Nil))
 </template>
 
 <style scoped>
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0 .7rem; }
-.more { margin-top: .6rem; padding-top: .6rem; border-top: 1px dashed var(--line); }
+.items { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 .7rem; }
+.items .wide { grid-column: 1 / -1; }
 .actions { align-items: center; }
 .tpl-save { margin-top: .6rem; padding: .6rem .8rem; }
 </style>

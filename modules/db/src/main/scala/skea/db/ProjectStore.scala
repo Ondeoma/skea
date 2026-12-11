@@ -479,6 +479,18 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def reorderSprints(projectId: UUID, ids: List[UUID]): IO[Unit] = tx(reorderC("sprint", projectId, ids))
 
+  // ---------------------------------------------------------------- フォームの並び
+
+  /** 作成フォームと窓口の新しい問い合わせの項目の並び（保存したまま. 足りない項目は FormLayout で補う）。 */
+  def layout(projectId: UUID): IO[FormLayoutDto] = tx(layoutC(projectId))
+
+  def layoutC(projectId: UUID): ConnectionIO[FormLayoutDto] =
+    sql"select form_layout from project where id = $projectId".query[Json].option
+      .map(_.flatMap(_.as[FormLayoutDto].toOption).getOrElse(FormLayoutDto()))
+
+  def setLayout(projectId: UUID, l: FormLayoutDto): IO[Unit] =
+    tx(sql"update project set form_layout = ${l.asJson} where id = $projectId".update.run).void
+
   // ---------------------------------------------------------------- まとめて取得
 
   def meta(projectId: UUID, role: Role): IO[Option[ProjectMetaDto]] = tx(
@@ -490,7 +502,8 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
         fs <- fieldsC(projectId)
         ms <- membersC(projectId).map(_.filterNot(_.role == Roles.Requester)) // 担当者などの候補は、エージェントだけ
         ev <- sql"select coalesce(max(id), 0) from task_event where project_id = $projectId".query[Long].unique
-      } yield ProjectMetaDto(p, st, lb, sp, fs, ms, ev)
+        ly <- layoutC(projectId)
+      } yield ProjectMetaDto(p, st, lb, sp, fs, ms, ev, ly)
     })
   )
 }

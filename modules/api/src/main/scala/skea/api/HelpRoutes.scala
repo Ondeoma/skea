@@ -43,6 +43,8 @@ final class HelpRoutes(help: HelpStore,
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "search" => getHelpProjectSearch(req, pid)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "statuses" => getHelpProjectStatuses(req, pid)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "form" => getHelpProjectForm(req, pid)
+    case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "form-layout" =>
+      getHelpProjectFormLayout(req, pid)
     case req @ POST -> Root / "api" / "help" / "projects" / UuidVar(pid) / "uploads" => postHelpProjectUploads(req, pid)
     case req @ GET -> Root / "api" / "help" / "uploads" / UuidVar(id) => getHelpUpload(req, id)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "share-options" =>
@@ -150,6 +152,12 @@ final class HelpRoutes(help: HelpStore,
 
   private def getHelpProjectForm(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withHelpProject(req, pid)((_, _, _) => formFields(pid).flatMap(Ok(_)))
+
+  /** 新しい問い合わせの項目の並び（title・description と field:<ID>. 窓口のフォームに出す項目だけ）. */
+  private def getHelpProjectFormLayout(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withHelpProject(req, pid)((_, _, _) =>
+      (projects.layout(pid), formFields(pid)).mapN((l, fs) => FormLayout.help(l.help, fs)).flatMap(Ok(_))
+    )
 
   private def postHelpProjectUploads(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withHelpProject(req, pid)((s, _, _) =>
