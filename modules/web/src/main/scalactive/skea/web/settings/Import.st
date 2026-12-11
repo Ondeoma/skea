@@ -19,11 +19,15 @@ case class State(fileName: RV[String] = RV(""),
                  jiraToken: RV[String] = RV(""),
                  people: RV[Map[String, String]] = RV(Map.empty),
                  members: RV[List[UserBrief]] = RV(Nil),
+                 requesters: RV[List[UserBrief]] = RV(Nil),
                  act: ActionState)
 
 def initState() = State(act = useAction())
 
-def mounted(s: State): Unit = Store.audience(Store.pid).foreach(s.members := _)
+def mounted(s: State): Unit = {
+  Store.audience(Store.pid).foreach(s.members := _)
+  Api.requesters(Store.pid).foreach(s.requesters := _)
+}
 
 /** 取り込む項目と、その見出しの候補（大文字小文字は区別しない）. */
 val targets: List[(String, String, List[String])] = List(
@@ -171,10 +175,13 @@ def names(s: State): List[String] =
 
 /** その名前の人をどのメンバーにするか（選んでいなければ、同じ名前のメンバー. いなければ空） */
 def personOf(s: State, n: String): String =
-  s.people.v.getOrElse(n, s.members.v.find(_.name.equalsIgnoreCase(n)).fold("")(_.id.toString))
+  s.people.v.getOrElse(n, (s.members.v ++ s.requesters.v).find(_.name.equalsIgnoreCase(n)).fold("")(_.id.toString))
 
 def peopleList(s: State) = computed { names(s) }
-def memberOpts(s: State) = s.members.mapC(_.map(u => Opt(u.id.toString, u.name)))
+/** メンバーと、ヘルプデスクの"ユーザ"（報告者・コメントの作成者にだけなる） */
+def memberOpts(s: State) = computed {
+  s.members.v.map(u => Opt(u.id.toString, u.name)) ++ s.requesters.v.map(u => Opt(u.id.toString, s"${u.name}（ユーザ）"))
+}
 def personShows(s: State, n: String) = computed { personOf(s, n) }
 
 def preview(s: State) = computed { build(s).take(8) }
@@ -228,7 +235,8 @@ def template(): Unit = {
       <template v-if="peopleList(s).mapC(_.nonEmpty)">
         <h3>人の対応</h3>
         <p class="muted small">担当者・報告者・コメントの作成者を、このプロジェクトのメンバーに対応付けます。同じ名前のメンバーがいれば、最初からその人にしてあります。
-          「（空にする）」の人は、担当者・報告者を空にし、コメントは取り込んだ人の名前で作って先頭に元の作成者を書きます。</p>
+          「（空にする）」の人は、担当者・報告者を空にし、コメントは取り込んだ人の名前で作って先頭に元の作成者を書きます。
+          「（ユーザ）」はヘルプデスクの問い合わせをする人で、報告者・コメントの作成者にはなりますが、担当者は空にします。</p>
         <div class="maps">
           <div v-for="n in peopleList(s)" class="field"><span>{{ n }}</span>
             <Combo :live="Some(memberOpts(s))" :shows="Some(personShows(s, n))" clearLabel="（空にする）" :small="true"

@@ -174,10 +174,14 @@ final class ImportService(projects: ProjectStore,
     (
       projects.statuses(projectId),
       projects.sprints(projectId, includeClosed = true),
-      projects.audience(projectId, cfg.adminGroups).flatMap(a => users.namesAndEmails(a.map(_.id))),
+      projects.audience(projectId, cfg.adminGroups),
+      projects.requesters(projectId, cfg.adminGroups),
       tasks.importRefs(projectId)
-    ).tupled.flatMap {
-      (sts, sprints, all, imported) =>
+    ).tupled.flatMap { (sts, sprints, aud, rq, imported) =>
+      users.namesAndEmails((aud ++ rq).map(_.id)).map((sts, sprints, aud.map(_.id).toSet, _, imported))
+    }.flatMap {
+      (sts, sprints, agents, all, imported) =>
+        // members は報告者・コメントの作成者にできる人（ヘルプデスクの"ユーザ"を含む）. 担当者は agents（閲覧以上）だけ
         val members = all.map(_._1).toSet
         val warnings = List.newBuilder[String]
         val zone = Op.zone(cfg.timezone)
@@ -196,15 +200,21 @@ final class ImportService(projects: ProjectStore,
           val n = v.trim.toLowerCase
           people.getOrElse(n, byName(n))
         }
-        def who(row: Int, v: Option[String]): Option[UUID] = v.map(_.trim).filter(_.nonEmpty).flatMap { name =>
-          val n = name.toLowerCase
-          people.get(n) match {
-            case Some(id) => id
-            case None => byName(n).orElse {
-                warnings += s"${row}行目: 「$name」はプロジェクトのメンバーにいないため空にしました"; None
+        def who(row: Int, v: Option[String], assignee: Boolean): Option[UUID] =
+          v.map(_.trim).filter(_.nonEmpty).flatMap { name =>
+            val n = name.toLowerCase
+            val found = people.get(n) match {
+              case Some(id) => id
+              case None => byName(n).orElse {
+                  warnings += s"${row}行目: 「$name」はプロジェクトのメンバーにいないため空にしました"; None
+                }
+            }
+            found.filter(id =>
+              !assignee || agents(id) || {
+                warnings += s"${row}行目: 「$name」はユーザ（問い合わせ）のため、担当者を空にしました"; false
               }
+            )
           }
-        }
         // 親を先に作る（ref が取り込みの中にある親子だけをつなぐ）
         val refs = req.rows.flatMap(_.ref).toSet
         val (parents, children) = req.rows.zipWithIndex.partition((r, _) => !r.parentRef.exists(refs))
@@ -245,8 +255,8 @@ final class ImportService(projects: ProjectStore,
                 r,
                 st,
                 sp,
-                who(row, r.assignee),
-                who(row, r.reporter),
+                who(row, r.assignee, assignee = true),
+                who(row, r.reporter, assignee = false),
                 start,
                 due.filter(d => start.forall(s => !d.isBefore(s)))
               )

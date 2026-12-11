@@ -47,6 +47,7 @@ final class ProjectRoutes(projects: ProjectStore,
       deleteProjectGroup(req, pid, gid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "mention-groups" => getProjectMentionGroups(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "audience" => getProjectAudience(req, pid)
+    case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "requesters" => getProjectRequesters(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "statuses" => getProjectStatuses(req, pid)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "statuses" => postProjectStatuses(req, pid)
     case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "statuses" / "order" =>
@@ -259,6 +260,10 @@ final class ProjectRoutes(projects: ProjectStore,
 
   private def getProjectAudience(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.View)((_, _) => projects.audience(pid, cfg.adminGroups).flatMap(Ok(_)))
+
+  /** ヘルプデスクの"ユーザ"だけの人（取り込みの人の対応で、報告者・コメントの作成者にする）. 管理者だけ. */
+  private def getProjectRequesters(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withProject(req, pid, Role.Admin)((_, _) => projects.requesters(pid, cfg.adminGroups).flatMap(Ok(_)))
 
   private def getProjectStatuses(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.View)((_, _) => projects.statuses(pid).flatMap(Ok(_)))

@@ -41,6 +41,7 @@ object Api extends sbirds.web.ApiBase {
   def projectByKey(key: String): Future[ProjectDto] = get[ProjectDto](s"/api/projects/by-key/${enc(key)}")
   def meta(pid: UUID): Future[ProjectMetaDto] = get[ProjectMetaDto](s"/api/projects/$pid/meta")
   def audience(pid: UUID): Future[List[UserBrief]] = get[List[UserBrief]](s"/api/projects/$pid/audience")
+  def requesters(pid: UUID): Future[List[UserBrief]] = get[List[UserBrief]](s"/api/projects/$pid/requesters")
   def board(pid: UUID): Future[BoardDto] = get[BoardDto](s"/api/projects/$pid/board")
   def backlog(pid: UUID): Future[BacklogDto] = get[BacklogDto](s"/api/projects/$pid/backlog")
   def gantt(pid: UUID, done: Boolean): Future[GanttDto] = get[GanttDto](s"/api/projects/$pid/gantt?done=$done")

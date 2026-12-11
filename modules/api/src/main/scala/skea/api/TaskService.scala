@@ -24,13 +24,20 @@ final class TaskService(tasks: TaskStore,
 
   private def link(key: String) = s"/tasks/$key"
 
-  /** 担当者・報告者は、そのプロジェクトを見られる人だけ。 */
-  def peopleOk(projectId: UUID, ids: List[UUID]): IO[Either[AppError, Unit]] =
-    if ids.isEmpty then IO.pure(Right(()))
+  /** 担当者などは、そのプロジェクトを見られる人だけ。報告者（reporters）は、ヘルプデスクの"ユーザ"でもよい。 */
+  def peopleOk(projectId: UUID, ids: List[UUID], reporters: List[UUID] = Nil): IO[Either[AppError, Unit]] =
+    if ids.isEmpty && reporters.isEmpty then IO.pure(Right(()))
     else
-      projects.audience(projectId, adminGroups).map { a =>
+      (
+        projects.audience(projectId, adminGroups),
+        if reporters.isEmpty then IO.pure(Nil) else projects.requesters(projectId, adminGroups)
+      ).mapN { (a, rq) =>
         val members = a.map(_.id).toSet
-        Either.cond(ids.forall(members), (), AppError(ErrorCode.TaskAssigneeNotMember))
+        Either.cond(
+          ids.forall(members) && reporters.forall(id => members(id) || rq.exists(_.id == id)),
+          (),
+          AppError(ErrorCode.TaskAssigneeNotMember)
+        )
       }
 
   private def needWrite(op: Op): Either[AppError, Unit] =
@@ -63,7 +70,7 @@ final class TaskService(tasks: TaskStore,
       case Right((_, start, due)) =>
         access.project(op.s, projectId, need).flatMap {
           case Left(f) => IO.pure(Left(f): Either[AppError, Unit])
-          case Right(_) => peopleOk(projectId, r.assigneeId.toList ++ r.reporterId.toList)
+          case Right(_) => peopleOk(projectId, r.assigneeId.toList, r.reporterId.toList)
         }.flatMap {
           case Left(f) => IO.pure(Left(f))
           case Right(_) =>
@@ -202,8 +209,8 @@ final class TaskService(tasks: TaskStore,
       case Left(f) => IO.pure(Left(f))
       case Right(_) => peopleOk(
           task.projectId,
-          ch.assigneeId.flatten.filterNot(task.assigneeId.contains).toList ++
-            ch.reporterId.flatten.filterNot(task.reporterId.contains).toList
+          ch.assigneeId.flatten.filterNot(task.assigneeId.contains).toList,
+          ch.reporterId.flatten.filterNot(task.reporterId.contains).toList
         ).flatMap {
           case Left(f) => IO.pure(Left(f))
           case Right(_) => tasks.update(task.id, ch)

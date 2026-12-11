@@ -22,6 +22,7 @@ object ApiCatalog {
     Endpoint("GET", "/api/projects/{projectId}/groups", "グループの権限"),
     Endpoint("PUT", "/api/projects/{projectId}/groups", "グループの権限を設定 {groupName, role}"),
     Endpoint("GET", "/api/projects/{projectId}/audience", "プロジェクトを閲覧できるユーザー（担当者の候補）"),
+    Endpoint("GET", "/api/projects/{projectId}/requesters", "ヘルプデスクのユーザ（問い合わせ）だけの人（報告者の候補. 管理者だけ）"),
     Endpoint(
       "POST",
       "/api/projects/{projectId}/statuses",

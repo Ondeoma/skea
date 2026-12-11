@@ -215,6 +215,44 @@ class ImportSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("ユーザ（問い合わせ）は、報告者・コメントの作成者にはなるが、担当者にはならない") { env =>
+    val pkey = "U" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    for {
+      a <- env.user("取り込み 六郎")
+      (adm, at) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      q <- env.user("問い合わせ 七子")
+      (rq, _) = q
+      p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "問い合わせの取り込み", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, true, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(rq.id, Roles.Requester).asJson).map(r =>
+        assertEquals(r._1, Status.NoContent)
+      )
+      // 画面の候補（管理者だけが取れる）
+      cands <- env.get(at, s"/api/projects/$pid/requesters").map(_._2.as[List[UserBrief]].toOption.get)
+      _ = assertEquals(cands.map(_.id), List(rq.id))
+      rows = List(ImportRow(
+        "問い合わせ",
+        ref = Some("H-1"),
+        assignee = Some("Nanako"),
+        reporter = Some("Nanako"),
+        comments = List("15/Nov/26 10:05 AM;Nanako;よろしくお願いします")
+      ))
+      r <- env.post(
+        at,
+        s"/api/projects/$pid/import",
+        ImportReq(rows, dryRun = false, None, None, Map("Nanako" -> rq.id.toString)).asJson
+      )
+      res = r._2.as[ImportResultDto].toOption.get
+      _ = assertEquals(res.warnings, List("1行目: 「Nanako」はユーザ（問い合わせ）のため、担当者を空にしました"))
+      t <- env.get(at, s"/api/tasks/${res.keys("H-1")}").map(_._2.as[TaskDetailDto].toOption.get)
+      _ = assertEquals((t.task.assignee.map(_.id), t.task.reporter.map(_.id)), (None, Some(rq.id)))
+      cs <- env.get(at, s"/api/tasks/${res.keys("H-1")}/comments").map(_._2.as[List[CommentDto]].toOption.get)
+      _ = assertEquals(cs.map(_.author.map(_.id)), List(Some(rq.id)))
+    } yield ()
+  }
+
   withEnv("ないスプリントは完了済みで作り、終わっていないタスクはバックログに入れる") { env =>
     val pkey = "S" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
     for {

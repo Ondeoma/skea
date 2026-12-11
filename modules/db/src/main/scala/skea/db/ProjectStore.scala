@@ -248,16 +248,31 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
   /** プロジェクトを閲覧できる有効なユーザー（メンションの候補・通知の宛先の確認）。ヘルプデスクの"ユーザ"は含めない。 */
   def audience(projectId: UUID, adminGroups: Set[String]): IO[List[UserBrief]] = tx(audienceC(projectId, adminGroups))
 
-  def audienceC(projectId: UUID, adminGroups: Set[String]): ConnectionIO[List[UserBrief]] =
-    sql"""select distinct u.id, u.name, u.avatar_url from app_user u
+  /** ヘルプデスクの"ユーザ"としてだけ参加している有効なユーザー（閲覧以上の人は含めない. 報告者・コメントの作成者の候補）。 */
+  def requesters(projectId: UUID, adminGroups: Set[String]): IO[List[UserBrief]] = tx(
+    (audienceC(projectId, adminGroups, withRequesters = true), audienceC(projectId, adminGroups)).mapN { (all, aud) =>
+      val ids = aud.map(_.id).toSet; all.filterNot(u => ids(u.id))
+    }
+  )
+
+  /** withRequesters なら、ヘルプデスクの"ユーザ"も含める。 */
+  def audienceC(projectId: UUID,
+                adminGroups: Set[String],
+                withRequesters: Boolean = false): ConnectionIO[List[UserBrief]] = {
+    val role = if withRequesters then fr"true" else fr"m.role <> 'requester'"
+    val groupRole = if withRequesters then fr"true" else fr"pg.role <> 'requester'"
+    (fr"""select distinct u.id, u.name, u.avatar_url from app_user u
           where not u.disabled and (
             u.is_admin
-            or exists(select 1 from project_member m where m.project_id = $projectId and m.user_id = u.id and m.role <> 'requester')
+            or exists(select 1 from project_member m where m.project_id = $projectId and m.user_id = u.id and""" ++
+      role ++
+      fr""")
             or exists(select 1 from project_group_member pg join group_member gm on gm.group_id = pg.group_id
-                      where pg.project_id = $projectId and gm.user_id = u.id and pg.role <> 'requester')
+                      where pg.project_id = $projectId and gm.user_id = u.id and""" ++ groupRole ++ fr""")
             or exists(select 1 from group_member gm join user_group g on g.id = gm.group_id
                       where gm.user_id = u.id and g.name = any(${adminGroups.toArray})))
-          order by u.name""".query[UserBrief].to[List]
+          order by u.name""").query[UserBrief].to[List]
+  }
 
   // ---------------------------------------------------------------- ステータス
 
