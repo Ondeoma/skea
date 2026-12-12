@@ -68,6 +68,8 @@ final class JiraFetch(http: Client[IO], maxBytes: Long) {
           }
         }.handleError {
           case r: sbirds.net.NetGuard.Rejected => Left(s"取れませんでした（${NetGuard.message(r)}）")
+          // ウイルスが見つかったときなど、利用者に見せてよい理由のもの
+          case e: sbirds.shared.AppError => Left(e.message)
           // 例外の文（内部のアドレスなどを含みうる）は返さず、種類だけを知らせる
           case e => Left(s"取れませんでした（${e.getClass.getSimpleName}）")
         }
