@@ -140,9 +140,9 @@ final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
           )}) where id = ${m.id}""".update.run
     }
 
-  /** メールを送ってよいか（ユーザーが有効で、その種類のメールを止めていない）。宛先のアドレスを返す。 */
+  /** メールを送ってよいか（ユーザーが有効（IdP で停止中でもない）で、その種類のメールを止めていない）。宛先のアドレスを返す。 */
   def mailTarget(userId: UUID, kind: Option[String]): IO[Option[(String, String)]] = tx(
-    sql"""select u.email, u.name from app_user u where u.id = $userId and not u.disabled and u.email is not null
+    sql"""select u.email, u.name from app_user u where u.id = $userId and not u.disabled and u.idp_revoked_at is null and u.email is not null
           and not exists(select 1 from notify_pref p where p.user_id = u.id and p.kind = ${kind.getOrElse(
         ""
       )} and not p.email)"""

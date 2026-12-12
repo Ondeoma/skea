@@ -119,7 +119,7 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
               <td class="small">{{ u.groups.mkString(", ") }}</td>
               <td class="small">{{ u.lastLoginAt.map(Fmt.ago).getOrElse("") }}</td>
               <td><input type="checkbox" :checked="u.isAdmin" :disabled="me(u)" @change="setUser(s, u, Some(Dom.checked(event)), None)"></td>
-              <td><input type="checkbox" :checked="u.disabled" :disabled="me(u)" @change="setUser(s, u, None, Some(Dom.checked(event)))"></td>
+              <td><input type="checkbox" :checked="u.disabled" :disabled="me(u)" @change="setUser(s, u, None, Some(Dom.checked(event)))"> <span v-if="u.idpRevoked" class="badge" title="IdP（sruru）で使えなくなっています。IdP で戻すと自動で使えるようになります">IdP で停止中</span></td>
             </tr>
           </tbody>
         </table>

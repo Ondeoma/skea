@@ -175,9 +175,11 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def members(projectId: UUID): IO[List[MemberDto]] = tx(membersC(projectId))
 
-  def membersC(projectId: UUID): ConnectionIO[List[MemberDto]] =
-    sql"""select u.id, u.name, u.avatar_url, m.role from project_member m join app_user u on u.id = m.user_id
-          where m.project_id = $projectId and not u.disabled order by u.name"""
+  /** candidates なら、選ぶ候補にする人だけ（IdP で止めた人も除く）。メンバーの一覧の表示は、無効な人だけを除く。 */
+  def membersC(projectId: UUID, candidates: Boolean = false): ConnectionIO[List[MemberDto]] =
+    (fr"""select u.id, u.name, u.avatar_url, m.role from project_member m join app_user u on u.id = m.user_id
+          where m.project_id = $projectId and""" ++ (if candidates then UserSql.usable("u") else fr"not u.disabled") ++
+      fr"order by u.name")
       .query[(UUID, String, Option[String], String)].map((id, n, a, r) => MemberDto(UserBrief(id, n, a), r)).to[List]
 
   def setMember(projectId: UUID, userId: UUID, role: Role): IO[Unit] = tx(
@@ -209,10 +211,11 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
       case _ => List("view", "edit", "admin")
     }
     tx(sql"""select m.user_id from project_member m join app_user u on u.id = m.user_id
-             where m.project_id = $projectId and m.role = any(${roles.toArray}) and not u.disabled
+             where m.project_id = $projectId and m.role = any(${roles.toArray}) and not u.disabled and u.idp_revoked_at is null
            union
            select gm.user_id from project_group_member pg join group_member gm on gm.group_id = pg.group_id join app_user u on u.id = gm.user_id
-             where pg.project_id = $projectId and pg.role = any(${roles.toArray}) and not u.disabled""".query[
+             where pg.project_id = $projectId and pg.role = any(${roles.toArray}) and not u.disabled
+               and u.idp_revoked_at is null""".query[
       UUID
     ].to[List])
   }
@@ -262,7 +265,7 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
     val role = if withRequesters then fr"true" else fr"m.role <> 'requester'"
     val groupRole = if withRequesters then fr"true" else fr"pg.role <> 'requester'"
     (fr"""select distinct u.id, u.name, u.avatar_url from app_user u
-          where not u.disabled and (
+          where not u.disabled and u.idp_revoked_at is null and (
             u.is_admin
             or exists(select 1 from project_member m where m.project_id = $projectId and m.user_id = u.id and""" ++
       role ++
@@ -500,7 +503,7 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
         lb <- labelsC(projectId)
         sp <- sprintsC(projectId, includeClosed = false)
         fs <- fieldsC(projectId)
-        ms <- membersC(projectId).map(_.filterNot(_.role == Roles.Requester)) // 担当者などの候補は、エージェントだけ
+        ms <- membersC(projectId, candidates = true).map(_.filterNot(_.role == Roles.Requester)) // 担当者などの候補は、エージェントだけ
         ev <- sql"select coalesce(max(id), 0) from task_event where project_id = $projectId".query[Long].unique
         ly <- layoutC(projectId)
       } yield ProjectMetaDto(p, st, lb, sp, fs, ms, ev, ly)

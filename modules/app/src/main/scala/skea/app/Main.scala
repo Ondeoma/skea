@@ -21,7 +21,9 @@ import skea.db.*
 import skea.integrations.ScmApi
 import sbirds.mail.{SmtpConfig, SmtpMailer}
 import sbirds.observe.{HttpClientTelemetry, HttpTelemetry, Metrics, RumRoutes, Telemetry}
-import sbirds.http.{BodyLimit, Errors, Health, RateLimit, RateLimitConfig, SecurityHeaders, Spa}
+import sbirds.http.{
+  BodyLimit, Errors, Health, RateLimit, RateLimitConfig, SecurityHeaders, Spa, UserEventRoutes, UserReconciler
+}
 import sbirds.shared.AppError
 import sbirds.storage.{S3BlobStore, S3Config}
 
@@ -132,6 +134,9 @@ object Main extends IOApp.Simple {
         feed = new EventFeed(tasks, topic)
         cache <- Resource.eval(LinkServiceRoutes.newCache)
         _ <- Resource.eval(startupNotes(cfg))
+        // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）
+        idpEvents = new IdpUserEvents(users)
+        directory = new IdpDirectory(http, cfg.oidc)
         loops = List[IO[Unit]](
           notifier.mailLoop(mailer),
           hooks.loop,
@@ -144,7 +149,7 @@ object Main extends IOApp.Simple {
           feed.loop,
           dueLoop(tasks, activity, notifier, lock, cfg),
           purgeLoop(users, activity, help, files, lock)
-        )
+        ) :+ UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs)
         _ <- loops.traverse_(_.background)
         rest =
           // ロードバランサー用のヘルスチェック。DB（プライマリ）に書けない状態なら 503
@@ -153,6 +158,7 @@ object Main extends IOApp.Simple {
             s"ok ${cfg.nodeId}",
             e => Log.report(ErrorCode.HealthCheckFailed, "", e)
           ) <+>
+            UserEventRoutes.optional(oidc, idpEvents) <+>
             new AuthRoutes(oidc, users, activity, sess, access, cfg.api).routes <+>
             new UserRoutes(
               users,
@@ -160,7 +166,7 @@ object Main extends IOApp.Simple {
               activity,
               blobs,
               emojis,
-              new IdpDirectory(http, cfg.oidc),
+              directory,
               sess,
               access
             ).routes <+>
