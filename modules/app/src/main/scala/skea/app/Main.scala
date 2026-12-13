@@ -74,10 +74,10 @@ object Main extends IOApp.Simple {
         projects = new ProjectStore(xa)
         tasks = new TaskStore(xa)
         activity = new ActivityStore(xa)
-        integ = new IntegrationStore(xa)
-        search = new SearchStore(xa, tasks)
         lock = new JobLock(xa, cfg.nodeId)
-        box = SecretBox(cfg.appSecret)
+        box = SecretBox(cfg.appSecret, sbirds.auth.SecretBox.previous(sys.env.get("APP_SECRET_PREVIOUS")))
+        integ = new IntegrationStore(xa, box)
+        search = new SearchStore(xa, tasks)
         oidc <- Resource.eval(cfg.oidc.traverse(OidcClient.create(_, http)))
         blobs <- blobStore(cfg)
         sess = new SessionAuth(users, cfg.api)
@@ -116,7 +116,7 @@ object Main extends IOApp.Simple {
           lock,
           cfg.api
         )
-        scm = new ScmService(integ, tasks, projects, hub, new ScmApi(outHttp), box, lock)
+        scm = new ScmService(integ, tasks, projects, hub, new ScmApi(outHttp), lock)
         mailer = cfg.smtp.map(new SmtpMailer(_))
         tplStore = new TemplateStore(xa)
         emojis = new EmojiStore(xa)
@@ -148,6 +148,7 @@ object Main extends IOApp.Simple {
           tplSvc.loop,
           feed.loop,
           dueLoop(tasks, activity, notifier, lock, cfg),
+          Secrets.migrate(xa, lock, box),
           purgeLoop(users, activity, help, files, lock)
         ) :+ UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs)
         _ <- loops.traverse_(_.background)
@@ -196,7 +197,6 @@ object Main extends IOApp.Simple {
               stuiCh,
               engine,
               scm,
-              box,
               sess,
               access,
               cfg.api

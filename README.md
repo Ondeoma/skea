@@ -99,7 +99,8 @@ java -cp 'dist/lib/*' skea.app.Main
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | OIDC。Redirect URI は `${PUBLIC_URL}/auth/callback`。ログアウトでは IdP からもログアウトし、`${PUBLIC_URL}/` に戻る（sruru 以外の IdP では、この戻り先も登録する） |
 | `OIDC_GROUPS_CLAIM` | 所属グループのクレーム名（既定 `groups`） |
 | `ADMIN_GROUPS` | システム管理者にするグループ（カンマ区切り）。画面からも管理者を付けられる |
-| `APP_SECRET` | 秘密の値の暗号化（SCM のトークン・外部サービスの OAuth トークン）に使う16文字以上の値 |
+| `APP_SECRET` | 秘密の値の暗号化（Webhook の URL と秘密の値・リポジトリの秘密の値とトークン・自動化の受信 Webhook のトークン・外部サービスの OAuth トークン）に使う32文字以上の乱数（`openssl rand -base64 48` など）。32文字に満たなければ起動しない |
+| `APP_SECRET_PREVIOUS` | 前の `APP_SECRET`（カンマ区切りで複数可）。`APP_SECRET` を入れ替えるときだけ入れる。起動のときに前の鍵の値を今の鍵で書き直す（ログの `[secret-rewrap]`）ので、済んだら外す |
 | `STATIC_DIR` | ビルド済みの画面（`dist/static`） |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | 添付ファイル（未設定なら添付は使えない） |
 | `CLAMAV` / `CLAMAV_ON_FAIL` / `CLAMAV_MAX_MB` | 保存の前のウイルスチェック（clamd の `host:port`。未設定なら調べない）。対象は添付ファイル・アバター・絵文字（Jira の取り込みを含む）。ウイルスなら保存しない（SBL-1101）。clamd につながらないときは `reject`（既定。SBL-9501 で断る）か `allow`（調べずに保存）。`CLAMAV_MAX_MB`（既定 100）より大きいものは調べない |
@@ -158,11 +159,11 @@ MCP のツール: `search_tasks`・`get_task`・`create_task`・`update_task`・
 
 ## 連携の設定
 
-- **GitHub / GitLab / Bitbucket / Forgejo**: プロジェクトの「設定 → リポジトリ連携」でリポジトリを追加し、表示された Webhook の URL と秘密の値を
+- **GitHub / GitLab / Bitbucket / Forgejo**: プロジェクトの「設定 → リポジトリ連携」でリポジトリを追加し、表示された Webhook の URL と秘密の値（追加したときと作り直したときだけ表示）を
   リポジトリの Webhook（push イベント、JSON）に設定します。コミットメッセージに `KEY-123` を書くとタスクにリンクされます。
   Webhook を使えない場合はアクセストークンを登録すると5分ごとにコミットを取得します。
   「サービス全体（すべてのリポジトリ）」を選ぶと、組織・グループ・サーバー全体の Webhook で、すべてのリポジトリの push を受け取ります。
-- **Webhook（送信）**: 「設定 → Webhook」。本文の HMAC-SHA256 を `X-Skea-Signature: sha256=…` に付けます。
+- **Webhook（送信）**: 「設定 → Webhook」。本文の HMAC-SHA256 を `X-Skea-Signature: sha256=…` に付けます（秘密の値は、追加したときと作り直したときだけ表示します）。
   「送信内容の見本」でイベントごとの JSON の例を、「送信履歴」で実際に送った本文を見られます。
 - **skiwi など外部のサービス**: `OAUTH_CLIENTS` に登録すると、そのサービスが OAuth 2.0（認可コード + PKCE）で、
   ユーザーごとに読み取り専用のトークンを受け取れます（`/oauth/authorize`・`/oauth/token`・`/oauth/revoke`）。

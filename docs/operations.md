@@ -70,7 +70,8 @@
 1. 開発機で `scripts/dist.sh` → `dist/`（`lib/*.jar` と `static/`）を各 VM の `/opt/skea/releases/<日付>/` に置き、`/opt/skea/current` をシンボリックリンクで向ける。
 2. `useradd -r -s /usr/sbin/nologin skea`。[skea.env](../deploy/vm/skea.env) を `/etc/skea/skea.env`（0600）に、
    [skea.service](../deploy/vm/skea.service) を `/etc/systemd/system/` に置き、`NODE_ID` をノードごとに変える。
-   `APP_SECRET` は3台共通の長いランダム値（`openssl rand -base64 32`）。**変えると保存済みの SCM のトークン・外部サービスの OAuth トークンを読めなくなる。**
+   `APP_SECRET` は3台共通の32文字以上のランダム値（`openssl rand -base64 48`）。**そのまま変えると、保存済みの秘密の値（Webhook・リポジトリ・外部サービスの OAuth トークンなど）を読めなくなる。**
+   入れ替えるときは、新しい値を `APP_SECRET` に、前の値を `APP_SECRET_PREVIOUS` に入れて3台を起動し直し、ログの `[secret-rewrap]` で書き直しが済んだら `APP_SECRET_PREVIOUS` を外す。
 3. `systemctl enable --now skea`。初回起動時に1台が DB マイグレーションを行う（他は Flyway のロック待ち）。
 4. 確認: `curl http://10.0.0.11:8080/healthz` → `ok skea1`。
 

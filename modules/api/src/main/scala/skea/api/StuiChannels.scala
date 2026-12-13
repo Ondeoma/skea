@@ -32,7 +32,11 @@ final class StuiChannels(tokens: IntegrationTokenStore, http: Client[IO], box: S
 
   def configured: Boolean = service.isDefined
 
-  private def token(userId: UUID): IO[Option[String]] = tokens.token(userId, Provider).map(_.flatMap(box.decrypt))
+  private def token(userId: UUID): IO[Option[String]] =
+    tokens.token(
+      userId,
+      Provider
+    ).map(_.flatMap(box.decrypt(_, sbirds.links.LinkClient.tokenContext(userId, Provider))))
 
   def connected(userId: UUID): IO[Boolean] = token(userId).map(_.isDefined)
 

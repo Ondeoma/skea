@@ -8,7 +8,6 @@ import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import sbirds.auth.Crypto
-import skea.auth.SecretBox
 import skea.core.*
 import skea.db.*
 import skea.integrations.ScmProvider
@@ -26,7 +25,6 @@ final class IntegrationRoutes(integ: IntegrationStore,
                               stui: StuiChannels,
                               automation: AutomationEngine,
                               scm: ScmService,
-                              box: SecretBox,
                               val sessions: SessionAuth,
                               val access: ProjectAccess,
                               cfg: ApiConfig) extends RouteSupport {
@@ -42,6 +40,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
       getProjectWebhooksSample(req, pid)
     case req @ GET -> Root / "api" / "webhooks" / UuidVar(id) / "deliveries" => getWebhookDeliveries(req, id)
     case req @ POST -> Root / "api" / "webhooks" / UuidVar(id) / "test" => postWebhookTest(req, id)
+    case req @ POST -> Root / "api" / "webhooks" / UuidVar(id) / "secret" => postWebhookSecret(req, id)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "automations" => getProjectAutomations(req, pid)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "automations" => postProjectAutomations(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "automation-runs" => getProjectAutomationRuns(req, pid)
@@ -56,23 +55,26 @@ final class IntegrationRoutes(integ: IntegrationStore,
     case req @ PUT -> Root / "api" / "repos" / UuidVar(id) => putRepo(req, id)
     case req @ DELETE -> Root / "api" / "repos" / UuidVar(id) => deleteRepo(req, id)
     case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "poll" => postRepoPoll(req, id)
+    case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "secret" => postRepoSecret(req, id)
     case req @ POST -> Root / "hooks" / "scm" / UuidVar(id) => postHooksScm(req, id)
   }
 
-  private def hookDto(w: WebhookRow): IO[WebhookDto] = {
+  /** 署名の秘密は、作ったとき・作り直したとき（shown）だけ返す. stui のチャンネル・受信 Webhook の URL は返さない. */
+  private def hookDto(w: WebhookRow, shown: Option[String] = None): IO[WebhookDto] = {
     val stuiKind = WebhookKind.isStui(w.kind)
     w.ownerId.flatTraverse(users.find).map(o =>
       WebhookDto(
         w.id,
         w.name,
         if stuiKind then "" else w.url,
-        if stuiKind then "" else w.secret,
+        shown.filter(_ => !stuiKind),
         w.events,
         w.enabled,
         w.kind,
         w.channelId,
         w.channelName,
-        o.map(u => UserBrief(u.id, u.name, u.avatarUrl))
+        o.map(u => UserBrief(u.id, u.name, u.avatarUrl)),
+        !stuiKind && w.secret.isDefined
       )
     )
   }
@@ -196,7 +198,8 @@ final class IntegrationRoutes(integ: IntegrationStore,
       )
     )
 
-  private def repoDto(r: RepoRow) =
+  /** 署名の秘密は、作ったとき・作り直したとき（shown）だけ返す. */
+  private def repoDto(r: RepoRow, shown: Option[String] = None) =
     RepoDto(
       r.id,
       r.provider,
@@ -205,10 +208,11 @@ final class IntegrationRoutes(integ: IntegrationStore,
       r.apiUrl,
       r.branch,
       s"${cfg.publicUrl}/hooks/scm/${r.id}",
-      r.secret,
-      r.tokenEnc.isDefined,
+      shown,
+      r.hasToken,
       r.lastPolledAt,
-      r.allRepos
+      r.allRepos,
+      r.secret.isDefined
     )
 
   /** 受信 Webhook のトリガーなら、新しい秘密の値（すでにあるルールでは保存されている値を使い続ける）。 */
@@ -239,7 +243,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
     )
 
   private def getProjectWebhooks(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Admin)((_, _) => integ.webhooks(pid).flatMap(_.traverse(hookDto)).flatMap(Ok(_)))
+    withProject(req, pid, Role.Admin)((_, _) => integ.webhooks(pid).flatMap(_.traverse(hookDto(_))).flatMap(Ok(_)))
 
   private def postProjectWebhooks(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((s, _) =>
@@ -247,14 +251,17 @@ final class IntegrationRoutes(integ: IntegrationStore,
         checkHook(s, pid, r, None).flatMap {
           case Left(m) => err(ErrorCode.InvalidInput, m)
           case Right(SavedHook(x, owner, hid, _)) =>
-            integ.createWebhook(pid, x, Crypto.randomToken(24), owner, hid).flatMap(id =>
+            val secret = Crypto.randomToken(24)
+            // stui の受信 Webhook の URL は鍵なので、監査ログに残さない
+            val url = if WebhookKind.isStui(x.kind.getOrElse("")) then "" else x.url
+            integ.createWebhook(pid, x, secret, owner, hid).flatMap(id =>
               activity.auditBy(
                 s,
                 "webhook.create",
                 pid,
-                Json.obj("kind" -> x.kind.asJson, "url" -> x.url.asJson, "channel" -> x.channelName.asJson)
+                Json.obj("kind" -> x.kind.asJson, "url" -> url.asJson, "channel" -> x.channelName.asJson)
               ) *>
-                integ.webhook(id).flatMap(_.traverse(hookDto)).flatMap(Created(_))
+                integ.webhook(id).flatMap(_.traverse(hookDto(_, Some(secret)))).flatMap(Created(_))
             )
         }
       )
@@ -271,6 +278,17 @@ final class IntegrationRoutes(integ: IntegrationStore,
               NoContent()
         }
       )
+    )
+
+  /** 署名の秘密を作り直す（新しい値は、この応答でだけ返す）. stui のチャンネル・受信 Webhook には無い. */
+  private def postWebhookSecret(req: Request[IO], id: UUID): IO[Response[IO]] =
+    withItem(req, integ.webhook(id), "Webhook")(_.projectId)((s, w) =>
+      if WebhookKind.isStui(w.kind) then err(ErrorCode.InvalidInput, "stui への通知には秘密の値がありません")
+      else {
+        val secret = Crypto.randomToken(24)
+        integ.resetWebhookSecret(id, secret) *> activity.auditBy(s, "webhook.secret_reset", w.projectId) *>
+          integ.webhook(id).flatMap(_.traverse(hookDto(_, Some(secret)))).flatMap(Ok(_))
+      }
     )
 
   private def getIntegrationsStuiChannels(req: Request[IO]): IO[Response[IO]] =
@@ -311,7 +329,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
           UUID.randomUUID(),
           w.id,
           w.url,
-          w.secret,
+          w.secret.getOrElse(""),
           "ping",
           payload,
           0,
@@ -389,7 +407,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
   private def getProjectRepos(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.View)((_, r) =>
       integ.repos(pid).flatMap(rs =>
-        Ok(rs.map(repoDto).map(d => if r >= Role.Admin then d else d.copy(secret = "")))
+        Ok(rs.map(repoDto(_)))
       )
     )
 
@@ -403,15 +421,16 @@ final class IntegrationRoutes(integ: IntegrationStore,
           case Some(_) if r.apiUrl.exists(u => u.trim.nonEmpty && !httpUrl(u)) =>
             err(ErrorCode.ScmApiUrlInvalid)
           case Some(p) =>
+            val secret = Crypto.randomToken(24)
             integ.createRepo(
               pid,
               r.copy(provider = p.asString, name = r.name.trim),
-              Crypto.randomToken(24),
-              r.token.filter(_.trim.nonEmpty).map(box.encrypt)
+              secret,
+              r.token.filter(_.trim.nonEmpty)
             )
               .flatMap(id =>
                 activity.auditBy(s, "repo.create", pid, Json.obj("name" -> r.name.asJson)) *>
-                  integ.repo(id).flatMap(x => Created(x.map(repoDto)))
+                  integ.repo(id).flatMap(x => Created(x.map(repoDto(_, Some(secret)))))
               )
         }
       )
@@ -432,7 +451,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
             integ.updateRepo(
               id,
               r.copy(provider = p.asString),
-              newToken.map(box.encrypt),
+              newToken,
               r.token.contains("") || (moved && newToken.isEmpty)
             ) *>
               activity.auditBy(s, "repo.update", old.projectId) *> NoContent()
@@ -449,6 +468,14 @@ final class IntegrationRoutes(integ: IntegrationStore,
     withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((_, r) =>
       respond(scm.poll(r))(n => Ok(Json.obj("linked" -> n.asJson)))
     )
+
+  /** Webhook の署名の秘密を作り直す（新しい値は、この応答でだけ返す）. */
+  private def postRepoSecret(req: Request[IO], id: UUID): IO[Response[IO]] =
+    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) => {
+      val secret = Crypto.randomToken(24)
+      integ.resetRepoSecret(id, secret) *> activity.auditBy(s, "repo.secret_reset", r.projectId) *>
+        integ.repo(id).flatMap(x => Ok(x.map(repoDto(_, Some(secret)))))
+    })
 
   private def postHooksScm(req: Request[IO], id: UUID): IO[Response[IO]] =
     req.body.compile.to(Array).flatMap(b =>

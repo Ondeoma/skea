@@ -16,7 +16,8 @@ case class State(repos: RV[List[RepoDto]] = RV(Nil),
                  apiUrl: RV[String] = RV(""),
                  branch: RV[String] = RV(""),
                  token: RV[String] = RV(""),
-                 allRepos: RV[Boolean] = RV(false))
+                 allRepos: RV[Boolean] = RV(false),
+                 secret: RV[Option[(java.util.UUID, String)]] = RV(None))
 
 def initState() = State()
 
@@ -36,10 +37,19 @@ def save(s: State): Unit = {
     Option(s.token.v.trim).filter(_.nonEmpty), Some(s.allRepos.v))
   val f = s.editing.v.flatten match {
     case Some(x) => Api.putUnit(s"/api/repos/${x.id}", r.asJson)
-    case None    => Api.post[RepoDto](s"/api/projects/${Store.pid}/repos", r.asJson).map(_ => ())
+    case None    => Api.post[RepoDto](s"/api/projects/${Store.pid}/repos", r.asJson).map(showSecret(s, _))
   }
   Toasts.report(f) { _ => s.editing := None; load(s) }
 }
+
+/** 署名の秘密は、作ったときと作り直したときだけ届く（この画面を開いている間だけ表示する）. */
+def showSecret(s: State, r: RepoDto): Unit = r.secret.foreach(v => s.secret := Some(r.id -> v))
+def secretOf(s: State, r: RepoDto) = s.secret.mapC(_.collect { case (id, v) if id == r.id => v })
+
+def resetSecret(s: State, r: RepoDto): Unit =
+  Dialog.confirm(s"「${title(r)}」の秘密の値を作り直しますか？（リポジトリ側の Webhook の設定も新しい値に変えてください）") {
+    Toasts.report(Api.post[RepoDto](s"/api/repos/${r.id}/secret")) { x => showSecret(s, x); load(s) }
+  }
 
 def remove(s: State, r: RepoDto): Unit =
   Dialog.confirm(s"「${r.name}」の連携をやめますか？（リンク済みのコミットも消えます）") { Toasts.report(Api.delete(s"/api/repos/${r.id}"))(_ => load(s)) }
@@ -92,7 +102,11 @@ def secretHelp(p: String): String = p match {
       <div v-if="Store.isProjectAdmin" class="small hook">
         <div class="muted">{{ hookHelp(r) }}</div>
         <div>Webhook の URL: <code>{{ r.hookUrl }}</code> <button class="ghost small" @click="Dom.copy(r.hookUrl)">コピー</button></div>
-        <div>秘密の値（{{ secretHelp(r.provider) }}）: <code>{{ r.secret }}</code> <button class="ghost small" @click="Dom.copy(r.secret)">コピー</button></div>
+        <div v-if="secretOf(s, r).mapC(_.isDefined)">秘密の値（{{ secretHelp(r.provider) }}）: <code>{{ secretOf(s, r).mapC(_.getOrElse("")) }}</code>
+          <button class="ghost small" @click='Dom.copy(secretOf(s, r).v.getOrElse(""))'>コピー</button>
+          <span class="muted">（この値は今だけ表示します）</span></div>
+        <div v-else>秘密の値（{{ secretHelp(r.provider) }}）: {{ if (r.hasSecret) "設定済み（作ったときだけ表示します）" else "読めません（作り直してください）" }}
+          <button class="ghost small" @click="resetSecret(s, r)">作り直す</button></div>
       </div>
       <div class="small muted">{{ if (r.hasToken) "ポーリング: 有効" + r.lastPolledAt.map(t => "（前回 " + Fmt.ago(t) + "）").getOrElse("") else "ポーリング: なし（Webhook のみ）" }}</div>
     </div>

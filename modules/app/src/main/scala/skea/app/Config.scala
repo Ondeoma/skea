@@ -39,10 +39,9 @@ object Config {
       }
       secret <- opt("APP_SECRET") match {
         case Some(s) if s.toLowerCase.contains("change-me") => Left("APP_SECRET が雛形の値のままです。ランダムな値にしてください")
-        case Some(s) if s.length >= 16 => Right(s)
-        case Some(_) => Left("APP_SECRET は16文字以上にしてください")
-        case None if devLogin => Right("skea-development-secret")
-        case None => Left("APP_SECRET（16文字以上の秘密の値）を設定してください")
+        case Some(s) => sbirds.auth.SecretBox.checkSecret(s)
+        case None if devLogin => Right("skea-development-secret-0123456789")
+        case None => Left("APP_SECRET（32文字以上の秘密の値）を設定してください")
       }
       clients <- sbirds.oauth.OAuthClient.fromEnv()
     } yield {

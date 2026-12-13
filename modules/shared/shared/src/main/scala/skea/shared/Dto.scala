@@ -1128,16 +1128,18 @@ object WebhookKind {
 }
 
 /** kind が stui のときは url・secret を使わず、channelId（と表示用の channelName）に owner の連携で投稿する. */
+/** secret（署名の秘密）は、作ったときと作り直したときだけ返す（一覧・詳細では hasSecret だけ）. */
 final case class WebhookDto(id: UUID,
                             name: String,
                             url: String,
-                            secret: String,
+                            secret: Option[String],
                             events: List[String],
                             enabled: Boolean,
                             kind: String = WebhookKind.Url,
                             channelId: Option[String] = None,
                             channelName: Option[String] = None,
-                            owner: Option[UserBrief] = None)
+                            owner: Option[UserBrief] = None,
+                            hasSecret: Boolean = false)
   derives Encoder.AsObject, Decoder
 final case class WebhookReq(name: String,
                             url: String,
@@ -1197,6 +1199,7 @@ final case class ManualRuleDto(id: UUID, name: String) derives Encoder.AsObject,
 // ------------------------------------------------------------------ SCM
 
 /** allRepos なら、サービス全体（組織・グループ・サーバー）の Webhook ですべてのリポジトリを監視する（name は組織名などの絞り込み. 空ならすべて）. */
+/** secret（Webhook の署名の秘密）は、作ったときと作り直したときだけ返す（一覧では hasSecret だけ）. */
 final case class RepoDto(id: UUID,
                          provider: String,
                          name: String,
@@ -1204,10 +1207,11 @@ final case class RepoDto(id: UUID,
                          apiUrl: Option[String],
                          branch: Option[String],
                          hookUrl: String,
-                         secret: String,
+                         secret: Option[String],
                          hasToken: Boolean,
                          lastPolledAt: Option[Timestamp],
-                         allRepos: Boolean) derives Encoder.AsObject, Decoder
+                         allRepos: Boolean,
+                         hasSecret: Boolean = false) derives Encoder.AsObject, Decoder
 final case class RepoReq(provider: String,
                          name: String,
                          webUrl: String,

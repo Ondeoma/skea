@@ -27,7 +27,8 @@ case class State(hooks: RV[List[WebhookDto]] = RV(Nil),
                  shown: RV[Option[UUID]] = RV(None),
                  sample: RV[Option[String]] = RV(None),
                  sampleJson: RV[String] = RV(""),
-                 payload: RV[Option[UUID]] = RV(None))
+                 payload: RV[Option[UUID]] = RV(None),
+                 secret: RV[Option[(UUID, String)]] = RV(None))
 
 def initState() = State()
 
@@ -90,10 +91,19 @@ def save(s: State): Unit = {
     else WebhookReq(s.name.v, s.url.v, s.events.v, s.enabled.v, Some(WebhookKind.Url))
   val f = s.editing.v.flatten match {
     case Some(w) => Api.putUnit(s"/api/webhooks/${w.id}", r.asJson)
-    case None    => Api.post[WebhookDto](s"/api/projects/${Store.pid}/webhooks", r.asJson).map(_ => ())
+    case None    => Api.post[WebhookDto](s"/api/projects/${Store.pid}/webhooks", r.asJson).map(showSecret(s, _))
   }
   Toasts.report(f) { _ => s.editing := None; load(s) }
 }
+
+/** 署名の秘密は、作ったときと作り直したときだけ届く（この画面を開いている間だけ表示する）. */
+def showSecret(s: State, w: WebhookDto): Unit = w.secret.foreach(v => s.secret := Some(w.id -> v))
+def secretOf(s: State, w: WebhookDto) = s.secret.mapC(_.collect { case (id, v) if id == w.id => v })
+
+def resetSecret(s: State, w: WebhookDto): Unit =
+  Dialog.confirm(s"「${w.name}」の秘密の値を作り直しますか？（受け取る側の設定も新しい値に変えてください）") {
+    Toasts.report(Api.post[WebhookDto](s"/api/webhooks/${w.id}/secret")) { x => showSecret(s, x); load(s) }
+  }
 
 def remove(s: State, w: WebhookDto): Unit =
   Dialog.confirm(s"Webhook「${w.name}」を削除しますか？") { Toasts.report(Api.delete(s"/api/webhooks/${w.id}"))(_ => load(s)) }
@@ -154,7 +164,11 @@ def eventsLabel(w: WebhookDto): String = if (w.events.isEmpty) "すべて" else 
       <template v-else>
         <div class="small"><code>{{ w.url }}</code></div>
         <div class="small muted">イベント: {{ eventsLabel(w) }}</div>
-        <div class="small muted">秘密の値: <code>{{ w.secret }}</code></div>
+        <div v-if="secretOf(s, w).mapC(_.isDefined)" class="small">秘密の値: <code>{{ secretOf(s, w).mapC(_.getOrElse("")) }}</code>
+          <button class="ghost small" @click='Dom.copy(secretOf(s, w).v.getOrElse(""))'>コピー</button>
+          <span class="muted">（この値は今だけ表示します。受け取る側に設定してください）</span></div>
+        <div v-else class="small muted">秘密の値: {{ if (w.hasSecret) "設定済み（作ったときだけ表示します）" else "読めません（作り直してください）" }}
+          <button v-if="Store.isProjectAdmin" class="ghost small" @click="resetSecret(s, w)">作り直す</button></div>
       </template>
       <div v-if="isShown(s, w)" class="table-wrap deliv">
         <table class="list"><tbody>

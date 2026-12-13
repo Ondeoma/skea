@@ -19,7 +19,7 @@ import java.util.UUID
 /** プロジェクトの通知を stui のチャンネルに送る（Webhook の kind = stui）。stui は偽物（送られた要求を記録する）。 */
 class StuiChannelSpec extends ApiDbSuite {
 
-  private val box = SecretBox("test-secret-0123456789")
+  private val box = SecretBox(ApiDbSuite.TestSecret)
 
   /** 偽の stui: チャンネルの一覧と、通知の受け取り（notifyStatus を返す）。 */
   private final class FakeStui(notifyStatus: Ref[IO, Status], got: Ref[IO, List[Json]]) {
@@ -113,7 +113,6 @@ class StuiChannelSpec extends ApiDbSuite {
         stui,
         env.engine,
         null,
-        box,
         env.sess,
         env.access,
         cfg
@@ -142,15 +141,19 @@ class StuiChannelSpec extends ApiDbSuite {
       _ <- call(at, Method.GET, "/api/integrations/stui/channels", None).map(r => assertEquals(r._1, Status.Conflict))
       _ <-
         call(at, Method.POST, s"/api/projects/$pid/webhooks", Some(req)).map(r => assertEquals(r._1, Status.BadRequest))
-      _ <- tokens.saveToken(admin.id, "stui", box.encrypt("stui_token_admin"))
+      _ <- tokens.saveToken(
+        admin.id,
+        "stui",
+        box.encrypt("stui_token_admin", sbirds.links.LinkClient.tokenContext(admin.id, "stui"))
+      )
       chs <- call(at, Method.GET, "/api/integrations/stui/channels", None)
       _ = assertEquals(chs._2.as[List[StuiChannelDto]].toOption.get.map(_.name), List("dev", "ops"))
       made <- call(at, Method.POST, s"/api/projects/$pid/webhooks", Some(req))
       _ = assertEquals(made._1, Status.Created)
       w = made._2.as[WebhookDto].toOption.get
       _ = assertEquals(
-        (w.kind, w.name, w.url, w.secret, w.channelName, w.owner.map(_.id)),
-        (WebhookKind.Stui, "stui #dev", "", "", Some("dev"), Some(admin.id))
+        (w.kind, w.name, w.url, w.secret, w.hasSecret, w.channelName, w.owner.map(_.id)),
+        (WebhookKind.Stui, "stui #dev", "", None, false, Some("dev"), Some(admin.id))
       )
       // テスト送信: チャンネルを付けて、ボットの通知として送る
       test <- call(at, Method.POST, s"/api/webhooks/${w.id}/test", None)
@@ -164,7 +167,7 @@ class StuiChannelSpec extends ApiDbSuite {
         UUID.randomUUID(),
         row.id,
         row.url,
-        row.secret,
+        row.secret.getOrElse(""),
         EventKind.StatusChanged,
         Json.obj(),
         0,
@@ -203,7 +206,6 @@ class StuiChannelSpec extends ApiDbSuite {
         stui,
         env.engine,
         null,
-        box,
         env.sess,
         env.access,
         cfg
@@ -219,7 +221,11 @@ class StuiChannelSpec extends ApiDbSuite {
       (admin, at) = ua
       key = "H" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
       pid <- env.projects.create(key, "受信", "", admin.id).map(_.toOption.get)
-      _ <- tokens.saveToken(admin.id, "stui", box.encrypt("stui_token_admin"))
+      _ <- tokens.saveToken(
+        admin.id,
+        "stui",
+        box.encrypt("stui_token_admin", sbirds.links.LinkClient.tokenContext(admin.id, "stui"))
+      )
       chs <- call(at, Method.GET, "/api/integrations/stui/channels", None)
       _ = assertEquals(
         chs._2.as[List[StuiChannelDto]].toOption.get.map(c => c.name -> c.admin),
@@ -241,7 +247,7 @@ class StuiChannelSpec extends ApiDbSuite {
       )
       _ = assertEquals(made._1, Status.Created)
       w = made._2.as[WebhookDto].toOption.get
-      _ = assertEquals((w.kind, w.url, w.secret), (WebhookKind.StuiHook, "", ""))
+      _ = assertEquals((w.kind, w.url, w.secret), (WebhookKind.StuiHook, "", None))
       row <- env.integ.webhook(w.id).map(_.get)
       // 送る先は、応答の URL のホストではなく、設定した stui のサーバー（STUI_INTERNAL_URL）
       _ = assertEquals((row.url, row.stuiHookId), ("http://stui.internal/hooks/tok_123", Some("h-1")))
@@ -251,7 +257,7 @@ class StuiChannelSpec extends ApiDbSuite {
         UUID.randomUUID(),
         row.id,
         row.url,
-        row.secret,
+        row.secret.getOrElse(""),
         EventKind.TaskCreated,
         Json.obj(),
         0,
@@ -284,7 +290,11 @@ class StuiChannelSpec extends ApiDbSuite {
         .map(r => assertEquals(r._1, Status.NoContent))
       _ <- env.integ.webhook(w.id).map(x => assertEquals((x.get.name, x.get.stuiHookId), ("通知", Some("h-1"))))
       // 消すと、stui の受信 Webhook も消す（作った人の連携で）
-      _ <- tokens.saveToken(admin.id, "stui", box.encrypt("stui_token_admin"))
+      _ <- tokens.saveToken(
+        admin.id,
+        "stui",
+        box.encrypt("stui_token_admin", sbirds.links.LinkClient.tokenContext(admin.id, "stui"))
+      )
       _ <- call(at, Method.DELETE, s"/api/webhooks/${w.id}", None).map(r => assertEquals(r._1, Status.NoContent))
       _ <- got.get.map(xs => assertEquals(xs.last, Json.obj("deleted" -> "h-1".asJson)))
     } yield ()

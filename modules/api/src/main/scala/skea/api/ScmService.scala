@@ -10,7 +10,6 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
-import skea.auth.SecretBox
 import skea.core.*
 import skea.db.*
 import skea.integrations.*
@@ -26,7 +25,6 @@ final class ScmService(integ: IntegrationStore,
                        projects: ProjectStore,
                        hub: EventHub,
                        api: ScmApi,
-                       box: SecretBox,
                        lock: JobLock) {
 
   /** 受信した Webhook。リンクしたコミットの数を返す。 */
@@ -36,7 +34,8 @@ final class ScmService(integ: IntegrationStore,
       case Some(r) =>
         ScmProvider.parse(r.provider) match {
           case None => IO.pure(Left(AppError(ErrorCode.ScmProviderUnknown)))
-          case Some(p) if !ScmWebhook.verify(p, r.secret, headers, body) =>
+          // 署名の秘密を開けなければ受け付けない（空の秘密で確かめない）
+          case Some(p) if !r.secret.exists(ScmWebhook.verify(p, _, headers, body)) =>
             IO.pure(Left(AppError(ErrorCode.ScmSignatureInvalid)))
           case Some(p) if ScmWebhook.event(p, headers).contains("pull_request") =>
             ScmWebhook.pull(p, text(body)) match {
@@ -149,7 +148,7 @@ final class ScmService(integ: IntegrationStore,
     }
 
   def poll(r: RepoRow): Res[Int] =
-    (ScmProvider.parse(r.provider), r.tokenEnc.flatMap(box.decrypt)) match {
+    (ScmProvider.parse(r.provider), r.token) match {
       case (Some(p), Some(token)) =>
         (
           NetGuard.check(r.webUrl),

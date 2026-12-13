@@ -47,7 +47,8 @@ abstract class ApiDbSuite extends CatsEffectSuite {
     val tasks = new TaskStore(xa)
     val search = new SearchStore(xa, tasks)
     val activity = new ActivityStore(xa)
-    val integ = new IntegrationStore(xa)
+    val box = skea.auth.SecretBox(ApiDbSuite.TestSecret)
+    val integ = new IntegrationStore(xa, box)
     val help = new HelpStore(xa)
     val sess = new SessionAuth(users, apiCfg)
     val access = new ProjectAccess(projects, tasks)
@@ -75,7 +76,6 @@ abstract class ApiDbSuite extends CatsEffectSuite {
     )
     // 自動化・Webhook・リポジトリ連携（外部への送信はしない）
     private val noHttp = Client.fromHttpApp(HttpApp.notFound[IO])
-    private val box = skea.auth.SecretBox("test-secret-0123456789")
     private val stuiCh = new StuiChannels(new sbirds.links.IntegrationTokenStore(xa), noHttp, box, apiCfg)
     private val integration = new IntegrationRoutes(
       integ,
@@ -91,10 +91,8 @@ abstract class ApiDbSuite extends CatsEffectSuite {
         projects,
         hub,
         new skea.integrations.ScmApi(noHttp),
-        box,
         new JobLock(xa, "test-scm")
       ),
-      box,
       sess,
       access,
       apiCfg
@@ -203,4 +201,10 @@ abstract class ApiDbSuite extends CatsEffectSuite {
     test(name) {
       if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(new Env(xaFixture()))
     }
+}
+
+object ApiDbSuite {
+
+  /** テストの APP_SECRET（32 文字以上）. */
+  val TestSecret = "test-secret-0123456789abcdefghijk"
 }

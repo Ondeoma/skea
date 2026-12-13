@@ -88,11 +88,15 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 - `notification(id, user_id, kind, task_id, comment_id, actor_id, title, body, at, read_at)` … `kind` は `mention`/`assigned`/`comment`/`updated`/`status`/`due`/`automation`
 - `notify_pref(user_id, kind, email, chat)` … 通知の種類ごとのメール・チャット（stui）への送信可否
 - `mail_outbox(id, user_id, subject, body, dedupe_key, not_before, attempts, sent_at, skipped, last_error)`
-- `webhook(id, project_id, name, url, secret, events text[], enabled)`, `webhook_delivery(...)` … 送信のアウトボックス（再試行つき）
-- `automation_rule(id, project_id, name, enabled, trigger jsonb, actions jsonb, run_as, created_by, updated_by, incoming_token)`（run_as が無ければ、最後にトリガー・アクションを保存した人 updated_by の権限で動く）、`automation_run(...)`、`automation_queue(...)`
-- `scm_repo(id, project_id, provider, name, web_url, api_url, secret, token_enc, last_polled_at)`、`task_commit(task_id, repo_id, sha, message, url, author, committed_at)`
+- `webhook(id, project_id, name, url_enc, secret_enc, events text[], enabled)`, `webhook_delivery(...)` … 送信のアウトボックス（再試行つき）
+- `automation_rule(id, project_id, name, enabled, trigger jsonb, actions jsonb, run_as, created_by, updated_by, incoming_token_hash, incoming_token_enc)`（run_as が無ければ、最後にトリガー・アクションを保存した人 updated_by の権限で動く）、`automation_run(...)`、`automation_queue(...)`
+- `scm_repo(id, project_id, provider, name, web_url, api_url, secret_enc, token_enc, last_polled_at)`、`task_commit(task_id, repo_id, sha, message, url, author, committed_at)`
 - `integration_token(user_id, provider, token_enc)`、`integration_state(...)` … skiwi・skawau の OAuth トークン（暗号化）と認可の途中の state
 - `job_lock(name, holder, expires_at)`, `audit_log(...)`
+- 秘密の値（`*_enc`）は `APP_SECRET` の鍵で暗号化して持つ（lib の `SecretBox` の v2。AES-256-GCM で、文脈 `表.列:id` を AAD にするので、別の行・列に写しても開けない）。
+  受信 Webhook のトークンは、引くための SHA-256（`incoming_token_hash`）と、画面に表示し直すための暗号文を持つ。
+  前の版の平文の列（`webhook.url`・`webhook.secret`・`scm_repo.secret`・`automation_rule.incoming_token`）は、起動のときに暗号化して空にし、
+  前の形式（v1）・前の鍵（`APP_SECRET_PREVIOUS`）の暗号文は今の鍵の v2 に書き直す（`Secrets.migrate`。`job_lock` で 1 台だけ）。平文の列は次の版で消す。
 
 ## 4. 認証・認可
 
@@ -213,7 +217,7 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 ## 11. skiwi・skawau・stui との連携
 
 各ユーザーが個人設定で skiwi・skawau を OAuth 2.0（認可コード + PKCE）で許可すると、説明・コメント・リンクに貼った
-skiwi のページ・skawau のファイルの URL に、その人の権限でタイトル・ファイル名を表示する。トークンは `APP_SECRET` から作る鍵で AES-GCM 暗号化して保存する。
+skiwi のページ・skawau のファイルの URL に、その人の権限でタイトル・ファイル名を表示する。トークンは `APP_SECRET` から作る鍵で AES-GCM 暗号化して保存する（文脈は `integration_token.token_enc:<利用者>:<相手>`）。
 取り決めは [skiwi-integration.md](skiwi-integration.md)・[skawau-integration.md](skawau-integration.md)。
 
 stui（チャット）とも同じ仕組みで連携し、許可したユーザーには skea の通知を stui の DM でも送る（[stui-integration.md](stui-integration.md)）。

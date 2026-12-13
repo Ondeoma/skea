@@ -51,13 +51,21 @@ final class WebhookService(integ: IntegrationStore, http: Client[IO], cfg: ApiCo
   }
 
   def send(d: DeliveryRow): IO[(OutboxResult, Option[Int])] =
-    if WebhookKind.isStui(d.kind) then {
+    if unreadable(d) then IO.pure((OutboxResult.Skip("送り先の URL か秘密の値を開けません（APP_SECRET を確かめてください）"), None))
+    else if WebhookKind.isStui(d.kind) then {
       val m = ChatMessage.format(d.event, d.payload, cfg.publicUrl)
       sbirds.observe.Telemetry.span("webhook.deliver", "webhook.event" -> d.event, "webhook.kind" -> d.kind)(
         if d.kind == WebhookKind.StuiHook then stui.postHook(d.url, m)
         else stui.post(d.ownerId, d.channelId.getOrElse(""), m)
       )
     } else sendUrl(d)
+
+  /** 暗号化した URL・秘密の値を開けなかった（store が空にする）. stui のチャンネルへの投稿は使わない. */
+  private def unreadable(d: DeliveryRow): Boolean = d.kind match {
+    case WebhookKind.Stui => false
+    case WebhookKind.StuiHook => d.url.isEmpty
+    case _ => d.url.isEmpty || d.secret.isEmpty
+  }
 
   private def sendUrl(d: DeliveryRow): IO[(OutboxResult, Option[Int])] = {
     val req = request(d)

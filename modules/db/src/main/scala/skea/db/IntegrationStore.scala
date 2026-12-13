@@ -8,16 +8,18 @@ import doobie.implicits.*
 import doobie.postgres.implicits.*
 import doobie.postgres.circe.jsonb.implicits.*
 import io.circe.Json
+import sbirds.auth.SecretBox
 import skea.shared.*
 
 import java.time.Instant
 import java.util.UUID
 
+/** url・secret は開いた値（url は無ければ空. secret は開けなければ None）. */
 final case class WebhookRow(id: UUID,
                             projectId: UUID,
                             name: String,
                             url: String,
-                            secret: String,
+                            secret: Option[String],
                             events: List[String],
                             enabled: Boolean,
                             kind: String,
@@ -63,31 +65,84 @@ final case class QueueRow(id: UUID,
                           depth: Int,
                           attempts: Int)
 
+/** secret・token は開いた値（開けなければ None）. hasToken はトークンを保存しているか. */
 final case class RepoRow(id: UUID,
                          projectId: UUID,
                          provider: String,
                          name: String,
                          webUrl: String,
                          apiUrl: Option[String],
-                         secret: String,
-                         tokenEnc: Option[String],
+                         secret: Option[String],
+                         token: Option[String],
+                         hasToken: Boolean,
                          branch: Option[String],
                          lastPolledAt: Option[Instant],
                          lastSha: Option[String],
                          allRepos: Boolean)
 
-/** Webhook（送信）・自動化・SCM の設定と送信待ち。 */
-final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
+/**
+ * Webhook（送信）・自動化・SCM の設定と送信待ち。
+ * 秘密の値（Webhook の URL と署名の秘密・リポジトリの署名の秘密とトークン・受信 Webhook のトークン）は box で暗号化して持つ
+ * （文脈は `表.列:id`）。前の版の平文の列は、起動のときに SecretRewrap（skea.api.Secrets）で暗号化して空にする（それまでは平文の値を使う）。
+ */
+final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore(xa) {
+
+  private def seal(table: String, column: String, id: UUID, v: String): String =
+    box.encrypt(v, SecretBox.context(table, column, id))
+
+  /** 暗号文を開く（無ければ前の版の平文の値. 開けなければ None）. */
+  private def open(table: String,
+                   column: String,
+                   id: UUID,
+                   enc: Option[String],
+                   plain: Option[String]): Option[String] =
+    box.reveal(enc, plain, SecretBox.context(table, column, id))
 
   // ---------------------------------------------------------------- Webhook
 
+  private final case class HookRaw(id: UUID,
+                                   projectId: UUID,
+                                   name: String,
+                                   urlEnc: Option[String],
+                                   url: Option[String],
+                                   secretEnc: Option[String],
+                                   secret: Option[String],
+                                   events: List[String],
+                                   enabled: Boolean,
+                                   kind: String,
+                                   ownerId: Option[UUID],
+                                   channelId: Option[String],
+                                   channelName: Option[String],
+                                   stuiHookId: Option[String]) {
+    def row: WebhookRow = WebhookRow(
+      id,
+      projectId,
+      name,
+      open("webhook", "url_enc", id, urlEnc, url).getOrElse(""),
+      open("webhook", "secret_enc", id, secretEnc, secret),
+      events,
+      enabled,
+      kind,
+      ownerId,
+      channelId,
+      channelName,
+      stuiHookId
+    )
+  }
+
   private val hookCols =
-    fr"select id, project_id, name, url, secret, events, enabled, kind, owner_id, channel_id, channel_name, stui_hook_id from webhook"
+    fr"""select id, project_id, name, url_enc, url, secret_enc, secret, events, enabled, kind, owner_id, channel_id, channel_name,
+         stui_hook_id from webhook"""
+
+  /** URL（空なら持たない）の暗号文. */
+  private def hookUrl(id: UUID, url: String): Option[String] =
+    Option(url).filter(_.nonEmpty).map(seal("webhook", "url_enc", id, _))
 
   def webhooks(projectId: UUID): IO[List[WebhookRow]] =
-    tx((hookCols ++ fr"where project_id = $projectId order by name").query[WebhookRow].to[List])
+    tx((hookCols ++ fr"where project_id = $projectId order by name").query[HookRaw].to[List]).map(_.map(_.row))
 
-  def webhook(id: UUID): IO[Option[WebhookRow]] = tx((hookCols ++ fr"where id = $id").query[WebhookRow].option)
+  def webhook(id: UUID): IO[Option[WebhookRow]] =
+    tx((hookCols ++ fr"where id = $id").query[HookRaw].option).map(_.map(_.row))
 
   /** owner は stui のチャンネルに投稿するときの、連携を使う人（保存した人）。hookId は stui に作った受信 Webhook の ID。 */
   def createWebhook(projectId: UUID,
@@ -96,19 +151,29 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
                     owner: Option[UUID],
                     hookId: Option[String] = None): IO[UUID] = tx {
     val id = UUID.randomUUID()
-    sql"""insert into webhook (id, project_id, name, url, secret, events, enabled, kind, owner_id, channel_id, channel_name, stui_hook_id)
-          values ($id, $projectId, ${r.name}, ${r.url}, $secret, ${r.events.toArray}, ${r.enabled}, ${r.kind.getOrElse(
-        WebhookKind.Url
-      )},
-                  $owner, ${r.channelId}, ${r.channelName}, $hookId)""".update.run.as(id)
+    val kind = r.kind.getOrElse(WebhookKind.Url)
+    sql"""insert into webhook (id, project_id, name, url_enc, secret_enc, events, enabled, kind, owner_id, channel_id, channel_name,
+            stui_hook_id)
+          values ($id, $projectId, ${r.name}, ${hookUrl(id, r.url)}, ${seal("webhook", "secret_enc", id, secret)},
+                  ${r.events.toArray}, ${r.enabled}, $kind, $owner, ${r.channelId}, ${r.channelName}, $hookId)""".update.run.as(
+      id
+    )
   }
 
   def updateWebhook(id: UUID, r: WebhookReq, owner: Option[UUID], hookId: Option[String] = None): IO[Unit] = tx(
-    sql"""update webhook set name = ${r.name}, url = ${r.url}, events = ${r.events.toArray}, enabled = ${r.enabled},
-          kind = ${r.kind.getOrElse(
+    sql"""update webhook set name = ${r.name}, url_enc = ${hookUrl(
+        id,
+        r.url
+      )}, url = null, events = ${r.events.toArray},
+          enabled = ${r.enabled}, kind = ${r.kind.getOrElse(
         WebhookKind.Url
-      )}, owner_id = $owner, channel_id = ${r.channelId}, channel_name = ${r.channelName},
-          stui_hook_id = $hookId where id = $id""".update.run.void
+      )}, owner_id = $owner, channel_id = ${r.channelId},
+          channel_name = ${r.channelName}, stui_hook_id = $hookId where id = $id""".update.run.void
+  )
+
+  /** 署名の秘密を作り直す. */
+  def resetWebhookSecret(id: UUID, secret: String): IO[Unit] = tx(
+    sql"update webhook set secret_enc = ${seal("webhook", "secret_enc", id, secret)}, secret = null where id = $id".update.run.void
   )
 
   def deleteWebhook(id: UUID): IO[Unit] = tx(sql"delete from webhook where id = $id".update.run.void)
@@ -125,11 +190,39 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
           where webhook_id = $webhookId order by created_at desc limit $limit""".query[DeliveryDto].to[List]
   )
 
+  private final case class DeliveryRaw(id: UUID,
+                                       webhookId: UUID,
+                                       urlEnc: Option[String],
+                                       url: Option[String],
+                                       secretEnc: Option[String],
+                                       secret: Option[String],
+                                       event: String,
+                                       payload: Json,
+                                       attempts: Int,
+                                       kind: String,
+                                       ownerId: Option[UUID],
+                                       channelId: Option[String]) {
+    // 開けなければ空（WebhookService が送らずに失敗にする）
+    def row: DeliveryRow = DeliveryRow(
+      id,
+      webhookId,
+      open("webhook", "url_enc", webhookId, urlEnc, url).getOrElse(""),
+      open("webhook", "secret_enc", webhookId, secretEnc, secret).getOrElse(""),
+      event,
+      payload,
+      attempts,
+      kind,
+      ownerId,
+      channelId
+    )
+  }
+
   def processDeliveries(batch: Int)(send: DeliveryRow => IO[(OutboxResult, Option[Int])]): IO[Int] =
     processEach(
-      sql"""select d.id, d.webhook_id, w.url, w.secret, d.event, d.payload, d.attempts, w.kind, w.owner_id, w.channel_id from webhook_delivery d join webhook w on w.id = d.webhook_id
+      sql"""select d.id, d.webhook_id, w.url_enc, w.url, w.secret_enc, w.secret, d.event, d.payload, d.attempts, w.kind, w.owner_id,
+              w.channel_id from webhook_delivery d join webhook w on w.id = d.webhook_id
             where d.done_at is null and not d.failed and d.not_before <= now() order by d.not_before limit $batch for update of d skip locked"""
-        .query[DeliveryRow].to[List]
+        .query[DeliveryRaw].to[List].map(_.map(_.row))
     )(d => send(d).handleError(e => (OutboxResult.Retry(e.getMessage), None))) {
       case (d, (OutboxResult.Sent, code)) =>
         sql"update webhook_delivery set done_at = now(), attempts = attempts + 1, status_code = $code where id = ${d.id}".update.run
@@ -149,41 +242,90 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   // ---------------------------------------------------------------- 自動化
 
-  private val ruleCols =
-    fr"select id, project_id, name, enabled, trigger, actions, run_as, created_by, incoming_token, last_run_at, created_at, scheduled_runs, updated_by from automation_rule"
-
-  def rules(projectId: UUID): IO[List[RuleRow]] =
-    tx((ruleCols ++ fr"where project_id = $projectId order by name").query[RuleRow].to[List])
-
-  def rule(id: UUID): IO[Option[RuleRow]] = tx((ruleCols ++ fr"where id = $id").query[RuleRow].option)
-
-  def ruleByToken(token: String): IO[Option[RuleRow]] =
-    tx((ruleCols ++ fr"where incoming_token = $token and enabled").query[RuleRow].option)
-
-  /** トリガーの種類が type の有効なルール。 */
-  def rulesFor(projectId: UUID, tpe: String): IO[List[RuleRow]] =
-    tx((ruleCols ++ fr"where project_id = $projectId and enabled and trigger->>'type' = $tpe").query[RuleRow].to[List])
-
-  def scheduledRules: IO[List[RuleRow]] =
-    tx((ruleCols ++ fr"where enabled and trigger->>'type' = 'scheduled'").query[RuleRow].to[List])
-
-  def createRule(projectId: UUID, r: RuleReq, by: UUID, token: Option[String]): IO[UUID] = tx {
-    val id = UUID.randomUUID()
-    sql"""insert into automation_rule (id, project_id, name, enabled, trigger, actions, run_as, created_by, updated_by, incoming_token)
-          values ($id, $projectId, ${r.name}, ${r.enabled}, ${r.trigger}, ${r.actions}, ${r.runAs}, $by, $by, $token)""".update.run.as(
-      id
+  private final case class RuleRaw(id: UUID,
+                                   projectId: UUID,
+                                   name: String,
+                                   enabled: Boolean,
+                                   trigger: Json,
+                                   actions: Json,
+                                   runAs: Option[UUID],
+                                   createdBy: Option[UUID],
+                                   tokenEnc: Option[String],
+                                   token: Option[String],
+                                   lastRunAt: Option[Instant],
+                                   createdAt: Instant,
+                                   scheduledRuns: Int,
+                                   updatedBy: Option[UUID]) {
+    def row: RuleRow = RuleRow(
+      id,
+      projectId,
+      name,
+      enabled,
+      trigger,
+      actions,
+      runAs,
+      createdBy,
+      open("automation_rule", "incoming_token_enc", id, tokenEnc, token),
+      lastRunAt,
+      createdAt,
+      scheduledRuns,
+      updatedBy
     )
   }
 
-  /** ルールを保存する。トリガー・アクションを変えたときは、保存した人（by）を最後に中身を保存した人にする。 */
-  def updateRule(id: UUID, r: RuleReq, by: UUID, token: Option[String]): IO[Unit] = tx(
-    sql"""update automation_rule set name = ${r.name}, enabled = ${r.enabled}, trigger = ${r.trigger}, actions = ${r.actions},
-          run_as = ${r.runAs}, incoming_token = coalesce(incoming_token, $token),
+  private val ruleCols =
+    fr"""select id, project_id, name, enabled, trigger, actions, run_as, created_by, incoming_token_enc, incoming_token, last_run_at,
+         created_at, scheduled_runs, updated_by from automation_rule"""
+
+  private def ruleList(where: Fragment): IO[List[RuleRow]] =
+    tx((ruleCols ++ where).query[RuleRaw].to[List]).map(_.map(_.row))
+
+  def rules(projectId: UUID): IO[List[RuleRow]] = ruleList(fr"where project_id = $projectId order by name")
+
+  def rule(id: UUID): IO[Option[RuleRow]] = ruleList(fr"where id = $id").map(_.headOption)
+
+  /** 受信 Webhook のトークンで引く（ハッシュで. 前の版の平文の列が残っていれば、それでも引く）. */
+  def ruleByToken(token: String): IO[Option[RuleRow]] =
+    ruleList(
+      fr"where (incoming_token_hash = ${SecretBox.hash(token)} or incoming_token = $token) and enabled"
+    )
+      .map(_.headOption)
+
+  /** トリガーの種類が type の有効なルール。 */
+  def rulesFor(projectId: UUID, tpe: String): IO[List[RuleRow]] =
+    ruleList(fr"where project_id = $projectId and enabled and trigger->>'type' = $tpe")
+
+  def scheduledRules: IO[List[RuleRow]] = ruleList(fr"where enabled and trigger->>'type' = 'scheduled'")
+
+  /** 受信 Webhook のトークンのハッシュと暗号文. */
+  private def ruleToken(id: UUID, token: Option[String]): (Option[String], Option[String]) =
+    (token.map(SecretBox.hash), token.map(seal("automation_rule", "incoming_token_enc", id, _)))
+
+  def createRule(projectId: UUID, r: RuleReq, by: UUID, token: Option[String]): IO[UUID] = tx {
+    val id = UUID.randomUUID()
+    val (hash, enc) = ruleToken(id, token)
+    sql"""insert into automation_rule (id, project_id, name, enabled, trigger, actions, run_as, created_by, updated_by,
+            incoming_token_hash, incoming_token_enc)
+          values ($id, $projectId, ${r.name}, ${r.enabled}, ${r.trigger}, ${r.actions}, ${r.runAs}, $by, $by, $hash, $enc)""".update.run
+      .as(id)
+  }
+
+  /**
+   * ルールを保存する。トリガー・アクションを変えたときは、保存した人（by）を最後に中身を保存した人にする。
+   * 受信 Webhook のトークンは、まだ無いときだけ token にする（あれば使い続ける）。
+   */
+  def updateRule(id: UUID, r: RuleReq, by: UUID, token: Option[String]): IO[Unit] = tx {
+    val (hash, enc) = ruleToken(id, token)
+    val none = fr"incoming_token_hash is null and incoming_token is null"
+    (fr"""update automation_rule set name = ${r.name}, enabled = ${r.enabled}, trigger = ${r.trigger}, actions = ${r.actions},
+          run_as = ${r.runAs},
+          incoming_token_hash = case when""" ++ none ++ fr"""then $hash else incoming_token_hash end,
+          incoming_token_enc = case when""" ++ none ++ fr"""then $enc else incoming_token_enc end,
           updated_by = case when trigger is distinct from ${r.trigger} or actions is distinct from ${r.actions}
             then $by else updated_by end,
           scheduled_runs = case when trigger is distinct from ${r.trigger} then 0 else scheduled_runs end,
-          updated_at = now() where id = $id""".update.run.void
-  )
+          updated_at = now() where id = $id""").update.run.void
+  }
 
   def deleteRule(id: UUID): IO[Unit] = tx(sql"delete from automation_rule where id = $id".update.run.void)
 
@@ -237,30 +379,79 @@ final class IntegrationStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   // ---------------------------------------------------------------- SCM
 
-  private val repoCols =
-    fr"select id, project_id, provider, name, web_url, api_url, secret, token_enc, branch, last_polled_at, last_sha, all_repos from scm_repo"
-
-  def repos(projectId: UUID): IO[List[RepoRow]] =
-    tx((repoCols ++ fr"where project_id = $projectId order by name").query[RepoRow].to[List])
-
-  def repo(id: UUID): IO[Option[RepoRow]] = tx((repoCols ++ fr"where id = $id").query[RepoRow].option)
-
-  def pollableRepos: IO[List[RepoRow]] = tx((repoCols ++ fr"where token_enc is not null").query[RepoRow].to[List])
-
-  def createRepo(projectId: UUID, r: RepoReq, secret: String, tokenEnc: Option[String]): IO[UUID] = tx {
-    val id = UUID.randomUUID()
-    sql"""insert into scm_repo (id, project_id, provider, name, web_url, api_url, secret, token_enc, branch, all_repos)
-          values ($id, $projectId, ${r.provider}, ${r.name}, ${r.webUrl}, ${r.apiUrl}, $secret, $tokenEnc, ${r.branch}, ${r.allRepos.getOrElse(
-        false
-      )})""".update.run.as(id)
+  private final case class RepoRaw(id: UUID,
+                                   projectId: UUID,
+                                   provider: String,
+                                   name: String,
+                                   webUrl: String,
+                                   apiUrl: Option[String],
+                                   secretEnc: Option[String],
+                                   secret: Option[String],
+                                   tokenEnc: Option[String],
+                                   branch: Option[String],
+                                   lastPolledAt: Option[Instant],
+                                   lastSha: Option[String],
+                                   allRepos: Boolean) {
+    def row: RepoRow = RepoRow(
+      id,
+      projectId,
+      provider,
+      name,
+      webUrl,
+      apiUrl,
+      open("scm_repo", "secret_enc", id, secretEnc, secret),
+      tokenEnc.flatMap(e => box.decrypt(e, SecretBox.context("scm_repo", "token_enc", id))),
+      tokenEnc.isDefined,
+      branch,
+      lastPolledAt,
+      lastSha,
+      allRepos
+    )
   }
 
-  /** tokenEnc が None のときはトークンを変えない。clearToken なら消す。 */
-  def updateRepo(id: UUID, r: RepoReq, tokenEnc: Option[String], clearToken: Boolean): IO[Unit] = tx(
-    sql"""update scm_repo set provider = ${r.provider}, name = ${r.name}, web_url = ${r.webUrl}, api_url = ${r.apiUrl}, branch = ${r.branch}, all_repos = ${r.allRepos.getOrElse(
-        false
+  private val repoCols =
+    fr"""select id, project_id, provider, name, web_url, api_url, secret_enc, secret, token_enc, branch, last_polled_at, last_sha,
+         all_repos from scm_repo"""
+
+  private def repoList(where: Fragment): IO[List[RepoRow]] =
+    tx((repoCols ++ where).query[RepoRaw].to[List]).map(_.map(_.row))
+
+  def repos(projectId: UUID): IO[List[RepoRow]] = repoList(fr"where project_id = $projectId order by name")
+
+  def repo(id: UUID): IO[Option[RepoRow]] = repoList(fr"where id = $id").map(_.headOption)
+
+  def pollableRepos: IO[List[RepoRow]] = repoList(fr"where token_enc is not null")
+
+  /** secret は Webhook の署名の秘密、token はポーリングのアクセストークン（どちらも暗号化して持つ）. */
+  def createRepo(projectId: UUID, r: RepoReq, secret: String, token: Option[String]): IO[UUID] = tx {
+    val id = UUID.randomUUID()
+    sql"""insert into scm_repo (id, project_id, provider, name, web_url, api_url, secret_enc, token_enc, branch, all_repos)
+          values ($id, $projectId, ${r.provider}, ${r.name}, ${r.webUrl}, ${r.apiUrl}, ${seal(
+        "scm_repo",
+        "secret_enc",
+        id,
+        secret
       )},
-          token_enc = case when $clearToken then null else coalesce($tokenEnc, token_enc) end where id = $id""".update.run.void
+                  ${token.map(seal(
+        "scm_repo",
+        "token_enc",
+        id,
+        _
+      ))}, ${r.branch}, ${r.allRepos.getOrElse(false)})""".update.run
+      .as(id)
+  }
+
+  /** token が None のときはトークンを変えない。clearToken なら消す。 */
+  def updateRepo(id: UUID, r: RepoReq, token: Option[String], clearToken: Boolean): IO[Unit] = tx {
+    val enc = token.map(seal("scm_repo", "token_enc", id, _))
+    sql"""update scm_repo set provider = ${r.provider}, name = ${r.name}, web_url = ${r.webUrl}, api_url = ${r.apiUrl},
+          branch = ${r.branch}, all_repos = ${r.allRepos.getOrElse(false)},
+          token_enc = case when $clearToken then null else coalesce($enc, token_enc) end where id = $id""".update.run.void
+  }
+
+  /** 署名の秘密を作り直す. */
+  def resetRepoSecret(id: UUID, secret: String): IO[Unit] = tx(
+    sql"update scm_repo set secret_enc = ${seal("scm_repo", "secret_enc", id, secret)}, secret = null where id = $id".update.run.void
   )
 
   def deleteRepo(id: UUID): IO[Unit] = tx(sql"delete from scm_repo where id = $id".update.run.void)
