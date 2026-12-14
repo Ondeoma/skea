@@ -196,6 +196,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case AgentKeyForDisabled extends ErrorCode("SKEA-7014", 400, "無効にしたアカウントにはキーを発行できません")
   case AgentKeyAdminScope extends ErrorCode("SKEA-7015", 400, "エージェント専用アカウントのキーに admin スコープは付けられません")
   case AgentsOnly extends ErrorCode("SKEA-7016", 403, "この操作は、プロジェクトのメンバー（エージェント）だけができます")
+  case EmojiTooMany extends ErrorCode("SKEA-7017", 409, "カスタム絵文字の数が上限に達しています。使っていないものを削除してから登録してください")
   case Unexpected extends ErrorCode("SKEA-9001", 500, "サーバーでエラーが発生しました")
   case DueCheckFailed extends ErrorCode("SKEA-9101", 500, "期日の通知の確認に失敗しました")
   case PurgeFailed extends ErrorCode("SKEA-9102", 500, "古いデータの削除に失敗しました")

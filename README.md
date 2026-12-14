@@ -106,6 +106,7 @@ java -cp 'dist/lib/*' skea.app.Main
 | `CLAMAV` / `CLAMAV_ON_FAIL` / `CLAMAV_MAX_MB` | 保存の前のウイルスチェック（clamd の `host:port`。未設定なら調べない）。対象は添付ファイル・アバター・絵文字（Jira の取り込みを含む）。ウイルスなら保存しない（SBL-1101）。clamd につながらないときは `reject`（既定。SBL-9501 で断る）か `allow`（調べずに保存）。`CLAMAV_MAX_MB`（既定 100）より大きいものは調べない |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_TLS` / `SMTP_USER` / `SMTP_PASSWORD` / `MAIL_FROM` | メール（未設定ならメールは送らない） |
 | `MAX_UPLOAD_MB` | 添付の上限（既定 100） |
+| `CUSTOM_EMOJI_MAX` | 登録できるカスタム絵文字の数（システム全体。既定 1000）。上限に達すると登録を 409（SKEA-7017）で断る。今ある分が上限を超えていても消さない |
 | `TIMEZONE` | 期限の通知などの「今日」（既定 Asia/Tokyo） |
 | `WEBHOOK_ALLOW_HTTP` | Webhook の送信先に http:// を許す（開発用） |
 | `OUTBOUND_ALLOW_HOSTS` | Webhook・自動化の Web リクエスト・リポジトリ連携で、内部のアドレスでも送ってよいホスト名（カンマ区切り）。既定では loopback・プライベート・link-local のアドレスへは送らない |

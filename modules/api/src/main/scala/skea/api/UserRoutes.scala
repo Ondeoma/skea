@@ -225,9 +225,10 @@ final class UserRoutes(users: UserStore,
             else {
               val key = s"emoji/$name-${UUID.randomUUID()}"
               store.put(key, up.path, up.contentType) *> emoji.create(name, key, up.contentType, s.user.id).flatMap {
-                case true => Created(CustomEmojiDto(name, CustomEmoji.url(name), Some(s.user.name)))
-                case false => store.delete(key).handleError(_ => ()) *>
+                case EmojiCreate.Created => Created(CustomEmojiDto(name, CustomEmoji.url(name), Some(s.user.name)))
+                case EmojiCreate.NameTaken => store.delete(key).handleError(_ => ()) *>
                     err(ErrorCode.EmojiNameTaken, s"「:$name:」はすでにあります")
+                case EmojiCreate.TooMany => store.delete(key).handleError(_ => ()) *> err(ErrorCode.EmojiTooMany)
               }
             }
           )

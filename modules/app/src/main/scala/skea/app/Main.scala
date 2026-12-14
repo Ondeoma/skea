@@ -119,7 +119,7 @@ object Main extends IOApp.Simple {
         scm = new ScmService(integ, tasks, projects, hub, new ScmApi(outHttp), lock)
         mailer = cfg.smtp.map(new SmtpMailer(_))
         tplStore = new TemplateStore(xa)
-        emojis = new EmojiStore(xa)
+        emojis = new EmojiStore(xa, cfg.api.customEmojiMax)
         tplSvc = new TemplateService(tplStore, projects, svc, sess, lock, cfg.api)
         imports = new ImportService(
           projects,

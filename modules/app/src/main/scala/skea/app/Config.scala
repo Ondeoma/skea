@@ -61,6 +61,7 @@ object Config {
           webhookAllowHttp = enabled("WEBHOOK_ALLOW_HTTP"),
           automationMailDomains = opt("AUTOMATION_MAIL_DOMAINS").toList.flatMap(_.split(',').toList)
             .map(_.trim.toLowerCase.stripPrefix("@")).filter(_.nonEmpty).toSet,
+          customEmojiMax = int("CUSTOM_EMOJI_MAX").map(_.max(0)).getOrElse(skea.db.EmojiStore.DefaultMax),
           oauthClients = clients,
           // SKIWI_URL・SKIWI_CLIENT_ID・SKIWI_CLIENT_SECRET・SKIWI_INTERNAL_URL（SKAWAU_*・STUI_* も同じ）
           linkServices = skea.api.LinkServiceRoutes.providers.flatMap { p =>

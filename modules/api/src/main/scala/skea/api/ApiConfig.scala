@@ -17,7 +17,8 @@ final case class ApiConfig(adminGroups: Set[String],
                            linkServices: List[LinkService] = Nil,
                            attachments: Boolean = true,
                            mail: Boolean = true,
-                           automationMailDomains: Set[String] = Set.empty)
+                           automationMailDomains: Set[String] = Set.empty,
+                           customEmojiMax: Int = skea.db.EmojiStore.DefaultMax)
 
 /**
  * OAuth で連携する外部サービス（skiwi・skawau: リンクに名前を出す、stui: 通知を送る）。相手に skea をクライアントとして登録しておく。

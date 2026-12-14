@@ -3,6 +3,7 @@ package skea.db
 import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
+import doobie.implicits.*
 import munit.CatsEffectSuite
 import skea.core.*
 import skea.shared.*
@@ -350,5 +351,31 @@ class StoreSpec extends CatsEffectSuite {
           _ <- help.canSee(toA.id, r1.id).map(b => assert(!b))
         } yield ()
       }
+  }
+
+  withDb("カスタム絵文字の数の上限（同時の登録でも超えない・超えている分は消さない）") {
+    (users, _, _, _) =>
+      val xa = xaFixture()
+      val tag = UUID.randomUUID().toString.filter(_.isLetterOrDigit).take(8)
+      val count = sql"select count(*) from custom_emoji".query[Long].unique.transact(xa).map(_.toInt)
+      val cleanup = sql"delete from custom_emoji where name like ${s"t$tag%"}".update.run.transact(xa).void
+      def add(store: EmojiStore, name: String, by: UUID) = store.create(s"t$tag$name", s"emoji/$name", "image/png", by)
+      (for {
+        u <- users.upsert(s"test:${UUID.randomUUID()}", "絵文字 太郎", None, None)
+        n0 <- count
+        // 上限まであと 3 件のときに 10 件を同時に登録しても、通るのは 3 件だけ
+        limited = new EmojiStore(xa, n0 + 3)
+        rs <- (1 to 10).toList.parTraverse(i => add(limited, s"p$i", u.id))
+        _ = assertEquals(rs.count(_ == EmojiCreate.Created), 3)
+        _ = assertEquals(rs.count(_ == EmojiCreate.TooMany), 7)
+        _ <- count.map(n => assertEquals(n, n0 + 3))
+        // 同じ名前は上限より先に NameTaken
+        _ <- add(new EmojiStore(xa), "p1", u.id).map(r => assertEquals(r, EmojiCreate.NameTaken))
+        // 上限を下げても今ある分は消さず、新しい登録だけ断る
+        lowered = new EmojiStore(xa, n0 + 1)
+        _ <- add(lowered, "x", u.id).map(r => assertEquals(r, EmojiCreate.TooMany))
+        _ <- count.map(n => assertEquals(n, n0 + 3))
+        _ <- lowered.list.map(l => assertEquals(l.count(_.name.startsWith(s"t$tag")), 3))
+      } yield ()).guarantee(cleanup)
   }
 }
