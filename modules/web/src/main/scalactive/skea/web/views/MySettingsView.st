@@ -39,6 +39,7 @@ def mounted(s: State): Unit = {
     q.get("result").getOrElse("") match {
       case "connected" => Toasts.show(s"$p と連携しました")
       case "denied"    => Toasts.show(s"$p との連携は許可されませんでした", error = true)
+      case sbirds.shared.LinkResult.AccountMismatch => Toasts.show(sbirds.shared.LinkResult.accountMismatchMessage(p), error = true)
       case _           => Toasts.show(s"$p と連携できませんでした。もう一度お試しください", error = true)
     }
     dom.window.history.replaceState(null, "", "/settings")

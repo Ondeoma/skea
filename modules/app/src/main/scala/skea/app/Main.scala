@@ -149,7 +149,13 @@ object Main extends IOApp.Simple {
           feed.loop,
           dueLoop(tasks, activity, notifier, lock, cfg),
           Secrets.migrate(xa, lock, box),
-          purgeLoop(users, activity, help, files, lock)
+          purgeLoop(users, activity, help, files, lock),
+          // 保存した連携のトークンが、連携を始めた利用者のものかを確かめる（別のアカウントで許可されたものを消す）
+          sbirds.links.LinkAccountCheck.run(
+            cfg.api.linkServices.map(c => new sbirds.links.LinkClient(c.config, http, tokens, box)),
+            tokens.subOf(_),
+            Some(lock)
+          )
         ) :+ UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs)
         _ <- loops.traverse_(_.background)
         rest =
