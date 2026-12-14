@@ -55,7 +55,7 @@ final class UserRoutes(users: UserStore,
     case req @ GET -> Root / "api" / "admin" / "audit" => getAdminAudit(req)
   }
 
-  private val avatarTypes = Set("image/png", "image/jpeg", "image/gif", "image/webp")
+  private val avatarTypes = sbirds.shared.ImageType.Raster
 
   /** 保存した画像（アイコン・カスタム絵文字）を返す。種類は登録した画像の種類だけ（ほかは PNG として返す）。 */
   private def image(store: BlobStore, key: String, ct: Option[String]): IO[Response[IO]] =

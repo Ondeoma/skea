@@ -4,26 +4,8 @@ import io.circe.Json
 
 // バックエンドと画面の両方で使う文字列の処理（同じ規則を2か所に書かないため、ここにまとめる）.
 
-/** HTML のエスケープ. */
-object Html {
-
-  def escape(s: String): String = {
-    val b = new StringBuilder(s.length + 16)
-    s.foreach {
-      case '<' => b.append("&lt;")
-      case '>' => b.append("&gt;")
-      case '&' => b.append("&amp;")
-      case '"' => b.append("&quot;")
-      case '\'' => b.append("&#39;")
-      case c => b.append(c)
-    }
-    b.toString
-  }
-
-  def unescape(s: String): String =
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
-
-}
+/** HTML のエスケープ（sbirds-lib）. */
+export sbirds.shared.Html
 
 /** 分単位の時間の表示（90 → "1h 30m"）と入力（"1h 30m"・"1.5h"・"90m"・"90"・"2時間"）. */
 object Minutes {

@@ -2,8 +2,7 @@ package skea.api
 
 import cats.effect.*
 import org.http4s.*
-import sbirds.auth.Crypto
-import sbirds.http.{HttpParts, SessionCookie}
+import sbirds.http.{SessionAuthBase, SessionCookie}
 import skea.auth.ApiKeys
 import skea.core.*
 import skea.db.*
@@ -12,43 +11,34 @@ import java.time.Instant
 import java.util.UUID
 
 /** 認証: Cookie のセッション、または `Authorization: Bearer <APIキー>`。 */
-final class SessionAuth(users: UserStore, cfg: ApiConfig) {
-
-  private val cookie = new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl)
+final class SessionAuth(users: UserStore, cfg: ApiConfig)
+  extends SessionAuthBase[AuthSession](
+    new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl),
+    ApiKeys.looksLike
+  ) {
 
   private def isAdmin(u: User, gs: List[Group]) = u.isAdmin || gs.exists(g => cfg.adminGroups.contains(g.name))
 
-  def fromRequest(req: Request[IO]): IO[Option[AuthSession]] =
-    bearer(req) match {
-      case Some(token) =>
-        users.findKey(Crypto.sha256(token), Instant.now()).map(_.map {
-          (u, gs, kid, scopes, projects) =>
-            {
-              val mcp = req.pathInfo.renderString.startsWith("/mcp") ||
-                req.headers.get(org.typelevel.ci.CIString("X-Skea-Mcp")).isDefined
-              AuthSession(
-                u,
-                gs,
-                isAdmin(u, gs),
-                AuthVia.ApiKey(kid, scopes.flatMap(Scope.parse).toSet, projects.map(_.toSet), mcp)
-              )
-            }
-        })
-      case None =>
-        cookie.hash(req) match {
-          case None => IO.pure(None)
-          case Some(hash) =>
-            users.findSession(hash, Instant.now()).map(_.map((u, gs) => AuthSession(u, gs, isAdmin(u, gs))))
-        }
-    }
+  protected def findKey(hash: Array[Byte], req: Request[IO], now: Instant): IO[Option[AuthSession]] =
+    users.findKey(hash, now).map(_.map { (u, gs, kid, scopes, x) =>
+      val mcp = SessionAuthBase.mcp(req, "X-Skea-Mcp")
+      AuthSession(u, gs, isAdmin(u, gs), AuthVia.ApiKey(kid, scopes.flatMap(Scope.parse).toSet, x.map(_.toSet), mcp))
+    })
+
+  protected def findSession(hash: Array[Byte], now: Instant): IO[Option[AuthSession]] =
+    users.findSession(hash, now).map(_.map((u, gs) => AuthSession(u, gs, isAdmin(u, gs))))
+
+  protected def sessionClaims(hash: Array[Byte]): IO[Option[String]] = users.sessionClaims(hash)
+
+  protected def deleteSession(hash: Array[Byte]): IO[Unit] = users.deleteSession(hash)
+
+  /** 代理の操作の相手をメールで引く（無効な人は除く）。 */
+  def userIdByEmail(addr: String): IO[Option[java.util.UUID]] = users.idByEmail(addr)
 
   /**
    * 代理の操作のための、ほかの利用者のセッション（無効な人は不可）。経路（APIキーとそのスコープ・プロジェクトの制限）は元のまま引き継ぎ、
    * システム管理者の権限は持たせない。
    */
-  /** 代理の操作の相手をメールで引く（無効な人は除く）。 */
-  def userIdByEmail(addr: String): IO[Option[java.util.UUID]] = users.idByEmail(addr)
-
   def onBehalfOf(s: AuthSession, userId: java.util.UUID): IO[Option[AuthSession]] =
     users.withGroups(userId).map(_.filterNot(_._1.disabled).map((u, gs) =>
       AuthSession(u, gs, isAdmin = false, via = s.via)
@@ -61,15 +51,9 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
   def sessionFor(userId: UUID, via: AuthVia = AuthVia.Session): IO[Option[AuthSession]] =
     users.withGroups(userId).map(_.map((u, gs) => AuthSession(u, gs, isAdmin(u, gs), via)))
 
-  private def bearer(req: Request[IO]): Option[String] = HttpParts.bearer(req).filter(ApiKeys.looksLike)
-
   /** claims: LoginResult.sessionClaims（開発用のログインでは None）. */
   def issue(user: User, claims: Option[String] = None): IO[ResponseCookie] =
     cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, claims))
 
-  /** sbirds のアプリの表示名（ログインしたときにセッションに持った項目にある. API キーや開発用のログインでは空）. */
-  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionClaims)
-
   /** セッションを消す. Cookie を消す指示を返す. */
-  def revoke(req: Request[IO]): IO[ResponseCookie] = cookie.revoke(req)(users.deleteSession)
 }

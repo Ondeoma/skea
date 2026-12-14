@@ -18,7 +18,7 @@ class WebhookSpec extends CatsEffectSuite {
       payload,
       0
     )
-    val req = svc.request(d)
+    val req = sbirds.links.Webhook.request("Skea", svc.outgoing(d)).toOption.get
     req.bodyText.compile.string.map { body =>
       assertEquals(body, payload.noSpaces)
       assertEquals(

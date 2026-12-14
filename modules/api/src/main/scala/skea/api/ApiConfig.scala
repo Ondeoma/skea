@@ -10,7 +10,7 @@ final case class ApiConfig(adminGroups: Set[String],
                            cookieName: String = "skea_session",
                            devLogin: Boolean = false,
                            maxUploadBytes: Long = 100L * 1024 * 1024,
-                           timezone: String = "Asia/Tokyo",
+                           timezone: String = sbirds.http.TimeZones.Default,
                            webhookAllowHttp: Boolean = false,
                            version: String = "dev",
                            oauthClients: List[OAuthClient] = Nil,
@@ -29,6 +29,10 @@ final case class LinkService(provider: String,
                              clientSecret: String,
                              internalUrl: Option[String] = None) {
   def server: String = internalUrl.getOrElse(url)
+
+  /** sbirds.links の LinkClient の設定（スコープは連携先ごと. LinkServiceRoutes.kinds）。 */
+  def config: sbirds.links.LinkConfig =
+    sbirds.links.LinkConfig(provider, url, server, clientId, clientSecret, LinkServiceRoutes.scopeOf(provider))
 }
 
 /** 認可を求める外部のサービス（OAUTH_CLIENTS で登録する。sbirds.oauth.OAuthClient）。scopes は read・write（既定は read だけ）。 */

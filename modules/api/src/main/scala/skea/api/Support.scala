@@ -1,14 +1,13 @@
 package skea.api
 
-import cats.effect.*
 import skea.core.*
 import sbirds.shared.AppError
 
 import java.time.{LocalDate, ZoneId}
 import java.util.UUID
 
-/** 処理の結果（失敗は AppError: エラーコードと文言）. */
-type Res[A] = IO[Either[AppError, A]]
+/** 処理の結果（失敗は AppError. sbirds.http.Res）. */
+export sbirds.http.Res
 
 /** 操作する人と、自動化の連鎖の深さ（ルールが別のルールを起動する深さ）。 */
 final case class Op(s: AuthSession, depth: Int = 0) {
@@ -18,11 +17,11 @@ final case class Op(s: AuthSession, depth: Int = 0) {
 }
 
 object Op {
-  def zone(tz: String): ZoneId = scala.util.Try(ZoneId.of(tz)).getOrElse(ZoneId.of("Asia/Tokyo"))
+  def zone(tz: String): ZoneId = sbirds.http.TimeZones.of(tz)
 }
 
-/** 受け取ったファイル（一時ファイル）。 */
-final case class Upload(name: String, contentType: String, path: fs2.io.file.Path, size: Long)
+/** 受け取ったファイル（一時ファイル. sbirds.http.Upload）。 */
+export sbirds.http.Upload
 
 /** 日付の入力（yyyy-MM-dd）。 */
 object Dates {

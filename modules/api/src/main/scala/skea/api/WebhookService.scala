@@ -6,13 +6,11 @@ import sbirds.shared.AppError
 import cats.effect.*
 import org.http4s.*
 import org.http4s.client.Client
-import org.http4s.headers.`Content-Type`
-import sbirds.auth.Crypto
+import sbirds.links.Webhook
 import skea.core.*
 import skea.db.*
 import skea.shared.*
 
-import java.nio.charset.StandardCharsets
 import scala.concurrent.duration.*
 
 /**
@@ -32,23 +30,8 @@ final class WebhookService(integ: IntegrationStore, http: Client[IO], cfg: ApiCo
       ))
   }
 
-  /**
-   * 送る要求。本文は payload.noSpaces そのもので、署名もこの本文で計算する。
-   * CirceEntityCodec を import しているので、文字のエンコーダーを明示しないと本文が JSON の文字列（"{\"event\":...}"）になる。
-   */
-  def request(d: DeliveryRow): Request[IO] = {
-    val body = d.payload.noSpaces
-    val sig = "sha256=" + Crypto.hmacHex(d.secret, body.getBytes(StandardCharsets.UTF_8))
-    Request[IO](Method.POST, Uri.unsafeFromString(d.url))
-      .withEntity(body)(using EntityEncoder.stringEncoder)
-      .withContentType(`Content-Type`(MediaType.application.json))
-      .putHeaders(
-        "X-Skea-Event" -> d.event,
-        "X-Skea-Delivery" -> d.id.toString,
-        "X-Skea-Signature" -> sig,
-        "User-Agent" -> "skea-webhook"
-      )
-  }
+  /** 送る中身。本文は payload.noSpaces そのもので、署名もこの本文で計算する（sbirds.links.Webhook）。 */
+  def outgoing(d: DeliveryRow): Webhook.Send = Webhook.Send(d.url, d.event, d.id.toString, d.payload.noSpaces, d.secret)
 
   def send(d: DeliveryRow): IO[(OutboxResult, Option[Int])] =
     if unreadable(d) then IO.pure((OutboxResult.Skip("送り先の URL か秘密の値を開けません（APP_SECRET を確かめてください）"), None))
@@ -67,22 +50,14 @@ final class WebhookService(integ: IntegrationStore, http: Client[IO], cfg: ApiCo
     case _ => d.url.isEmpty || d.secret.isEmpty
   }
 
-  private def sendUrl(d: DeliveryRow): IO[(OutboxResult, Option[Int])] = {
-    val req = request(d)
+  /** 今の文言を保つ（断ったときは OUTBOUND_ALLOW_HOSTS の案内、410 は HTTP 410 だけ）。 */
+  private val wording = Webhook.Wording(rejected = NetGuard.message, gone = "HTTP 410")
+
+  private def sendUrl(d: DeliveryRow): IO[(OutboxResult, Option[Int])] =
     // 宛先は送るたびに確かめる（http は NetGuard.client. 確かめた IP にそのままつなぐので、確かめた後に名前の向き先が変わっても内部へ送らない）
-    NetGuard.check(req.uri).flatMap {
-      case Left(m) => IO.pure((OutboxResult.Skip(m), None))
-      case Right(_) => sbirds.observe.Telemetry.span("webhook.deliver", "webhook.event" -> d.event)(
-          http.run(req).use(r => IO.pure(r.status.code)).timeout(15.seconds).attempt.map {
-            case Right(c) if c >= 200 && c < 300 => (OutboxResult.Sent, Some(c))
-            case Right(c) if c == 410 => (OutboxResult.Skip(s"HTTP $c"), Some(c))
-            case Right(c) => (OutboxResult.Retry(s"HTTP $c"), Some(c))
-            case Left(r: sbirds.net.NetGuard.Rejected) => (OutboxResult.Skip(NetGuard.message(r)), None)
-            // 例外の文（内部のホスト名など）は返さない
-            case Left(e) => (OutboxResult.Retry(s"接続できませんでした（${e.getClass.getSimpleName}）"), None)
-          }
-        )
-    }.flatTap {
+    sbirds.observe.Telemetry.span("webhook.deliver", "webhook.event" -> d.event)(
+      Webhook.post(http, NetGuard.policy, "Skea", outgoing(d), wording = wording)
+    ).flatTap {
       (r, _) =>
         Integrations.called(
           "webhook",
@@ -93,7 +68,6 @@ final class WebhookService(integ: IntegrationStore, http: Client[IO], cfg: ApiCo
           }
         )
     }
-  }
 
   def loop: IO[Nothing] =
     Periodic.run(10.seconds, 10.seconds, ErrorCode.WebhookWorkerFailed)(integ.processDeliveries(50)(send))

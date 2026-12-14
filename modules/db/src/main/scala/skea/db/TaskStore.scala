@@ -1,5 +1,6 @@
 package skea.db
 
+import sbirds.shared.FractionalIndex
 import sbirds.db.*
 import sbirds.shared.AppError
 
@@ -767,17 +768,21 @@ final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- 即時の反映（SSE）
 
   /** after より新しい変更履歴の (id, プロジェクト)。 */
-  def eventsAfter(after: Long): IO[List[(Long, UUID)]] =
-    tx(sql"select id, project_id from task_event where id > $after order by id limit 1000".query[(Long, UUID)].to[List])
+  /** after より後と、gaps（読み位置のすき間. まだ見えていなかった番号）の変更履歴の (番号, プロジェクト)。 */
+  def eventsAfter(after: Long, gaps: List[Long] = Nil): IO[List[(Long, UUID)]] =
+    tx(sql"select id, project_id from task_event where id > $after or id = any(${gaps.toArray}) order by id limit 1000"
+      .query[(Long, UUID)].to[List])
 
   def latestEvent: IO[Long] = tx(sql"select coalesce(max(id), 0) from task_event".query[Long].unique)
 
-  /** since より後に通知を受けたユーザーと、その中で最も新しい時刻。 */
-  def notifiedSince(since: Instant): IO[List[(UUID, Instant)]] =
-    tx(sql"select user_id, max(at) from notification where at > $since group by user_id".query[(
+  /** 直近の window の間の通知の (通知, 受けたユーザー)。 */
+  def notifiedWithin(window: scala.concurrent.duration.FiniteDuration): IO[List[(UUID, UUID)]] = {
+    val ms = window.toMillis
+    tx(sql"select id, user_id from notification where at > now() - make_interval(secs => $ms / 1000.0)".query[(
       UUID,
-      Instant
+      UUID
     )].to[List])
+  }
 
   // ---------------------------------------------------------------- コメントの下書き
 

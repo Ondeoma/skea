@@ -57,7 +57,7 @@ object Config {
           publicUrl = base,
           devLogin = devLogin,
           maxUploadBytes = int("MAX_UPLOAD_MB").getOrElse(100).toLong * 1024 * 1024,
-          timezone = opt("TIMEZONE").getOrElse("Asia/Tokyo"),
+          timezone = opt("TIMEZONE").getOrElse(sbirds.http.TimeZones.Default),
           webhookAllowHttp = enabled("WEBHOOK_ALLOW_HTTP"),
           automationMailDomains = opt("AUTOMATION_MAIL_DOMAINS").toList.flatMap(_.split(',').toList)
             .map(_.trim.toLowerCase.stripPrefix("@")).filter(_.nonEmpty).toSet,

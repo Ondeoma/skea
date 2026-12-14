@@ -16,7 +16,7 @@ import scala.concurrent.duration.*
  */
 object NetGuard {
 
-  private val policy = Policy(
+  val policy: Policy = Policy(
     if Env.enabled("OUTBOUND_ALLOW_PRIVATE") then Allow.Private else Allow.PublicOnly,
     Env.list("OUTBOUND_ALLOW_HOSTS").map(_.toLowerCase).toSet
   )

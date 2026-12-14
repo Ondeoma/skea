@@ -3,7 +3,7 @@ package skea.api
 import sbirds.shared.AppError
 
 import cats.effect.*
-import fs2.io.file.Files
+import sbirds.http.TempUpload
 import org.http4s.*
 import org.http4s.client.Client
 import org.http4s.headers.Authorization
@@ -47,25 +47,15 @@ final class JiraFetch(http: Client[IO], maxBytes: Long) {
           .fold(Authorization(Credentials.Token(AuthScheme.Bearer, auth.token.trim)))(e =>
             Authorization(BasicCredentials(e, auth.token.trim))
           )
-        val fileName = name.trim.replaceAll("[\\\\/\\r\\n]", "_").take(200) match {
-          case "" => "file"
-          case n => n
-        }
-        Files[IO].tempFile.use { tmp =>
-          http.run(Request[IO](Method.GET, target).putHeaders(cred)).use { resp =>
-            if !resp.status.isSuccess then IO.pure(Left(s"取れませんでした（${resp.status.code}）"))
-            else
-              resp.body.take(maxBytes + 1).through(Files[IO].writeAll(tmp)).compile.drain *>
-                Files[IO].size(tmp).flatMap { size =>
-                  if size > maxBytes then IO.pure(Left(s"大きすぎます（上限 ${math.max(1, maxBytes / 1024 / 1024)}MB）"))
-                  else if size == 0 then IO.pure(Left("中身が空でした"))
-                  else {
-                    val ct = resp.contentType.map(c => s"${c.mediaType.mainType}/${c.mediaType.subType}")
-                      .getOrElse("application/octet-stream")
-                    f(Upload(fileName, ct, tmp, size)).map(Right(_))
-                  }
-                }
-          }
+        val fileName = TempUpload.fileName(Some(name))
+        http.run(Request[IO](Method.GET, target).putHeaders(cred)).use { resp =>
+          if !resp.status.isSuccess then IO.pure(Left(s"取れませんでした（${resp.status.code}）"))
+          else
+            TempUpload.receiveOr(resp.body, maxBytes)(s"大きすぎます（上限 ${math.max(1, maxBytes / 1024 / 1024)}MB）") {
+              (tmp, size) =>
+                if size == 0 then IO.pure(Left("中身が空でした"))
+                else f(Upload(fileName, TempUpload.contentType(resp.contentType), tmp, size)).map(Right(_))
+            }
         }.handleError {
           case r: sbirds.net.NetGuard.Rejected => Left(s"取れませんでした（${NetGuard.message(r)}）")
           // ウイルスが見つかったときなど、利用者に見せてよい理由のもの

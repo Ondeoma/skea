@@ -1,5 +1,6 @@
 package skea.core
 
+import sbirds.shared.FractionalIndex
 import io.circe.Json
 import io.circe.parser.parse
 

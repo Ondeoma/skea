@@ -6,8 +6,7 @@ import fs2.io.file.Path as FPath
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
-import org.http4s.headers.{`Content-Disposition`, `Content-Type`}
-import org.typelevel.ci.CIString
+import org.http4s.headers.`Content-Type`
 import sbirds.http.Errors
 import sbirds.shared.AppError
 import skea.core.ErrorCode
@@ -75,7 +74,7 @@ final class Attachments(tasks: TaskStore, users: UserStore, hub: EventHub, blobs
           else MediaType.application.`octet-stream`
           val hs = List[Header.ToRaw](
             `Content-Type`(mt),
-            `Content-Disposition`(if inline then "inline" else "attachment", Map(CIString("filename*") -> name)),
+            "Content-Disposition" -> sbirds.http.HttpParts.contentDisposition(name, inline),
             "X-Content-Type-Options" -> "nosniff",
             "Cache-Control" -> "private, max-age=3600"
           ) ++ (if ct == "application/pdf" then Nil else List[Header.ToRaw]("Content-Security-Policy" -> "sandbox"))

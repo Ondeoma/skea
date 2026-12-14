@@ -1,5 +1,6 @@
 package skea.db
 
+import sbirds.shared.FractionalIndex
 import sbirds.db.*
 import sbirds.shared.AppError
 
