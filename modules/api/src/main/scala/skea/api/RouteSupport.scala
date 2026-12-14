@@ -16,9 +16,6 @@ trait RouteSupport extends RouteHelpers {
 
   protected def bodyInvalid: sbirds.shared.ErrorCode = ErrorCode.RequestBodyInvalid
 
-  // 本文の読み取りの途中のエラー（大きすぎる本文を含む）は、これまでどおり RequestBodyInvalid（400）にする
-  override protected def bodyKeepsAppError: Boolean = false
-
   /** エラーの応答（コード付きでログに出る）. detail を省くとコードの既定の文言. */
   protected def err(code: ErrorCode, detail: String | Null = null): IO[Response[IO]] =
     Errors.respond(AppError(code, Option(detail)))
@@ -42,7 +39,7 @@ trait RouteSupport extends RouteHelpers {
    * ブラウザが付ける Origin（なければ Referer）と Sec-Fetch-Site を PUBLIC_URL と照らす。開発中（DEV_LOGIN）は http の localhost も許す。
    */
   private lazy val csrf =
-    Csrf.Policy(sessions.publicUrl, devLocalhost = sessions.devLogin).copy(safeMethods = Csrf.SafeWithOptions)
+    Csrf.Policy(sessions.publicUrl, devLocalhost = sessions.devLogin)
 
   /** ログインしていなければ 401。更新系の要求を read スコープのキーで送ったら 403。 */
   protected def authed(req: Request[IO])(f: AuthSession => IO[Response[IO]]): IO[Response[IO]] =

@@ -84,7 +84,7 @@ object Main extends IOApp.Simple {
         access = new ProjectAccess(projects, tasks)
         hub = new EventHub(tasks, projects, integ)
         tokens = new IntegrationTokenStore(xa)
-        pushStore = new sbirds.push.PushStore(xa)
+        pushStore = new sbirds.push.PushStore(xa, Some(box))
         push <- Resource.eval(sbirds.push.PushService.create(pushStore, http, cfg.api.publicUrl, "skea"))
         help = new HelpStore(xa)
         notifier = new NotifyService(
@@ -327,8 +327,7 @@ object Main extends IOApp.Simple {
   private def secured(routes: HttpRoutes[IO], maxUpload: Long): HttpRoutes[IO] = {
     val headers = SecurityHeaders.Policy(
       referrer = Some("same-origin"),
-      csp = Some("frame-ancestors 'none'; object-src 'none'; base-uri 'self'"),
-      keepExisting = true
+      csp = Some("frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
     )
     def limitOf(req: Request[IO]): Long =
       if req.contentType.exists(_.mediaType.isMultipart) then maxUpload + 1024 * 1024
