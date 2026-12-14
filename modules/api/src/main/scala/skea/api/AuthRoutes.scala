@@ -32,8 +32,8 @@ final class AuthRoutes(oidc: Option[OidcClient],
   private def safeReturn(s: Option[String]): String =
     SafePath.orElse(s)
 
-  private def loggedIn(u: User, via: String, idToken: Option[String] = None): IO[ResponseCookie] =
-    sessions.issue(u, idToken).flatTap(_ =>
+  private def loggedIn(u: User, via: String, claims: Option[String] = None): IO[ResponseCookie] =
+    sessions.issue(u, claims).flatTap(_ =>
       activity.audit(Some(u.id), via, "auth.login", None, Json.obj()) *>
         sbirds.observe.Metrics.count("skea.logins", "via" -> via)
     )
@@ -78,21 +78,23 @@ final class AuthRoutes(oidc: Option[OidcClient],
         // エージェント専用アカウントの sub ではログインさせない
         activity.audit(None, "web", "auth.denied", None, Json.obj("error" -> "agent sub".asJson)) *>
           err(ErrorCode.LoginAccountDenied)
-      case LoginResult(id, idToken) =>
+      case LoginResult(id, _) =>
         for {
           u <- users.upsert(id.sub, id.name, id.email, id.picture)
           r <- if u.disabled then err(ErrorCode.UserDisabled)
           else
             users.syncGroups(u.id, id.groups) *>
-              AuthRoutes.this.loggedIn(u, "web", Some(idToken)).flatMap(c => AuthRoutes.this.redirect(back, Some(c)))
+              AuthRoutes.this.loggedIn(u, "web", Some(res.sessionClaims)).flatMap(c =>
+                AuthRoutes.this.redirect(back, Some(c))
+              )
         } yield r
     }
   }
 
   private def postAuthLogout(req: Request[IO]): IO[Response[IO]] =
     sessions.revoke(req).flatMap {
-      (idToken, c) =>
-        OidcLoginFlow.logoutRedirect(oidc, idToken, s"${cfg.publicUrl.stripSuffix("/")}/").flatMap { to =>
+      c =>
+        OidcLoginFlow.logoutRedirect(oidc, s"${cfg.publicUrl.stripSuffix("/")}/").flatMap { to =>
           Ok(Json.obj("redirect" -> to.asJson)).map(_.addCookie(c))
         }
     }

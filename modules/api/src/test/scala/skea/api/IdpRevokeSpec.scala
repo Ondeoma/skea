@@ -11,8 +11,15 @@ import org.http4s.implicits.*
 import sbirds.auth.{IdpDirectory, OidcClient, OidcConfig, UserEvent}
 import sbirds.http.{UserEventRoutes, UserReconciler}
 import skea.shared.*
+import doobie.implicits.*
+import doobie.postgres.implicits.*
 
-/** IdP（sruru）で使えなくなった利用者を止める・戻す（IdpUserEvents・/auth/user-events・照らし合わせ）。DB を使う（ApiDbSuite）。 */
+import java.util.UUID
+
+/**
+ * IdP（sruru）で使えなくなった利用者を止める・戻す（IdpUserEvents・/auth/user-events・照らし合わせ）と、
+ * ログインしたセッションに持つ項目（ID トークンそのものは持たない）。DB を使う（ApiDbSuite）。
+ */
 class IdpRevokeSpec extends ApiDbSuite {
 
   private def apiKey(env: Env, token: String): IO[String] =
@@ -147,6 +154,43 @@ class IdpRevokeSpec extends ApiDbSuite {
       active = directory(s => Json.obj("sub" -> s.asJson, "status" -> "active".asJson))
       _ <- new UserReconciler(active, IO.pure(List(u.sub)), h).runOnce
       _ <- env.callKey(key, Method.GET, "/api/me").map(r => assertEquals(r._1, Status.Ok))
+    } yield ()
+  }
+
+  /** 署名を確かめない読み取り用の JWT（ヘッダー・本文・偽の署名）。 */
+  private def jwt(claims: Json): String = {
+    val b64 = (s: String) => java.util.Base64.getUrlEncoder.withoutPadding.encodeToString(s.getBytes("UTF-8"))
+    b64("""{"alg":"none"}""") + "." + b64(claims.noSpaces) + ".sig"
+  }
+
+  withEnv("セッションには ID トークンを持たず、要る項目だけを持つ。前の版が持った ID トークンからもアプリの一覧を読む") { env =>
+    val claims = Json.obj(
+      "iss" -> "https://idp.example".asJson,
+      "aud" -> "skea".asJson,
+      "sub" -> "oidc-claims".asJson,
+      "email" -> "hanako@example.com".asJson,
+      "nonce" -> "n".asJson,
+      "sbirds_apps" -> Json.obj("stui" -> "チャット".asJson)
+    )
+    val xa = xaFixture()
+    for {
+      u <- env.users.upsert(s"test:${UUID.randomUUID()}", "項目 花子", None, None)
+      res = sbirds.auth.LoginResult(sbirds.auth.Identity(u.sub, None, u.name, Nil), jwt(claims))
+      t <- env.sess.issue(u, Some(res.sessionClaims)).map(_.content)
+      hash = sbirds.auth.Crypto.sha256(t)
+      s <- sql"select sso_claims from session where token_hash = $hash".query[Option[String]].unique.transact(xa)
+      kept = s.flatMap(io.circe.parser.parse(_).toOption).flatMap(_.asObject).map(_.keys.toSet)
+      _ = assertEquals(kept, Some(Set("iss", "aud", "sub", "sbirds_apps")))
+      me <- env.get(t, "/api/me")
+      n = me._2.hcursor.downField("appNames")
+      _ = assertEquals(
+        (n.get[String]("stui").toOption, n.get[String]("_sso:sub").toOption),
+        (Some("チャット"), Some("oidc-claims"))
+      )
+      // 前の版（ID トークンそのもの）の値
+      _ <- sql"update session set sso_claims = ${jwt(claims)} where token_hash = $hash".update.run.transact(xa)
+      me2 <- env.get(t, "/api/me")
+      _ = assertEquals(me2._2.hcursor.downField("appNames").get[String]("stui").toOption, Some("チャット"))
     } yield ()
   }
 }

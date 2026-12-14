@@ -63,12 +63,13 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig) {
 
   private def bearer(req: Request[IO]): Option[String] = HttpParts.bearer(req).filter(ApiKeys.looksLike)
 
-  def issue(user: User, idToken: Option[String] = None): IO[ResponseCookie] =
-    cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, idToken))
+  /** claims: LoginResult.sessionClaims（開発用のログインでは None）. */
+  def issue(user: User, claims: Option[String] = None): IO[ResponseCookie] =
+    cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, claims))
 
-  /** sbirds のアプリの表示名（ログインしたときの ID トークンにある. API キーや開発用のログインでは空）. */
-  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionIdToken)
+  /** sbirds のアプリの表示名（ログインしたときにセッションに持った項目にある. API キーや開発用のログインでは空）. */
+  def appNames(req: Request[IO]): IO[Map[String, String]] = cookie.appNames(req)(users.sessionClaims)
 
-  /** セッションを消す. IdP からもログアウトするための id_token（OIDC でログインしていたとき）と、Cookie を消す指示を返す. */
-  def revoke(req: Request[IO]): IO[(Option[String], ResponseCookie)] = cookie.revoke(req)(users.deleteSession)
+  /** セッションを消す. Cookie を消す指示を返す. */
+  def revoke(req: Request[IO]): IO[ResponseCookie] = cookie.revoke(req)(users.deleteSession)
 }
