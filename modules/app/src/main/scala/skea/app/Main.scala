@@ -14,6 +14,7 @@ import doobie.implicits.*
 import org.http4s.*
 import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.server.EmberServerBuilder
+import sbirds.http.ServerTls.buildWithTls
 import skea.api.*
 import sbirds.auth.{IdpDirectory, OidcClient, OidcConfig}
 import skea.auth.SecretBox
@@ -226,7 +227,7 @@ object Main extends IOApp.Simple {
           .withPort(Port.fromInt(cfg.port).getOrElse(port"8080"))
           .withShutdownTimeout(5.seconds)
           .withHttpApp(httpApp)
-          .build
+          .buildWithTls
         _ <- Resource.eval(sbirds.observe.Log.println(s"[skea] listening on :${cfg.port} (${cfg.api.publicUrl})"))
       } yield ()).useForever
     } yield ()

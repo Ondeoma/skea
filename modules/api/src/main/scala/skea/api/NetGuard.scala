@@ -1,10 +1,13 @@
 package skea.api
 
 import cats.effect.*
+import cats.syntax.all.*
 import org.http4s.Uri
 import org.http4s.client.Client
 import sbirds.http.Env
 import sbirds.net.NetGuard.{Allow, Policy, Rejected}
+import sbirds.observe.Log
+import skea.core.ErrorCode
 
 import scala.concurrent.duration.*
 
@@ -21,16 +24,25 @@ object NetGuard {
     Env.list("OUTBOUND_ALLOW_HOSTS").map(_.toLowerCase).toSet
   )
 
-  /** 断った理由の文言。 */
+  /** 断った理由の文言（利用者に返すので、宛先のホスト・IP は入れない. 宛先は log でログにだけ出す）。 */
   def message(r: Rejected): String = r match {
-    case Rejected.Internal(host) => s"内部のアドレス（$host）には送れません（OUTBOUND_ALLOW_HOSTS で許可できます）"
+    case Rejected.Internal(_) => ErrorCode.OutboundRejected.message
     case other => other.message
   }
 
-  /** 送ってよい URL か（http・https で、宛先が内部のアドレスでない）。 */
-  def check(uri: Uri): IO[Either[String, Unit]] = sbirds.net.NetGuard.check(uri, policy).map(_.left.map(message))
+  /** 宛先で断ったとき（内部のアドレス・名前解決できない）は、宛先のホストも入れてログに出す。 */
+  def log(r: Rejected): IO[Unit] = r match {
+    case Rejected.Internal(_) | Rejected.Unresolvable(_) => Log.report(ErrorCode.OutboundRejected, r.detail)
+    case _ => IO.unit
+  }
 
-  def check(url: String): IO[Either[String, Unit]] = sbirds.net.NetGuard.check(url, policy).map(_.left.map(message))
+  /** 送ってよい URL か（http・https で、宛先が内部のアドレスでない）。 */
+  def check(uri: Uri): IO[Either[String, Unit]] = explained(sbirds.net.NetGuard.check(uri, policy))
+
+  def check(url: String): IO[Either[String, Unit]] = explained(sbirds.net.NetGuard.check(url, policy))
+
+  private def explained(r: IO[Either[Rejected, Unit]]): IO[Either[String, Unit]] =
+    r.flatTap(_.left.toOption.traverse_(log)).map(_.left.map(message))
 
   /**
    * 利用者が設定した URL へ送る HTTP クライアント（Webhook・自動化の Web リクエスト・リポジトリの API）。

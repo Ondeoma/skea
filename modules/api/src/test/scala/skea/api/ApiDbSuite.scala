@@ -4,7 +4,6 @@ import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.client.Client
@@ -19,20 +18,7 @@ import java.util.UUID
  * DB を使う API のテストの共通部分（DB の用意・本番と同じ組み立てのルート・リクエストの送り方）。
  * TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54339/skea_test）。
  */
-abstract class ApiDbSuite extends CatsEffectSuite {
-
-  protected val cfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(url, sys.env.getOrElse("TEST_DATABASE_USER", "skea"), sys.env.getOrElse("TEST_DATABASE_PASSWORD", "skea"))
-  )
-
-  protected val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    cfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if cfg.isDefined then List(xaFixture) else Nil
+abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
 
   protected val publicUrl = "http://localhost:8090"
 
@@ -197,10 +183,7 @@ abstract class ApiDbSuite extends CatsEffectSuite {
     def put(token: String, path: String, body: Json) = call(token, Method.PUT, path, Some(body))
   }
 
-  protected def withEnv(name: String)(body: Env => IO[Unit]): Unit =
-    test(name) {
-      if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(new Env(xaFixture()))
-    }
+  protected def withEnv(name: String)(body: Env => IO[Unit]): Unit = withDb(name)(xa => body(new Env(xa)))
 }
 
 object ApiDbSuite {

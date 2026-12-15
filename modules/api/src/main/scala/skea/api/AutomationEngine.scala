@@ -679,17 +679,21 @@ final class AutomationEngine(integ: IntegrationStore,
                   .map(s => (r.status.code, s.take(100000)))
               ).timeout(
                 20.seconds
-              ).attempt.map {
+              ).attempt.flatTap {
+                case Left(r: sbirds.net.NetGuard.Rejected) => NetGuard.log(r)
+                // 例外の文（つなごうとしたアドレスなどを含みうる）はログにだけ出す
+                case Left(e) => sbirds.observe.Log.report(ErrorCode.AutomationRequestFailed, s"$method $u", e)
+                case _ => IO.unit
+              }.map {
                 case Left(r: sbirds.net.NetGuard.Rejected) =>
                   val m = NetGuard.message(r)
                   run.add("error", s"Web リクエスト（$method $u）: $m")
                   run.setVar(saveAs, Json.obj("status" -> 0.asJson, "body" -> Json.Null, "error" -> m.asJson))
                 case Left(e) =>
-                  run.add("error", s"Web リクエスト（$method $u）に失敗しました: ${e.getMessage}")
-                  run.setVar(
-                    saveAs,
-                    Json.obj("status" -> 0.asJson, "body" -> Json.Null, "error" -> e.getMessage.asJson)
-                  )
+                  // 利用者には例外の種類だけを返す（例外の文は、つなごうとした IP などを含みうる）
+                  val m = s"失敗しました（${e.getClass.getSimpleName}）"
+                  run.add("error", s"Web リクエスト（$method $u）に$m")
+                  run.setVar(saveAs, Json.obj("status" -> 0.asJson, "body" -> Json.Null, "error" -> m.asJson))
                 case Right((code, text)) =>
                   run.add(if code >= 400 then "warn" else "info", s"Web リクエスト $method $u → $code")
                   run.setVar(

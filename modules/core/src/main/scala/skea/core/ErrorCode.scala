@@ -164,6 +164,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case ScmSignatureInvalid extends ErrorCode("SKEA-5019", 401, "署名が正しくありません")
   case ScmTokenMissing extends ErrorCode("SKEA-5020", 400, "アクセストークンが設定されていません")
   case ScmCommitsUnavailable extends ErrorCode("SKEA-5021", 400, "コミットを取得できませんでした（URL・トークンを確認してください）")
+  case OutboundRejected extends ErrorCode("SKEA-5023", 400, "内部のアドレスには送れません（OUTBOUND_ALLOW_HOSTS で許可できます）")
+  case AutomationRequestFailed extends ErrorCode("SKEA-5024", 400, "自動化の Web リクエストに失敗しました")
   case FilterNameTaken extends ErrorCode("SKEA-6001", 409, "同じ名前の条件があります")
   case SaveRejected extends ErrorCode("SKEA-6002", 400, "保存できませんでした（…）")
   case FilterNameAndQueryRequired extends ErrorCode("SKEA-6003", 400, "名前と条件を入力してください")

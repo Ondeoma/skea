@@ -12,7 +12,6 @@ import skea.db.*
 import skea.shared.*
 
 import cats.syntax.all.*
-import org.http4s.headers.`Content-Type`
 import sbirds.storage.BlobStore
 
 import java.time.Instant
@@ -55,21 +54,12 @@ final class UserRoutes(users: UserStore,
     case req @ GET -> Root / "api" / "admin" / "audit" => getAdminAudit(req)
   }
 
-  private val avatarTypes = sbirds.shared.ImageType.Raster
-
   /** 保存した画像（アイコン・カスタム絵文字）を返す。種類は登録した画像の種類だけ（ほかは PNG として返す）。 */
   private def image(store: BlobStore, key: String, ct: Option[String]): IO[Response[IO]] =
     store.get(key).flatMap {
       case None => err(ErrorCode.ImageNotFound)
       case Some((meta, bytes)) =>
-        val mt = MediaType.parse(ct.getOrElse(meta.contentType)).toOption.filter(m =>
-          avatarTypes(s"${m.mainType}/${m.subType}")
-        ).getOrElse(MediaType.image.png)
-        IO.pure(Response[IO](Status.Ok).withEntity(Entity.stream(bytes, Some(meta.size))).putHeaders(
-          `Content-Type`(mt),
-          "X-Content-Type-Options" -> "nosniff",
-          "Cache-Control" -> "private, max-age=86400"
-        ))
+        IO.pure(UserRoutes.imageResponse(ct.getOrElse(meta.contentType), bytes, meta.size))
     }
   private val avatarMaxBytes = 2L * 1024 * 1024
 
@@ -189,10 +179,9 @@ final class UserRoutes(users: UserStore,
         case None => err(ErrorCode.ImageStorageNotConfigured)
         case Some(store) =>
           withUpload(req, avatarMaxBytes)(up =>
-            if !avatarTypes.contains(up.contentType) then err(ErrorCode.ImageTypeInvalid)
-            else {
+            uploadedImage(up, ErrorCode.ImageTypeInvalid) { ct =>
               val key = s"avatars/${s.user.id}/${UUID.randomUUID()}"
-              store.put(key, up.path, up.contentType) *> replaceAvatar(s.user.id, Some(key)) *>
+              store.put(key, up.path, ct) *> replaceAvatar(s.user.id, Some(key)) *>
                 users.find(s.user.id).flatMap(u => Ok(Json.obj("avatarUrl" -> u.flatMap(_.avatarUrl).asJson)))
             }
           )
@@ -221,10 +210,9 @@ final class UserRoutes(users: UserStore,
           err(ErrorCode.EmojiNameInvalid)
         case (Some(store), Some(name)) =>
           withUpload(req, 512L * 1024)(up =>
-            if !avatarTypes.contains(up.contentType) then err(ErrorCode.ImageTypeInvalid)
-            else {
+            uploadedImage(up, ErrorCode.ImageTypeInvalid) { ct =>
               val key = s"emoji/$name-${UUID.randomUUID()}"
-              store.put(key, up.path, up.contentType) *> emoji.create(name, key, up.contentType, s.user.id).flatMap {
+              store.put(key, up.path, ct) *> emoji.create(name, key, ct, s.user.id).flatMap {
                 case EmojiCreate.Created => Created(CustomEmojiDto(name, CustomEmoji.url(name), Some(s.user.name)))
                 case EmojiCreate.NameTaken => store.delete(key).handleError(_ => ()) *>
                     err(ErrorCode.EmojiNameTaken, s"「:$name:」はすでにあります")
@@ -358,4 +346,11 @@ final class UserRoutes(users: UserStore,
         intParam(req, "limit", 100, 500)
       ).flatMap(Ok(_))
     )
+}
+
+object UserRoutes {
+
+  /** 保存した画像（アイコン・カスタム絵文字）の応答（nosniff・1 日のキャッシュ. CSP は付けない）。 */
+  def imageResponse(contentType: String, bytes: fs2.Stream[IO, Byte], size: Long): Response[IO] =
+    sbirds.http.HttpParts.imageStream(contentType, bytes, size)
 }

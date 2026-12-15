@@ -68,7 +68,7 @@ class LinkAccountSpec extends ApiDbSuite {
   }
 
   test("stui で別の人が許可したトークンは失効させて保存せず、account_mismatch で戻す. 同じ人なら保存する") {
-    if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
+    if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
     else {
       val tokens = new IntegrationTokenStore(xaFixture())
       val sub = s"sub-${UUID.randomUUID()}"
@@ -92,7 +92,7 @@ class LinkAccountSpec extends ApiDbSuite {
   }
 
   test("片付け: 保存済みのトークンのうち、stui では別の人のものを失効させて消す") {
-    if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
+    if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
     else {
       val xa = xaFixture()
       val tokens = new IntegrationTokenStore(xa)

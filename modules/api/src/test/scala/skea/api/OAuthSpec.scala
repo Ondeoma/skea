@@ -82,7 +82,7 @@ class OAuthSpec extends ApiDbSuite {
   }
 
   test("write を許したクライアントは read write の API キー、許していないクライアントは write を求めると invalid_scope") {
-    assume(cfg.isDefined, "TEST_DATABASE_URL がない")
+    assume(dbCfg.isDefined, "TEST_DATABASE_URL がない")
     for {
       rw <-
         grant("skakapo", "skakapo-secret-0123456789", "http://localhost:5199/api/connections/callback", "read write")

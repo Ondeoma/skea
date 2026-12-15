@@ -56,7 +56,7 @@ final class JiraFetch(http: Client[IO], maxBytes: Long) {
                 if size == 0 then IO.pure(Left("中身が空でした"))
                 else f(Upload(fileName, TempUpload.contentType(resp.contentType), tmp, size)).map(Right(_))
             }
-        }.handleError {
+        }.onError { case r: sbirds.net.NetGuard.Rejected => NetGuard.log(r) }.handleError {
           case r: sbirds.net.NetGuard.Rejected => Left(s"取れませんでした（${NetGuard.message(r)}）")
           // ウイルスが見つかったときなど、利用者に見せてよい理由のもの
           case e: sbirds.shared.AppError => Left(e.message)

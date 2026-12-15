@@ -1,10 +1,8 @@
 package skea.db
 
-import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import doobie.implicits.*
-import munit.CatsEffectSuite
 import skea.core.*
 import skea.shared.*
 
@@ -12,29 +10,13 @@ import java.time.LocalDate
 import java.util.UUID
 
 /** DB を使うテスト。TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54339/skea_test）。 */
-class StoreSpec extends CatsEffectSuite {
+class StoreSpec extends sbirds.testkit.DbSuite("skea") {
 
-  private val cfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(url, sys.env.getOrElse("TEST_DATABASE_USER", "skea"), sys.env.getOrElse("TEST_DATABASE_PASSWORD", "skea"))
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    cfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if cfg.isDefined then List(xaFixture) else Nil
-
-  private def withDb(name: String)(body: (UserStore, ProjectStore, TaskStore, SearchStore) => IO[Unit]): Unit =
-    test(name) {
-      if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定"))
-      else {
-        val xa = xaFixture()
-        val tasks = new TaskStore(xa)
-        body(new UserStore(xa), new ProjectStore(xa), tasks, new SearchStore(xa, tasks))
-      }
+  /** ストアをそろえて渡すテスト（DB がなければ飛ばす）。 */
+  private def withStores(name: String)(body: (UserStore, ProjectStore, TaskStore, SearchStore) => IO[Unit]): Unit =
+    withDb(name) { xa =>
+      val tasks = new TaskStore(xa)
+      body(new UserStore(xa), new ProjectStore(xa), tasks, new SearchStore(xa, tasks))
     }
 
   /** 毎回違うキーのプロジェクトを作る。 */
@@ -45,7 +27,7 @@ class StoreSpec extends CatsEffectSuite {
       pid <- projects.create(key, "テスト", "", u.id).map(_.toOption.get)
     } yield (u, pid)
 
-  withDb("タスクの作成（採番・既定のステータス）と更新・楽観ロック") {
+  withStores("タスクの作成（採番・既定のステータス）と更新・楽観ロック") {
     (users, projects, tasks, _) =>
       for {
         up <- project(users, projects)
@@ -73,7 +55,7 @@ class StoreSpec extends CatsEffectSuite {
       } yield ()
   }
 
-  withDb("親子の循環と依存関係の循環を拒否する") {
+  withStores("親子の循環と依存関係の循環を拒否する") {
     (users, projects, tasks, _) =>
       for {
         up <- project(users, projects)
@@ -90,7 +72,7 @@ class StoreSpec extends CatsEffectSuite {
       } yield ()
   }
 
-  withDb("並び順の移動（前後の間に入る）") {
+  withStores("並び順の移動（前後の間に入る）") {
     (users, projects, tasks, _) =>
       for {
         up <- project(users, projects)
@@ -104,7 +86,7 @@ class StoreSpec extends CatsEffectSuite {
       } yield ()
   }
 
-  withDb("日本語の検索（かなの揺れ・入力ミス・絞り込み）") {
+  withStores("日本語の検索（かなの揺れ・入力ミス・絞り込み）") {
     (users, projects, tasks, search) =>
       for {
         up <- project(users, projects)
@@ -129,7 +111,7 @@ class StoreSpec extends CatsEffectSuite {
       as.foldLeft(IO.pure(List.empty[B]))((acc, a) => acc.flatMap(l => f(a).map(l :+ _)))
   }
 
-  withDb("IdP の利用者を先に登録すると候補に出て、ログインしたときに同じ利用者になる") {
+  withStores("IdP の利用者を先に登録すると候補に出て、ログインしたときに同じ利用者になる") {
     (users, _, _, _) =>
       val sub = s"test:${UUID.randomUUID()}"
       val name = s"先に登録${UUID.randomUUID().toString.take(8)}"
@@ -143,7 +125,7 @@ class StoreSpec extends CatsEffectSuite {
       } yield ()
   }
 
-  withDb("コメントの下書き（ユーザー＋タスクごと）・マイルストーン・アイコン") {
+  withStores("コメントの下書き（ユーザー＋タスクごと）・マイルストーン・アイコン") {
     (users, projects, tasks, _) =>
       for {
         up <- project(users, projects)
@@ -175,7 +157,7 @@ class StoreSpec extends CatsEffectSuite {
       } yield ()
   }
 
-  withDb("コメントのリアクションと、テンプレート") {
+  withStores("コメントのリアクションと、テンプレート") {
     (users, projects, tasks, _) =>
       for {
         up <- project(users, projects)
@@ -246,7 +228,7 @@ class StoreSpec extends CatsEffectSuite {
       } yield ()
   }
 
-  withDb("OAuth: 認可コードは一度だけ・期限内だけ使え、許可し直すと前のキーを失効させる") {
+  withStores("OAuth: 認可コードは一度だけ・期限内だけ使え、許可し直すと前のキーを失効させる") {
     (users, projects, _, _) =>
       for {
         up <- project(users, projects)
@@ -276,7 +258,7 @@ class StoreSpec extends CatsEffectSuite {
       } yield ()
   }
 
-  withDb("ヘルプデスク: グループの階層と共有、\"ユーザ\"に見えるタスク、内部コメント") {
+  withStores("ヘルプデスク: グループの階層と共有、\"ユーザ\"に見えるタスク、内部コメント") {
     (users, projects, tasks, _) =>
       {
         val help = new HelpStore(xaFixture())
@@ -353,7 +335,7 @@ class StoreSpec extends CatsEffectSuite {
       }
   }
 
-  withDb("カスタム絵文字の数の上限（同時の登録でも超えない・超えている分は消さない）") {
+  withStores("カスタム絵文字の数の上限（同時の登録でも超えない・超えている分は消さない）") {
     (users, _, _, _) =>
       val xa = xaFixture()
       val tag = UUID.randomUUID().toString.filter(_.isLetterOrDigit).take(8)
@@ -369,8 +351,9 @@ class StoreSpec extends CatsEffectSuite {
         _ = assertEquals(rs.count(_ == EmojiCreate.Created), 3)
         _ = assertEquals(rs.count(_ == EmojiCreate.TooMany), 7)
         _ <- count.map(n => assertEquals(n, n0 + 3))
-        // 同じ名前は上限より先に NameTaken
-        _ <- add(new EmojiStore(xa), "p1", u.id).map(r => assertEquals(r, EmojiCreate.NameTaken))
+        // 同じ名前は上限より先に NameTaken（どれが通るかは同時の登録の順で変わるので、通った名前を使う）
+        taken = s"p${rs.indexOf(EmojiCreate.Created) + 1}"
+        _ <- add(new EmojiStore(xa), taken, u.id).map(r => assertEquals(r, EmojiCreate.NameTaken))
         // 上限を下げても今ある分は消さず、新しい登録だけ断る
         lowered = new EmojiStore(xa, n0 + 1)
         _ <- add(lowered, "x", u.id).map(r => assertEquals(r, EmojiCreate.TooMany))
