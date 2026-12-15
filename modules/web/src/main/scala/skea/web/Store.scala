@@ -143,7 +143,9 @@ object Store {
         }
       }
     }
-    Api.unread().foreach(u => if (u != unread.v) { unread := u; helpTick := helpTick.v + 1 })
+    Api.unread().foreach { u =>
+      if (u != unread.v) { unread := u; helpTick := helpTick.v + 1 }; sbirds.web.Badge.set(u.unread)
+    }
   }
 
   /** 自分の操作の直後（他の画面の表示も取り直す）. */
