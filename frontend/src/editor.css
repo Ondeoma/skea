@@ -13,7 +13,7 @@
 .sk-mention-item.selected, .sk-mention-item:hover { background: var(--accent-weak); }
 .sk-mention-empty { padding: 6px 10px; color: var(--muted); font-size: .85rem; }
 
-.rich, .sk-area .ProseMirror { line-height: 1.7; word-break: break-word; }
+.rich, .sk-area .ProseMirror { line-height: 1.5; word-break: break-word; }
 .rich > :first-child, .sk-area .ProseMirror > :first-child { margin-top: 0; }
 .rich > :last-child, .sk-area .ProseMirror > :last-child { margin-bottom: 0; }
 .rich p, .sk-area .ProseMirror p { margin: .35em 0; }
@@ -37,11 +37,11 @@
 .rich th, .sk-area th { background: var(--side); }
 .rich ul.task-list, .sk-area ul[data-type="taskList"] { list-style: none; padding-left: .2em; }
 .rich li.task-item, .sk-area ul[data-type="taskList"] li { display: flex; gap: .45em; align-items: flex-start; }
-/* チェックボックス（13px）の中心を、1行目の文字（行の高さ 1.7em）の中心に合わせる */
-.sk-area ul[data-type="taskList"] li > label { margin-top: calc(.9em - 6.5px); line-height: 1; display: flex; font-size: inherit; }
+/* チェックボックス（13px）の中心を、1行目の文字（行の高さ 1.5em）の中心に合わせる */
+.sk-area ul[data-type="taskList"] li > label { margin-top: calc(.75em - 6.5px); line-height: 1; display: flex; font-size: inherit; }
 .sk-area ul[data-type="taskList"] li > div { flex: 1; }
 .rich li.task-item.checked > div { color: var(--muted); text-decoration: line-through; }
-.rich li.task-item input { margin: calc(.9em - 6.5px) 0 0; width: 13px; height: 13px; flex: none; }
+.rich li.task-item input { margin: calc(.75em - 6.5px) 0 0; width: 13px; height: 13px; flex: none; }
 .sk-area ul[data-type="taskList"] input { margin: 0; width: 13px; height: 13px; }
 .mention { background: var(--accent-weak); color: var(--accent); border-radius: 4px; padding: 0 .25em; font-weight: 500; }
 .rich a, .sk-area a { color: var(--accent); }
