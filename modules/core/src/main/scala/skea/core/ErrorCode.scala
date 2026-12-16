@@ -123,7 +123,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case HelpShareGroupNotFound extends ErrorCode("SKEA-4006", 400, "共有先のグループが見つかりません")
   case HelpShareUserNotRequester extends ErrorCode("SKEA-4007", 400, "個人で共有できるのは、このプロジェクトの\"ユーザ\"だけです")
   case HelpdeskSprintManaged
-    extends ErrorCode("SKEA-4008", 400, "ヘルプデスクのプロジェクトでは、スプリントは自動で管理します（すべてのタスクが1つのアクティブスプリントに入ります）")
+    extends ErrorCode("SKEA-4008", 400, "このヘルプデスクのプロジェクトでは、スプリントは自動で管理します（設定の「スプリントの管理」で、ふつうのスプリント管理に切り替えられます）")
   case HelpPortalNotFound extends ErrorCode("SKEA-4009", 404, "窓口が見つかりません")
   case HelpFormFieldUnknown extends ErrorCode("SKEA-4010", 400, "窓口のフォームにない項目は入力できません")
   case HelpFormFieldRequired extends ErrorCode("SKEA-4011", 400, "「…」を入力してください")

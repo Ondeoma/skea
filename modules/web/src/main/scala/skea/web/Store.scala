@@ -51,6 +51,9 @@ object Store {
   /** 表示中のプロジェクトがヘルプデスクか（スプリントは自動で管理し、バックログを持たない）. */
   def helpdesk = meta.mapC(_.exists(_.project.helpdesk))
 
+  /** スプリントを自動で管理するヘルプデスク（バックログ・スプリントの操作を出さない）. */
+  def fixedSprint = meta.mapC(_.exists(_.project.fixedSprint))
+
   /** システム管理者か. */
   def isAdmin = me.mapC(_.exists(_.isAdmin))
 

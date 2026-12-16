@@ -121,12 +121,12 @@ final class ProjectRoutes(projects: ProjectStore,
         else Right((s, e))
     }
 
-  /** ヘルプデスクのプロジェクトでは、アクティブスプリントは自動で管理する（作成・開始・完了・削除・並べ替えはできない）。 */
+  /**
+   * ヘルプデスクのプロジェクトで、スプリントを自動で管理しているときは（設定の manualSprints が false）、
+   * 作成・開始・完了・削除・並べ替えはできない。
+   */
   private def sprintsManual(pid: UUID)(f: => IO[Response[IO]]): IO[Response[IO]] =
-    projects.helpdeskDoneDays(pid).flatMap {
-      case Some(_) => err(ErrorCode.HelpdeskSprintManaged)
-      case None => f
-    }
+    projects.fixedSprint(pid).flatMap(fixed => if fixed then err(ErrorCode.HelpdeskSprintManaged) else f)
 
   /** "ユーザ"（requester）の権限は、ヘルプデスクのプロジェクトでだけ付けられる。 */
   private def requesterOk(pid: UUID, role: Role): IO[Boolean] =

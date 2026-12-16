@@ -397,7 +397,7 @@ def ciLabel(st: String): String = st match {
             <Combo :options="Opts.users(s.audience.v)" :value='d.task.reporter.map(_.id.toString).getOrElse("")' clearLabel="なし"
               :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "reporterId" -> opt(v))' />
           </div>
-          <div v-if="Store.helpdesk.mapC(!_)" class="field"><span>スプリント</span>
+          <div v-if="Store.fixedSprint.mapC(!_)" class="field"><span>スプリント</span>
             <Combo :options="sprintOpts.v" :value='d.task.sprintId.map(_.toString).getOrElse("")' clearLabel="バックログ"
               :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "sprintId" -> opt(v))' />
           </div>

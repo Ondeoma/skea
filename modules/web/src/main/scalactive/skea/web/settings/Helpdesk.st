@@ -14,6 +14,7 @@ case class State(data: RV[Option[HelpdeskSettingsDto]] = RV(None),
                  guest: RV[Boolean] = RV(false),
                  domains: RV[String] = RV(""),
                  doneDays: RV[String] = RV("7"),
+                 manualSprints: RV[Boolean] = RV(false),
                  newName: RV[String] = RV(""),
                  newParent: RV[String] = RV(""),
                  newDomain: RV[String] = RV(""),
@@ -35,13 +36,14 @@ def load(s: State): Unit =
     s.guest := d.guestSignup
     s.domains := d.guestDomains.mkString(", ")
     s.doneDays := d.doneHideDays.toString
+    s.manualSprints := d.manualSprints
   }
 
 def mounted(s: State): Unit = load(s)
 
 def save(s: State): Unit = {
   val ds = s.domains.v.split("[,\\s]+").map(_.trim).filter(_.nonEmpty).toList
-  Toasts.report(Api.putUnit(s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(s.helpdesk.v, s.guest.v, ds, s.doneDays.v.trim.toIntOption).asJson)) { _ =>
+  Toasts.report(Api.putUnit(s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(s.helpdesk.v, s.guest.v, ds, s.doneDays.v.trim.toIntOption, Some(s.manualSprints.v)).asJson)) { _ =>
     Toasts.show("保存しました")
     Store.reloadMeta()
     load(s)
@@ -115,7 +117,12 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
     <label class="check"><input type="checkbox" :checked="s.guest.v" :disabled="!Store.isProjectAdmin.v" @change="s.guest := Dom.checked(event)"> ゲスト登録を許可する（窓口から OIDC でログインした人が、自分でユーザとして参加できる）</label>
     <label class="field"><span>ゲスト登録できるメールアドレスのドメイン（カンマ区切り。空ならだれでも）</span>
       <input type="text" v-model="s.domains" placeholder="example.com, example.co.jp" :disabled="!Store.isProjectAdmin.v"></label>
-    <p class="muted small">ヘルプデスクのプロジェクトは、すべてのタスクを1つのアクティブスプリントに置きます（スプリントは自動で作り、完了・削除はできません。バックログはありません）。</p>
+    <div class="field"><span>スプリントの管理</span>
+      <label class="check"><input type="radio" name="sprint-mode" :checked="s.manualSprints.mapC(!_)" :disabled="!Store.isProjectAdmin.v" @change="s.manualSprints := false"> 自動で管理する（すべてのタスクを 1 つのアクティブスプリントに置く。スプリントは自動で作り、完了・削除はできません。バックログはありません）</label>
+      <label class="check"><input type="radio" name="sprint-mode" :checked="s.manualSprints.v" :disabled="!Store.isProjectAdmin.v" @change="s.manualSprints := true"> ふつうのスプリント管理（バックログ・計画中のスプリント・スプリントの完了を使えます）</label>
+    </div>
+    <p class="muted small">どちらでも、新しい問い合わせはアクティブスプリントに入ります（ふつうのスプリント管理でアクティブスプリントがなければ、バックログに入ります）。
+      ふつうのスプリント管理では、エージェントがそのあとバックログやほかのスプリントへ移せます。自動の管理に戻すと、すべてのタスクがアクティブスプリントに集まります。</p>
     <label class="field"><span>ボードに完了したタスクを出す日数（完了してからこの日数を過ぎると、ボードに表示しなくなります。0 なら完了したらすぐ）</span>
       <input type="number" min="0" max="3650" v-model="s.doneDays" class="days" :disabled="!Store.isProjectAdmin.v"></label>
     <div class="field"><span>窓口の URL（ユーザに案内する）</span>

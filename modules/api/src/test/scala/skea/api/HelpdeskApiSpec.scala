@@ -278,6 +278,60 @@ class HelpdeskApiSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("ヘルプデスク: ふつうのスプリント管理に切り替えると、問い合わせはアクティブスプリントに入り、エージェントがバックログへ移せる") { env =>
+    def sprintOf(key: String) = env.tasks.coreByKey(key).map(_.flatMap(_.sprintId))
+    def keyOf(r: (Status, Json)) = r._2.hcursor.get[String]("key").toOption.get
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r <- env.user("問い合わせする人")
+      (requester, rt) = r
+      key = "M" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "スプリントの切り替え", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(requester.id, Roles.Requester).asJson)
+      sid <- env.projects.sprints(pid, includeClosed = false).map(_.find(_.state == "active").get.id)
+      // ふつうのスプリント管理にする
+      _ <- env.put(
+        at,
+        s"/api/projects/$pid/helpdesk",
+        HelpdeskSettingsReq(true, false, Nil, manualSprints = Some(true)).asJson
+      )
+        .map(r => assertEquals(r._1, Status.NoContent))
+      _ <- env.get(at, s"/api/projects/$pid/helpdesk").map(r =>
+        assertEquals(r._2.as[HelpdeskSettingsDto].toOption.map(_.manualSprints), Some(true))
+      )
+      // 新しい問い合わせはアクティブスプリントに入る
+      q1 <- env.post(rt, s"/api/help/projects/$pid/tasks", HelpRequestReq("問い合わせ 1", None).asJson).map(keyOf)
+      _ <- sprintOf(q1).map(sp => assertEquals(sp, Some(sid)))
+      // エージェントはバックログへ移せる. スプリントも作れる
+      _ <- env.call(at, Method.PATCH, s"/api/tasks/$q1", Some(Json.obj("sprintId" -> Json.Null))).map(r =>
+        assertEquals(r._1, Status.Ok)
+      )
+      _ <- sprintOf(q1).map(sp => assertEquals(sp, None, "バックログに移る"))
+      _ <- env.post(at, s"/api/projects/$pid/sprints", SprintReq("次", None, None, None).asJson).map(r =>
+        assertEquals(r._1, Status.Created, r._2.noSpaces)
+      )
+      // 自動の管理に戻すと、バックログのタスクもアクティブスプリントに集まる
+      _ <- env.put(
+        at,
+        s"/api/projects/$pid/helpdesk",
+        HelpdeskSettingsReq(true, false, Nil, manualSprints = Some(false)).asJson
+      )
+      _ <- sprintOf(q1).map(sp => assertEquals(sp, Some(sid)))
+      _ <- env.call(at, Method.PATCH, s"/api/tasks/$q1", Some(Json.obj("sprintId" -> Json.Null)))
+      _ <- sprintOf(q1).map(sp => assertEquals(sp, Some(sid), "自動の管理ではバックログに移らない"))
+      // manualSprints を省いた保存では、今の設定を変えない
+      _ <- env.put(
+        at,
+        s"/api/projects/$pid/helpdesk",
+        HelpdeskSettingsReq(true, false, Nil, manualSprints = Some(true)).asJson
+      )
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.projects.fixedSprint(pid).map(f => assert(!f, "省いたときは変えない"))
+    } yield ()
+  }
+
   withEnv("窓口の共有: 自分のメールと同じドメインのグループにだけ共有でき、共有したグループの人はウォッチャーになる") { env =>
     val dom = s"${UUID.randomUUID().toString.take(6)}.example.jp"
     def gid(r: (Status, Json)) = r._2.hcursor.get[UUID]("id").toOption.get

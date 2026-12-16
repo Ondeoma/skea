@@ -8,18 +8,21 @@ import java.util.UUID
 
 /**
  * ヘルプデスクの設定（プロジェクトの管理者）. guestDomains が空なら、どのメールアドレスでもゲスト登録できる.
- * ヘルプデスクのプロジェクトは、すべてのタスクを1つのアクティブスプリントに置き（自動で管理）、ボードでは完了して doneHideDays 日を過ぎたタスクを出さない.
+ * ヘルプデスクのプロジェクトは、manualSprints でなければ、すべてのタスクを1つのアクティブスプリントに置く（自動で管理）.
+ * manualSprints なら、ふつうのスプリント管理（バックログ・計画中のスプリント）を使う. ボードでは完了して doneHideDays 日を過ぎたタスクを出さない.
  */
 final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      guestSignup: Boolean,
                                      guestDomains: List[String],
                                      groups: List[RequesterGroupDto],
                                      requesters: List[UserBrief],
-                                     doneHideDays: Int) derives Encoder.AsObject, Decoder
+                                     doneHideDays: Int,
+                                     manualSprints: Boolean) derives Encoder.AsObject, Decoder
 final case class HelpdeskSettingsReq(helpdesk: Boolean,
                                      guestSignup: Boolean,
                                      guestDomains: List[String],
-                                     doneHideDays: Option[Int] = None)
+                                     doneHideDays: Option[Int] = None,
+                                     manualSprints: Option[Boolean] = None)
   derives Encoder.AsObject, Decoder
 
 /**

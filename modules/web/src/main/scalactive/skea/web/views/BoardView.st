@@ -235,7 +235,7 @@ def backlogLink: String = Store.meta.v.map(m => "/p/" + m.project.key + "/backlo
       </div>
       <span class="grow"></span>
       <span v-if="Store.helpdesk" class="muted small">{{ doneNote(s) }}</span>
-      <button v-if="computed { Store.canEdit.v && !Store.helpdesk.v }" class="small" @click="s.completing := true">スプリントを完了</button>
+      <button v-if="computed { Store.canEdit.v && !Store.fixedSprint.v }" class="small" @click="s.completing := true">スプリントを完了</button>
     </div>
     <div v-if="s.saved.mapC(_.nonEmpty)" class="saved">
       <span class="muted small">保存した条件</span>

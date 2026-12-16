@@ -29,7 +29,8 @@ final case class HelpdeskProject(id: UUID,
                                  helpdesk: Boolean,
                                  guestSignup: Boolean,
                                  guestDomains: List[String],
-                                 doneHideDays: Int) {
+                                 doneHideDays: Int,
+                                 manualSprints: Boolean) {
 
   /** このメールアドレスでゲスト登録できるか（ドメインの指定がなければ誰でもよい）。 */
   def domainAllowed(email: Option[String]): Boolean =
@@ -244,7 +245,7 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- 設定
 
   private val projSelect =
-    fr"select id, key, name, description, archived, helpdesk, guest_signup, guest_domains, done_hide_days from project"
+    fr"select id, key, name, description, archived, helpdesk, guest_signup, guest_domains, done_hide_days, helpdesk_manual_sprints from project"
 
   def project(id: UUID): IO[Option[HelpdeskProject]] =
     tx((projSelect ++ fr"where id = $id").query[HelpdeskProject].option)
@@ -260,18 +261,25 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   )
 
   /**
-   * 設定を変える。ヘルプデスクにしたら、すべてのタスクをアクティブスプリント（なければ作る）に移す
-   * （以後は DB のトリガー task_helpdesk_sprint が、作成・更新のたびにアクティブスプリントに置く）。
+   * 設定を変える。ヘルプデスクで、スプリントを自動で管理する（manualSprints でない）なら、すべてのタスクをアクティブスプリント
+   * （なければ作る）に移す（以後は DB のトリガー task_helpdesk_sprint が、作成・更新のたびにアクティブスプリントに置く）。
+   * ふつうのスプリント管理から自動に戻したときも、バックログ・計画中のスプリントのタスクはアクティブスプリントに集まる。
    */
   def updateSettings(projectId: UUID, r: HelpdeskSettingsReq): IO[Unit] = tx(
     sql"""update project set helpdesk = ${r.helpdesk}, guest_signup = ${r.guestSignup},
           guest_domains = ${r.guestDomains.map(
         _.trim.toLowerCase.stripPrefix("@")
       ).filter(_.nonEmpty).distinct.toArray},
-          done_hide_days = coalesce(${r.doneHideDays}, done_hide_days)
+          done_hide_days = coalesce(${r.doneHideDays}, done_hide_days),
+          helpdesk_manual_sprints = coalesce(${r.manualSprints}, helpdesk_manual_sprints)
           where id = $projectId""".update.run *>
+      // スプリントを自動で管理するなら、タスクがなくてもアクティブスプリントを用意しておく（新しい問い合わせの入れ先）.
+      // ふつうのスプリント管理では、計画中のスプリントを勝手に始めないよう、何もしない
+      sql"""select helpdesk_sprint(id) from project
+            where id = $projectId and helpdesk and not helpdesk_manual_sprints""".query[UUID].option.void *>
       sql"""update task set sprint_id = helpdesk_sprint($projectId)
-            where project_id = $projectId and deleted_at is null""".update.run.whenA(r.helpdesk)
+            where project_id = $projectId and deleted_at is null
+              and exists(select 1 from project where id = $projectId and helpdesk and not helpdesk_manual_sprints)""".update.run.void
   )
 
   /** "ユーザ"として参加している人。 */
@@ -291,7 +299,9 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def settings(projectId: UUID): IO[Option[HelpdeskSettingsDto]] =
     (project(projectId), groups(projectId), requesters(projectId)).mapN((p, gs, rs) =>
-      p.map(x => HelpdeskSettingsDto(x.helpdesk, x.guestSignup, x.guestDomains, gs, rs, x.doneHideDays))
+      p.map(x =>
+        HelpdeskSettingsDto(x.helpdesk, x.guestSignup, x.guestDomains, gs, rs, x.doneHideDays, x.manualSprints)
+      )
     )
 
   // ---------------------------------------------------------------- グループ

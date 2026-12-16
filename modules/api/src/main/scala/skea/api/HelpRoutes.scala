@@ -465,13 +465,17 @@ final class HelpRoutes(help: HelpStore,
             Telemetry.span("helpdesk.request.create", "project.id" -> pid.toString) {
               // 説明は Tiptap の文書か、文字列（Markdown）。貼った画像（一時置き場）は添付の URL にする
               val desc0 = r.description.map(d => d.asString.fold(d)(RichText.fromMarkdown))
-              (help.pendingIds(pendingRefs(desc0), s.user.id, pid), leadAssignee(pid)).tupled.flatMap {
-                (pend, lead) =>
+              (
+                help.pendingIds(pendingRefs(desc0), s.user.id, pid),
+                leadAssignee(pid),
+                activeSprint(pid)
+              ).tupled.flatMap {
+                (pend, lead, sprint) =>
                   val desc = desc0.map(toAttachmentUrls(_, pend))
                   svc.create(
                     op,
                     pid,
-                    CreateTaskReq(r.title.trim.take(300), desc, assigneeId = lead, fields = values),
+                    CreateTaskReq(r.title.trim.take(300), desc, assigneeId = lead, sprintId = sprint, fields = values),
                     need = Role.Requester
                   )
                     .flatTap(_.traverse_(t =>
@@ -509,6 +513,13 @@ final class HelpRoutes(help: HelpStore,
   }
 
   /** 窓口の問い合わせの担当者（問い合わせる側は選べない）: プロジェクトのリーダー. 担当者にできない人（無効・プロジェクトを外れた）なら空. */
+  /**
+   * 新しい問い合わせを入れるスプリント（アクティブスプリント. なければバックログ）. スプリントを自動で管理するヘルプデスクでは、
+   * DB のトリガーがアクティブスプリントに置き直す. ふつうのスプリント管理なら、エージェントがあとでバックログなどへ移せる.
+   */
+  private def activeSprint(pid: UUID): IO[Option[UUID]] =
+    projects.sprints(pid, includeClosed = false).map(_.find(_.state == "active").map(_.id))
+
   private def leadAssignee(pid: UUID): IO[Option[UUID]] =
     (projects.find(pid), projects.audience(pid, cfg.adminGroups)).mapN((p, a) =>
       p.flatMap(_.leadId).filter(id => a.exists(_.id == id))

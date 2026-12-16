@@ -14,7 +14,12 @@ final case class ProjectDto(id: UUID,
                             archived: Boolean,
                             role: String,
                             createdAt: Timestamp,
-                            helpdesk: Boolean) derives Encoder.AsObject, Decoder
+                            helpdesk: Boolean,
+                            helpdeskManualSprints: Boolean = false) derives Encoder.AsObject, Decoder {
+
+  /** すべてのタスクを 1 つのアクティブスプリントに置くヘルプデスク（バックログ・スプリントの操作を出さない）. */
+  def fixedSprint: Boolean = helpdesk && !helpdeskManualSprints
+}
 final case class CreateProjectReq(key: String, name: String, description: Option[String]) derives Encoder.AsObject,
     Decoder
 final case class UpdateProjectReq(name: Option[String],

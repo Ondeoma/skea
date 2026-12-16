@@ -12,7 +12,7 @@ def saved = meta.map(_.layout).getOrElse(FormLayoutDto())
 
 /** 作成フォームの今の並び（ヘルプデスクではスプリントを出さない）. */
 def taskItems = Store.meta.mapC(_.map(m =>
-  FormLayout.task(m.layout.task, m.fields).filterNot(k => k == "sprint" && m.project.helpdesk)
+  FormLayout.task(m.layout.task, m.fields).filterNot(k => k == "sprint" && m.project.fixedSprint)
 ).getOrElse(Nil))
 
 /** 窓口の新しい問い合わせの今の並び（窓口のフォームに出すフィールドだけ）. */

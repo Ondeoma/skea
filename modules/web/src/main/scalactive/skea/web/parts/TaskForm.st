@@ -147,7 +147,7 @@ def labels(s: State) = s.meta.mapC(_.map(_.labels).getOrElse(Nil))
 
 /** 項目の並び（プロジェクトの設定のとおり. ヘルプデスクではスプリントを出さない. 畳む項目がなければ区切りも出さない）. */
 def order(m: ProjectMetaDto): List[String] = {
-  val l = FormLayout.task(m.layout.task, m.fields).filterNot(k => k == "sprint" && m.project.helpdesk)
+  val l = FormLayout.task(m.layout.task, m.fields).filterNot(k => k == "sprint" && m.project.fixedSprint)
   if (l.lastOption.contains(FormLayout.More)) l.init else l
 }
 def items(s: State) = s.meta.mapC(_.map(order).getOrElse(Nil))

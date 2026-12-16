@@ -35,7 +35,7 @@ def base(props: Props): String = "/p/" + props.key
     <div class="title"><span class="key">{{ props.key }}</span> <b>{{ name }}</b></div>
     <nav class="tabs subtabs">
       <RouterLink :to='base(props) + "/board"'>ボード</RouterLink>
-      <RouterLink v-if="Store.helpdesk.mapC(!_)" :to='base(props) + "/backlog"'>バックログ</RouterLink>
+      <RouterLink v-if="Store.fixedSprint.mapC(!_)" :to='base(props) + "/backlog"'>バックログ</RouterLink>
       <RouterLink :to='base(props) + "/list"'>一覧</RouterLink>
       <RouterLink :to='base(props) + "/gantt"'>ガント</RouterLink>
       <RouterLink :to='base(props) + "/activity"'>活動</RouterLink>
