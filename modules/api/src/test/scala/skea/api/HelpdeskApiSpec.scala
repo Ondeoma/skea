@@ -953,4 +953,37 @@ class HelpdeskApiSpec extends ApiDbSuite {
       )
     } yield ()
   }
+
+  withEnv("問い合わせとして作ったタスクと、エージェントが自分で作ったタスクを見分けられる") { env =>
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r <- env.user("ユーザ")
+      (req, rt) = r
+      key = "Q" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "ヘルプデスク", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, true, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(req.id, Roles.Requester).asJson)
+      inq <- env.post(rt, s"/api/help/projects/$pid/tasks", HelpRequestReq("プリンタが動かない", None).asJson)
+      _ = assertEquals(inq._1, Status.Created)
+      inqKey = inq._2.hcursor.get[String]("key").toOption.get
+      own <- env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq("サーバーの更新").asJson)
+      _ = assertEquals(own._2.hcursor.get[Boolean]("inquiry").toOption, Some(false))
+      ownKey = own._2.hcursor.get[String]("key").toOption.get
+      // ボード・バックログ・タスクの詳細で印が分かる
+      board <- env.get(at, s"/api/projects/$pid/board").map(_._2.as[BoardDto].toOption.get)
+      _ = assertEquals(board.tasks.map(t => t.key -> t.inquiry).toMap, Map(inqKey -> true, ownKey -> false))
+      backlog <- env.get(at, s"/api/projects/$pid/backlog").map(_._2.as[BacklogDto].toOption.get)
+      _ = assertEquals(backlog.tasks.filter(_.inquiry).map(_.key), List(inqKey))
+      // 検索の is:inquiry・is:agent
+      find = (q: String) =>
+        env.get(at, s"/api/search?q=${java.net.URLEncoder.encode(s"project:$key $q", "UTF-8")}").map(
+          _._2.as[SearchResultDto].toOption.get.hits.map(_.task.key).toSet
+        )
+      _ <- find("is:inquiry").map(assertEquals(_, Set(inqKey)))
+      _ <- find("is:問い合わせ").map(assertEquals(_, Set(inqKey)))
+      _ <- find("is:agent").map(assertEquals(_, Set(ownKey)))
+      _ <- find("-is:inquiry").map(assertEquals(_, Set(ownKey)))
+    } yield ()
+  }
 }

@@ -86,6 +86,9 @@ final class SearchStore(xa: Transactor[IO], tasks: TaskStore) extends TxStore(xa
           case "subtask" | "サブタスク" => Right(fr"t.parent_id is not null")
           case "top" | "parent" => Right(fr"t.parent_id is null")
           case "mine" | "自分" => Right(fr"t.assignee_id = ${ctx.userId}")
+          // ヘルプデスク: 問い合わせとして作られたタスク・エージェントが自分で作ったタスク
+          case "inquiry" | "問い合わせ" => Right(fr"t.inquiry")
+          case "agent" | "エージェント" => Right(fr"not t.inquiry")
           case "watching" | "ウォッチ中" =>
             Right(fr"exists(select 1 from task_watcher w where w.task_id = t.id and w.user_id = ${ctx.userId})")
           case x => Left(s"is: に使えない値です: $x")

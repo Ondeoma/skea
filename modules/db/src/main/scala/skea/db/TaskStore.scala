@@ -55,7 +55,7 @@ final class TaskStore(xa: Transactor[IO])
            coalesce((select array_agg(tl.label_id) from task_label tl where tl.task_id = t.id), '{}'),
            sub.n, sub.done,
            (select count(*) from comment cm where cm.task_id = t.id and cm.deleted_at is null)::int,
-           t.version, t.created_at, t.updated_at, t.resolved_at, t.priority, t.type
+           t.version, t.created_at, t.updated_at, t.resolved_at, t.priority, t.type, t.inquiry
          from task t left join app_user a on a.id = t.assignee_id left join app_user r on r.id = t.reporter_id
          left join lateral (
            select count(*)::int as n, (count(*) filter (where cs.category = 'done'))::int as done

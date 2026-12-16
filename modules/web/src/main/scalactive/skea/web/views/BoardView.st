@@ -17,6 +17,7 @@ case class State(board: RV[Option[BoardDto]] = RV(None),
                  priority: RV[String] = RV(""),
                  taskType: RV[String] = RV(""),
                  due: RV[String] = RV(""),
+                 origin: RV[String] = RV(""),
                  saved: RV[List[BoardFilterDto]] = RV(Nil),
                  saving: RV[Boolean] = RV(false),
                  saveName: RV[String] = RV(""),
@@ -60,6 +61,7 @@ private def visible(s: State, t: TaskDto): Boolean = {
   (s.label.v.isEmpty || t.labelIds.exists(_.toString == s.label.v)) &&
   (s.priority.v.isEmpty || t.priority == s.priority.v) &&
   (s.taskType.v.isEmpty || t.taskType == s.taskType.v) &&
+  BoardCond.originOk(s.origin.v, t.inquiry) &&
   dueOk(s.due.v, t)
 }
 
@@ -78,11 +80,11 @@ private def dueOk(due: String, t: TaskDto): Boolean = {
 
 // ---------------------------------------------------------------- 絞り込み条件の保存と呼び出し
 
-def cond(s: State) = computed { BoardCond(s.q.v.trim, s.who.v, s.label.v, s.priority.v, s.taskType.v, s.due.v) }
+def cond(s: State) = computed { BoardCond(s.q.v.trim, s.who.v, s.label.v, s.priority.v, s.taskType.v, s.due.v, s.origin.v) }
 def hasCond(s: State) = cond(s).mapC(!_.isEmpty)
 
 def applyCond(s: State, c: BoardCond): Unit = {
-  s.q := c.q; s.who := c.who; s.label := c.label; s.priority := c.priority; s.taskType := c.taskType; s.due := c.due
+  s.q := c.q; s.who := c.who; s.label := c.label; s.priority := c.priority; s.taskType := c.taskType; s.due := c.due; s.origin := c.origin
 }
 
 /** 保存した条件のボタン（押すと呼び出す. 呼び出し中にもう一度押すと解除）. */
@@ -109,10 +111,11 @@ def removeSaved(s: State, f: BoardFilterDto): Unit =
 def clear(s: State): Unit = applyCond(s, BoardCond())
 
 val dueOpts: List[Opt] = Opt.of(BoardCond.dues)
+val originOpts: List[Opt] = Opt.of(BoardCond.origins)
 
 // ---------------------------------------------------------------- スイムレーン（担当者・ラベル・エピックごとの横の区切り）
 
-/** レーン. key は "" （区切りなし）、"u:<ユーザー>"・"u:none"、"l:<ラベル>"・"l:none"、"e:<エピック>"・"e:none". */
+/** レーン. key は "" （区切りなし）、"u:<ユーザー>"・"u:none"、"l:<ラベル>"・"l:none"、"e:<エピック>"・"e:none"、"o:inquiry"・"o:agent". */
 final case class Lane(key: String, title: String, user: Option[UserBrief], color: Option[String])
 
 def lanes(s: State) = computed {
@@ -128,6 +131,9 @@ def lanes(s: State) = computed {
       val es = epics(s)
       ts.flatMap(t => es.get(t.id)).distinctBy(_.id).sortBy(_.key).map(e => Lane(s"e:${e.id}", s"⚡ ${e.key} ${e.title}", None, None)) ++
         (if (ts.exists(t => !es.contains(t.id))) List(Lane("e:none", "エピックなし", None, None)) else Nil)
+    case "origin" if Store.helpdesk.v =>
+      (if (ts.exists(_.inquiry)) List(Lane("o:inquiry", "📨 問い合わせ", None, None)) else Nil) ++
+        (if (ts.exists(!_.inquiry)) List(Lane("o:agent", "エージェントのタスク", None, None)) else Nil)
     case _ => List(Lane("", "", None, None))
   }
 }
@@ -137,6 +143,8 @@ def epics(s: State): Map[UUID, TaskRef] = s.board.v.map(_.epics).getOrElse(Map.e
 
 def inLane(s: State, ln: Lane, t: TaskDto): Boolean = ln.key match {
   case ""                       => true
+  case "o:inquiry"              => t.inquiry
+  case "o:agent"                => !t.inquiry
   case "e:none"                 => !epics(s).contains(t.id)
   case k if k.startsWith("e:")  => epics(s).get(t.id).exists(_.id.toString == k.drop(2))
   case "u:none"                 => t.assignee.isEmpty
@@ -145,7 +153,9 @@ def inLane(s: State, ln: Lane, t: TaskDto): Boolean = ln.key match {
   case k                        => t.labelIds.exists(_.toString == k.drop(2))
 }
 
-val laneOpts: List[Opt] = Opt.of(List("" -> "区切りなし", "assignee" -> "担当者ごとに区切る", "label" -> "ラベルごとに区切る", "epic" -> "エピックごとに区切る"))
+private val baseLanes = List("" -> "区切りなし", "assignee" -> "担当者ごとに区切る", "label" -> "ラベルごとに区切る", "epic" -> "エピックごとに区切る")
+/** 区切り方（ヘルプデスクでは、問い合わせとエージェントのタスクで区切れる）. */
+def laneOpts = Store.helpdesk.mapC(h => Opt.of(baseLanes ++ (if (h) List("origin" -> "作成元で区切る") else Nil)))
 def setLanes(s: State, v: String): Unit = { s.laneBy := v; s.folded := Set.empty; Prefs.set("board.lanes", v) }
 def fold(s: State, ln: Lane): Unit = s.folded := (if (s.folded.v(ln.key)) s.folded.v - ln.key else s.folded.v + ln.key)
 def isOpen(s: State, ln: Lane) = s.folded.mapC(!_.contains(ln.key))
@@ -258,7 +268,8 @@ def backlogLink: String = Store.meta.v.map(m => "/p/" + m.project.key + "/backlo
       <Combo :bind="Some(s.priority)" :options="Opts.priorities" clearLabel="すべての優先度" :small="true" />
       <Combo :bind="Some(s.taskType)" :options="Opts.types" clearLabel="すべての種類" :small="true" />
       <Combo :bind="Some(s.due)" :options="dueOpts" clearLabel="期日を問わない" :small="true" />
-      <Combo :options="laneOpts" :value="s.laneBy.v" :small="true" :onChange="v => setLanes(s, v)" />
+      <Combo v-if="Store.helpdesk" :bind="Some(s.origin)" :options="originOpts" clearLabel="すべての作成元" :small="true" />
+      <Combo :live="Some(laneOpts)" :value="s.laneBy.v" :small="true" :onChange="v => setLanes(s, v)" />
       <button v-if="hasCond(s)" class="ghost small" @click="clear(s)">条件を解除</button>
       <button v-if="hasCond(s)" class="small" @click="startSave(s)">条件を保存</button>
     </div>

@@ -7,7 +7,7 @@ import java.util.UUID
 
 // ------------------------------------------------------------------ タスク
 
-/** 一覧・カンバン・ガントで使うタスクの要約. */
+/** 一覧・カンバン・ガントで使うタスクの要約. inquiry はヘルプデスクの問い合わせとして作られたもの（窓口・代理の起票・MCP）. */
 final case class TaskDto(id: UUID,
                          key: String,
                          projectId: UUID,
@@ -30,7 +30,8 @@ final case class TaskDto(id: UUID,
                          updatedAt: Timestamp,
                          resolvedAt: Option[Timestamp],
                          priority: String,
-                         taskType: String) derives Encoder.AsObject, Decoder
+                         taskType: String,
+                         inquiry: Boolean = false) derives Encoder.AsObject, Decoder
 
 /** 別のタスクへの参照（リンク・親など）. */
 final case class TaskRef(id: UUID, key: String, title: String, statusName: String, statusCategory: String)

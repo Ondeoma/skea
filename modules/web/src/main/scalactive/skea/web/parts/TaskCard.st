@@ -19,6 +19,7 @@ def parentKey(props: Props): String = props.task.parentId.flatMap(_ => Option("�
       <span v-for="l in labels(props)" :key="l.id" class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span>
     </div>
     <div class="t-meta">
+      <span v-if="Fmt.isInquiry(props.meta, props.task)" class="inq-chip" :title="Fmt.inquiryTitle(props.task)">📨 問い合わせ</span>
       <span class="key">{{ parentKey(props) }}{{ props.task.key }}</span>
       <span v-if="props.task.priority != Priority.Medium" class="prio" :title='"優先度: " + Priority.label(props.task.priority)'>{{ Priority.icon(props.task.priority) }}</span>
       <span v-if="props.task.dueDate.isDefined" :class="dueClass(props)">📅 {{ props.task.dueDate.map(Fmt.day).getOrElse("") }}</span>

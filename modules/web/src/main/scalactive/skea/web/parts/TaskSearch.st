@@ -287,7 +287,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
         <li><code>assignee:me</code> <code>assignee:none</code> <code>reporter:山田</code> <code>watcher:me</code> <code>commented:me</code></li>
         <li><code>label:バグ</code> <code>sprint:active</code>（backlog / planned / スプリント名） <code>parent:SKEA-1</code> <code>key:SKEA-1,SKEA-2</code></li>
         <li><code>due&lt;2026-12-01</code> <code>due&lt;=+7d</code> <code>updated&gt;-7d</code> <code>created:today</code> <code>due:none</code></li>
-        <li><code>is:open</code> <code>is:done</code> <code>is:overdue</code> <code>is:unassigned</code> <code>is:subtask</code> <code>is:watching</code></li>
+        <li><code>is:open</code> <code>is:done</code> <code>is:overdue</code> <code>is:unassigned</code> <code>is:subtask</code> <code>is:watching</code> <code>is:inquiry</code>（ヘルプデスクの問い合わせ） <code>is:agent</code>（エージェントが作ったタスク）</li>
         <li><code>has:attachment</code> <code>has:commits</code> <code>has:subtasks</code> <code>field:顧客=A社</code> <code>comment:確認</code></li>
         <li>先頭に <code>-</code> を付けると否定（<code>-label:保留</code>）。並び順は <code>order:due</code> <code>order:-updated</code>（- は降順）。値に空白を含めるときは "..." で囲みます。</li>
       </ul>
@@ -360,6 +360,8 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
       <button :class='chip(s, "is:overdue")' @click='quick(s, props, "is:overdue")'>期限切れ</button>
       <button :class='chip(s, "updated>-7d")' @click='quick(s, props, "updated>-7d")'>1週間以内に更新</button>
       <button :class='chip(s, "is:watching")' @click='quick(s, props, "is:watching")'>ウォッチ中</button>
+      <button v-if="Store.helpdesk" :class='chip(s, "is:inquiry")' @click='quick(s, props, "is:inquiry")'>📨 問い合わせ</button>
+      <button v-if="Store.helpdesk" :class='chip(s, "is:agent")' @click='quick(s, props, "is:agent")'>エージェントのタスク</button>
       <span class="grow"></span>
       <button class="small" @click="save(s)">条件を保存</button>
       <button class="small" @click="csv(s)">CSV</button>
@@ -413,6 +415,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
             <td><input type="checkbox" :checked="isSel(s, h.task.id)" @change="toggle(s, h.task.id, Dom.checked(event))"></td>
             <td v-for="c in visibleCols(s)" :class='"c-" + c' @click="rowClick(s, h, c)">
               <RouterLink v-if='c == "key"' :to='"/tasks/" + h.task.key' class="key">{{ h.task.key }}</RouterLink>
+              <span v-if='c == "key" && h.task.inquiry' class="inq-chip" :title="Fmt.inquiryTitle(h.task)">📨</span>
               <template v-if='c == "title"'>
                 <RouterLink :to='"/tasks/" + h.task.key' class="ttl">{{ h.task.title }}</RouterLink> <span v-if="h.fuzzy" class="badge">あいまい</span>
                 <div v-if="h.snippet.isDefined" class="muted small snippet" v-html='h.snippet.getOrElse("")'></div>

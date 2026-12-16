@@ -20,7 +20,8 @@ final case class BoardCond(q: String = "",
                            label: String = "",
                            priority: String = "",
                            taskType: String = "",
-                           due: String = "")
+                           due: String = "",
+                           origin: String = "")
   derives Encoder.AsObject {
   def isEmpty: Boolean = this == BoardCond()
 }
@@ -28,6 +29,14 @@ object BoardCond {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[BoardCond] = ConfiguredDecoder.derived[BoardCond]
   val dues: List[(String, String)] = List("overdue" -> "期限切れ", "today" -> "今日まで", "week" -> "7日以内", "none" -> "期日なし")
+
+  /** ヘルプデスク: 問い合わせとして作られたタスクか、エージェントが自分で作ったタスクか. */
+  val origins: List[(String, String)] = List("inquiry" -> "📨 問い合わせだけ", "agent" -> "エージェントのタスクだけ")
+  def originOk(origin: String, inquiry: Boolean): Boolean = origin match {
+    case "inquiry" => inquiry
+    case "agent" => !inquiry
+    case _ => true
+  }
 }
 
 /** 保存したボードの絞り込み. shared はプロジェクトで共有, mine は自分が作ったもの（消せる）. */

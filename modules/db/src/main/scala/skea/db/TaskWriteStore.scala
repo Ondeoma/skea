@@ -30,7 +30,8 @@ trait TaskWriteStore extends TxStore {
              descText: String,
              reporter: Option[UUID],
              start: Option[LocalDate],
-             due: Option[LocalDate]): IO[Either[AppError, TaskCore]] = tx {
+             due: Option[LocalDate],
+             inquiry: Boolean = false): IO[Either[AppError, TaskCore]] = tx {
     val id = UUID.randomUUID()
     for {
       statusOk <- r.statusId.traverse(s =>
@@ -69,13 +70,15 @@ trait TaskWriteStore extends TxStore {
                 cat <- sql"select category from status where id = $status".query[String].unique
                 _ <-
                   sql"""insert into task (id, project_id, number, key, parent_id, title, description, description_text, status_id, sprint_id,
-                             assignee_id, reporter_id, start_date, due_date, rank, resolved_at, priority, type)
+                             assignee_id, reporter_id, start_date, due_date, rank, resolved_at, priority, type, inquiry)
                            values ($id, $projectId, ${seq._1}, ${seq._2 + "-" +
                       seq._1}, ${r.parentId}, ${r.title.trim}, ${r.description},
                              $descText, $status, ${r.sprintId}, ${r.assigneeId}, $reporter, $start, $due,
                              ${FractionalIndex.after(last)}, ${Option.when(cat == StatusCategory.Done)(Instant.now())},
                              ${r.priority.filter(Priority.all.contains).getOrElse(Priority.Medium)},
-                             ${r.taskType.filter(TaskType.all.contains).getOrElse(TaskType.Task)})""".update.run
+                             ${r.taskType.filter(
+                      TaskType.all.contains
+                    ).getOrElse(TaskType.Task)}, $inquiry)""".update.run
                 _ <- r.labelIds.distinct.traverse_(l =>
                   sql"insert into task_label (task_id, label_id) select $id, id from label where id = $l and project_id = $projectId".update.run
                 )

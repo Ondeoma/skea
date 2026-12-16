@@ -15,7 +15,8 @@ case class State(data: RV[Option[BacklogDto]] = RV(None),
                  goal: RV[String] = RV(""),
                  start: RV[String] = RV(""),
                  end: RV[String] = RV(""),
-                 q: RV[String] = RV(""))
+                 q: RV[String] = RV(""),
+                 origin: RV[String] = RV(""))
 
 def initState() = State()
 
@@ -32,12 +33,16 @@ def mounted(s: State): Unit = {
 /** 区分（スプリント、None はバックログ）ごとのタスク. */
 def tasksOf(s: State, sprint: Option[UUID]) = computed {
   val q = s.q.v.trim.toLowerCase
-  s.data.v.toList.flatMap(_.tasks).filter(t => t.sprintId == sprint && (q.isEmpty || t.title.toLowerCase.contains(q) || t.key.toLowerCase.contains(q)))
+  s.data.v.toList.flatMap(_.tasks).filter(t =>
+    t.sprintId == sprint && (q.isEmpty || t.title.toLowerCase.contains(q) || t.key.toLowerCase.contains(q)) && BoardCond.originOk(s.origin.v, t.inquiry))
 }
+/** 件数（ヘルプデスクでは、うち問い合わせの数も）. */
 def summary(s: State, sprint: Option[UUID]) = computed {
   val ts = s.data.v.toList.flatMap(_.tasks).filter(_.sprintId == sprint)
-  s"${ts.size} 件"
+  val inq = ts.count(_.inquiry)
+  s"${ts.size} 件" + (if (Store.helpdesk.v && inq > 0) s"（うち問い合わせ ${inq} 件）" else "")
 }
+val originOpts: List[Opt] = Opt.of(BoardCond.origins)
 def sprints(s: State) = s.data.mapC(_.map(_.sprints).getOrElse(Nil))
 def hasActive(s: State) = s.data.mapC(_.exists(_.sprints.exists(_.state == "active")))
 
@@ -105,6 +110,7 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
   <div class="page">
     <div class="row head">
       <input type="search" v-model="s.q" placeholder="絞り込み">
+      <Combo v-if="Store.helpdesk" :bind="Some(s.origin)" :options="originOpts" clearLabel="すべての作成元" :small="true" />
       <span class="grow"></span>
       <button v-if="Store.canEdit" @click="edit(s, None)">＋ スプリントを作成</button>
     </div>

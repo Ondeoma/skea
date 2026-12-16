@@ -200,7 +200,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
     )((call, a) => need(a, "projectKey").withArgs(k => meta(call, k).asText)),
     Tool(
       "search_tasks",
-      "タスクを検索する。query は全文検索の語と絞り込み構文（project:SKEA status:進行中 assignee:me label:バグ sprint:active due<2026-12-01 is:open is:overdue has:attachment field:名前=値 order:-updated）。",
+      "タスクを検索する。query は全文検索の語と絞り込み構文（project:SKEA status:進行中 assignee:me label:バグ sprint:active due<2026-12-01 is:open is:overdue is:inquiry（ヘルプデスクの問い合わせ）・is:agent（エージェントが作ったタスク） has:attachment field:名前=値 order:-updated）。",
       schema(List("query"), "query" -> str("検索の条件"), "limit" -> int("件数（既定50）")),
       readOnly = true
     ) {

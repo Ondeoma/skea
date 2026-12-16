@@ -2,7 +2,7 @@
 import skea.web.*
 import skea.shared.*
 
-// バックログのタスクの行（ID・タイトル・ラベル・ステータス・担当者）
+// バックログのタスクの行（ID・問い合わせの印・タイトル・ラベル・ステータス・担当者）
 case class Props(task: TaskDto)
 
 def labels(props: Props): List[LabelDto] = Store.meta.v.toList.flatMap(_.labels).filter(l => props.task.labelIds.contains(l.id))
@@ -14,6 +14,7 @@ def status(props: Props): String = Fmt.statusName(Store.meta.v, props.task.statu
   <div class="trow">
     <span class="ic" :title="TaskType.label(props.task.taskType)">{{ TaskType.icon(props.task.taskType) }}</span>
     <span class="key">{{ props.task.key }}</span>
+    <span v-if="Fmt.isInquiry(Store.meta.v, props.task)" class="inq-chip" :title="Fmt.inquiryTitle(props.task)">📨 問い合わせ</span>
     <span class="grow ttl">{{ props.task.title }}</span>
     <span v-for="l in labels(props)" class="label-chip hide-sp" :style='"background:" + l.color'>{{ l.name }}</span>
     <span class="ic" :title='"優先度: " + Priority.label(props.task.priority)'>{{ Priority.icon(props.task.priority) }}</span>

@@ -56,17 +56,19 @@ final class TaskService(tasks: TaskStore,
   /**
    * タスクを作る。notify が false なら担当・メンションの通知を出さない（取り込み）。need は必要な権限（ヘルプデスクの問い合わせは Requester）。
    * imported は取り込みで作った、ログインできない利用者（担当者・報告者にしてよい）。
+   * inquiry はヘルプデスクの問い合わせとして作ったもの（窓口・取り込み. エージェントが自分で作ったタスクと見分ける）。
    */
   def create(op: Op,
              projectId: UUID,
              r: CreateTaskReq,
              notify: Boolean = true,
              need: Role = Role.Edit,
-             imported: Set[UUID] = Set.empty): Res[TaskDto] =
+             imported: Set[UUID] = Set.empty,
+             inquiry: Boolean = false): Res[TaskDto] =
     sbirds.observe.Telemetry.span(
       "task.create",
       "project.id" -> projectId.toString
-    )(createImpl(op, projectId, r, notify, need, imported))
+    )(createImpl(op, projectId, r, notify, need, imported, inquiry))
       .flatTap(res => IO.whenA(res.isRight)(sbirds.observe.Metrics.count("skea.tasks.created", "via" -> op.via)))
 
   private def createImpl(op: Op,
@@ -74,7 +76,8 @@ final class TaskService(tasks: TaskStore,
                          r: CreateTaskReq,
                          notify: Boolean,
                          need: Role,
-                         imported: Set[UUID]): Res[TaskDto] =
+                         imported: Set[UUID],
+                         inquiry: Boolean): Res[TaskDto] =
     (needWrite(op), Dates.parse(r.startDate, "開始日"), Dates.parse(r.dueDate, "期日")).tupled match {
       case Left(f) => IO.pure(Left(f))
       case Right(_) if r.title.trim.isEmpty => IO.pure(Left(AppError(ErrorCode.TaskTitleRequired)))
@@ -103,7 +106,8 @@ final class TaskService(tasks: TaskStore,
               descText,
               Some(r.reporterId.getOrElse(op.userId)),
               start,
-              due
+              due,
+              inquiry
             ).flatMap {
               case Left(f) => IO.pure(Left(f))
               case Right(t) =>

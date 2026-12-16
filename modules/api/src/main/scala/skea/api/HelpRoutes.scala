@@ -476,7 +476,8 @@ final class HelpRoutes(help: HelpStore,
                     op,
                     pid,
                     CreateTaskReq(r.title.trim.take(300), desc, assigneeId = lead, sprintId = sprint, fields = values),
-                    need = Role.Requester
+                    need = Role.Requester,
+                    inquiry = true
                   )
                     .flatTap(_.traverse_(t =>
                       IO.whenA(pend.nonEmpty)(help.attachPending(pend, s.user.id, t.id).void)

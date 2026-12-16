@@ -252,6 +252,12 @@ object Fmt {
 
   def isOverdue(due: Option[String], done: Boolean): Boolean = !done && due.exists(_ < today())
 
+  /** ヘルプデスクの問い合わせの印を出すか（ヘルプデスクのプロジェクトで、窓口から作られたタスク）. */
+  def isInquiry(m: Option[ProjectMetaDto], t: TaskDto): Boolean = t.inquiry && m.exists(_.project.helpdesk)
+
+  /** 問い合わせの印の説明（誰からの問い合わせか）. */
+  def inquiryTitle(t: TaskDto): String = "問い合わせ" + t.reporter.fold("")(r => s"（${r.name} さんから）")
+
   def statusName(m: Option[ProjectMetaDto], id: UUID): String =
     m.flatMap(_.statuses.find(_.id == id)).map(_.name).getOrElse("")
 
