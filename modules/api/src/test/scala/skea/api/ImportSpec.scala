@@ -85,9 +85,12 @@ class ImportSpec extends ApiDbSuite {
       k2 = res1.keys("10002")
       d1 <- detail(at, k1)
       _ = assertEquals(links(d1.description.get), List(k2 -> s"/tasks/$k2"))
-      // 取り込まれていない課題はそのまま
-      _ =
-        assert(d1.descriptionHtml.contains("J-3") && d1.descriptionHtml.contains(s"[仕様|$site/J-9]"), d1.descriptionHtml)
+      // 取り込まれていない課題はそのまま（URL は表示のときにリンクになる）
+      _ = assert(
+        d1.descriptionHtml.contains("J-3") && d1.descriptionHtml.contains("[仕様|") &&
+          d1.descriptionHtml.contains(s"""href="$site/J-9""""),
+        d1.descriptionHtml
+      )
       d2 <- detail(at, k2)
       _ = assertEquals(links(d2.description.get), List(k1 -> s"/tasks/$k1"))
       // 両方に書かれたリンクは 1 本
@@ -114,7 +117,7 @@ class ImportSpec extends ApiDbSuite {
       k3 = res2.keys("J-3")
       d1b <- detail(at, k1)
       _ = assertEquals(links(d1b.description.get), List(k2 -> s"/tasks/$k2", k3 -> s"/tasks/$k3"))
-      _ = assert(d1b.descriptionHtml.contains(s"[仕様|$site/J-9]"))
+      _ = assert(d1b.descriptionHtml.contains(s"""[仕様|<a href="$site/J-9""""), d1b.descriptionHtml)
       d3 <- detail(at, k3)
       _ = assertEquals(links(d3.description.get), List(k1 -> s"/tasks/$k1"))
       l1b <- env.get(at, s"/api/tasks/$k1/links").map(_._2.as[List[TaskLinkDto]].toOption.get)
