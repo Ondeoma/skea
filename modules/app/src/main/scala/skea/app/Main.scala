@@ -81,7 +81,9 @@ object Main extends IOApp.Simple {
         search = new SearchStore(xa, tasks)
         oidc <- Resource.eval(cfg.oidc.traverse(OidcClient.create(_, http)))
         blobs <- blobStore(cfg)
-        sess = new SessionAuth(users, cfg.api)
+        // MCP の OAuth（sruru が resource を指定されて出した JWT）. リソースの URL は sruru のアプリの「MCP のリソースの URL」と同じ値
+        mcpResource = cfg.api.publicUrl.stripSuffix("/") + "/mcp"
+        sess = new SessionAuth(users, cfg.api, oidc.map(new sbirds.auth.McpAccessTokens(_, mcpResource)))
         access = new ProjectAccess(projects, tasks)
         hub = new EventHub(tasks, projects, integ)
         tokens = new IntegrationTokenStore(xa)
@@ -215,7 +217,10 @@ object Main extends IOApp.Simple {
             new LinkServiceRoutes(tokens, http, box, cache, sess, access, cfg.api).routes <+>
             RumRoutes.routes <+>
             new PushRoutes(pushStore, push, sess, access).routes
-        app = rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl).routes
+        mcpOAuth = cfg.oidc.map(o =>
+          sbirds.mcp.McpServer.OAuthResource(mcpResource, o.issuer, List("skea:read", "skea:write"))
+        )
+        app = rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl, mcpOAuth).routes
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
         web <- Resource.eval(cfg.staticDir.traverse(spa(_, sess, cfg.oidc.map(_.issuer))))
         all = web.fold(app)(app <+> _)

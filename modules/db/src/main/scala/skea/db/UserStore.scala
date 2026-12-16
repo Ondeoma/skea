@@ -73,6 +73,11 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
 
   def withGroups(userId: UUID): IO[Option[(User, List[Group])]] = tx(usableWithGroups(userId))
 
+  /** IdP の sub の、使える利用者（無効・IdP で停止中・エージェント専用アカウントは除く）。MCP の OAuth のトークンの持ち主を引く。 */
+  def usableIdBySub(sub: String): IO[Option[UUID]] =
+    if AgentAccounts.isAgent(sub) then IO.pure(None)
+    else tx((fr"select u.id from app_user u where u.sub = $sub and" ++ usable).query[UUID].option)
+
   /** 使える利用者（無効・IdP で停止中でない）と所属。 */
   private def usableWithGroups(userId: UUID): ConnectionIO[Option[(User, List[Group])]] =
     (fr"select" ++ userCols ++ fr"from app_user u where u.id = $userId and" ++ usable).query[User].option
