@@ -10,6 +10,15 @@ def done(props: Props): Boolean = Fmt.statusCat(props.meta, props.task.statusId)
 def dueClass(props: Props): String = if (Fmt.isOverdue(props.task.dueDate, done(props))) "due overdue" else "due"
 def subtasks(props: Props): String = s"☑ ${props.task.doneSubtaskCount}/${props.task.subtaskCount}"
 def parentKey(props: Props): String = props.task.parentId.flatMap(_ => Option("↳")).getOrElse("")
+
+/**
+ * 課題番号のリンク: ふつうのクリックはカードのクリック（モーダルで開く）に任せ、Ctrl・⌘・Shift 付きはブラウザに任せる
+ * （中クリックは click にならないので、ブラウザが新しいタブで開く）.
+ */
+def keyClick(e: org.scalajs.dom.Event): Unit = {
+  val m = e.asInstanceOf[org.scalajs.dom.MouseEvent]
+  if (m.ctrlKey || m.metaKey || m.shiftKey) e.stopPropagation() else e.preventDefault()
+}
 </script>
 
 <template>
@@ -20,7 +29,7 @@ def parentKey(props: Props): String = props.task.parentId.flatMap(_ => Option("�
     </div>
     <div class="t-meta">
       <span v-if="Fmt.isInquiry(props.meta, props.task)" class="inq-chip" :title="Fmt.inquiryTitle(props.task)">📨 問い合わせ</span>
-      <span class="key">{{ parentKey(props) }}{{ props.task.key }}</span>
+      <a class="key" :href='"/tasks/" + props.task.key' draggable="false" @click="keyClick(event)">{{ parentKey(props) }}{{ props.task.key }}</a>
       <span v-if="props.task.priority != Priority.Medium" class="prio" :title='"優先度: " + Priority.label(props.task.priority)'>{{ Priority.icon(props.task.priority) }}</span>
       <span v-if="props.task.dueDate.isDefined" :class="dueClass(props)">📅 {{ props.task.dueDate.map(Fmt.day).getOrElse("") }}</span>
       <span v-if="props.task.subtaskCount > 0" class="muted">{{ subtasks(props) }}</span>
@@ -34,6 +43,8 @@ def parentKey(props: Props): String = props.task.parentId.flatMap(_ => Option("�
 <style scoped>
 .tcard { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .55rem .65rem; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .tcard:hover { border-color: var(--accent); }
+a.key { text-decoration: none; }
+a.key:hover { text-decoration: underline; color: var(--accent); }
 /* 優先度を左端の色で表す（中は色なし） */
 .tcard { border-left-width: 4px; }
 .tcard.prio-highest { border-left-color: #dc2626; }

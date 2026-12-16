@@ -22,9 +22,18 @@ case class State(list: RV[List[CommentDto]] = RV(Nil),
                  draft: RV[Option[Option[Json]]] = RV(None),
                  draftNote: RV[String] = RV(""),
                  pending: RV[Option[(Int, Json)]] = RV(None),
-                 internal: RV[Boolean] = RV(false))
+                 internal: RV[Boolean] = RV(false),
+                 newestFirst: RV[Boolean] = RV(Prefs.get("comments.order", "asc") == "desc"))
 
 def initState() = State(act = useAction())
+
+/** 並びを切り替える（この端末に覚える. 新しい順では入力欄を上に出す）. */
+def flipOrder(s: State): Unit = {
+  s.newestFirst := !s.newestFirst.v
+  Prefs.set("comments.order", if (s.newestFirst.v) "desc" else "asc")
+}
+def orderLabel(s: State) = s.newestFirst.mapC(d => if (d) "↓ 新しい順" else "↑ 古い順")
+def listClass(s: State) = s.newestFirst.mapC(d => if (d) "comments newest" else "comments")
 
 def load(s: State, props: Props, scroll: Boolean = false): Unit =
   Api.comments(props.taskId).foreach { cs =>
@@ -105,7 +114,10 @@ def newClass(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "new in
 </script>
 
 <template>
-  <div class="comments">
+  <div class="row order"><span class="grow"></span>
+    <button v-if="s.list.mapC(_.size > 1)" class="ghost small" title="コメントの並びを切り替える" @click="flipOrder(s)">{{ orderLabel(s) }}</button>
+  </div>
+  <div :class="listClass(s)">
     <CommentItem v-for="c in s.list" :key="c.id" :c="c" :taskId="props.taskId" :taskKey="props.taskKey" :projectId="props.projectId"
       :canEdit="props.canEdit" :isAdmin="props.isAdmin" :highlight="s.highlight.v" :editing="isEditing(s, c)" :onEdit="e => s.editing := e"
       :onChanged="n => replace(s, n)" :onRemoved="id => drop(s, id)" />
@@ -126,6 +138,11 @@ def newClass(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "new in
 </template>
 
 <style scoped>
+.comments { display: flex; flex-direction: column; }
+/* 新しい順: 並びを逆にし、入力欄を上に出す（DOM は古い順のまま. アンカー・下書きの扱いは変えない） */
+.comments.newest { flex-direction: column-reverse; }
+.comments.newest .new { margin-top: 0; margin-bottom: 1rem; }
+.order { margin-bottom: .3rem; }
 .new { margin-top: 1rem; }
 .new.internal { background: var(--internal-bg); border-radius: 8px; padding: .4rem; }
 .internal-toggle { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }

@@ -245,7 +245,7 @@ def ciLabel(st: String): String = st match {
         <template v-for="a in d.ancestors"> / <RouterLink :to='"/tasks/" + a.key'>{{ a.key }}</RouterLink></template>
         / <a href="#" class="key" @click.prevent="copyKey(s)" title="コピー">{{ d.task.key }}</a>
         <span class="grow"></span>
-        <RouterLink v-if="props.modal" :to='"/tasks/" + d.task.key' class="small">↗ 画面で開く</RouterLink>
+        <a v-if="props.modal" :href='"/tasks/" + d.task.key' target="_blank" rel="noopener" class="small">↗ 画面で開く</a>
         <button v-if="props.modal" class="ghost small" @click="props.onClose(())" title="閉じる（Esc）">✕</button>
       </div>
       <div v-if="s.stale" class="stale small">ほかの人がこのタスクを更新しました。<a href="#" @click.prevent="load(s, props)">最新の内容を読み込む</a></div>
