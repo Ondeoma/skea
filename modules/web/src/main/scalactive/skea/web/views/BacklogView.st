@@ -142,6 +142,9 @@ def allPicked(s: State, sprint: Option[UUID]) = computed {
 }
 def clearSel(s: State): Unit = { s.selected := Set.empty; s.anchor := None }
 
+/** チェックボックスの周りのクリックは何もしない（押し損ねてタスクを開かないように）. */
+def noop(): Unit = ()
+
 /** ドラッグ中の、いっしょに動く行（選んだ行）を薄くする. */
 def rowCls(s: State, r: DndRow) = computed {
   val base = Dnd.cls(r).v
@@ -223,7 +226,7 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
     <section v-for="z in zones(s)" :key="zone(zoneId(z))" :class="zoneClass(zoneId(z))" @dragover="Dnd.over(zone(zoneId(z)), event)" @drop="drop(s, zoneId(z), event)">
       <header class="row zhead">
         <button class="ghost small fold" :title='"折りたたむ・開く"' @click="fold(s, zoneId(z))">{{ foldIcon(s, zoneId(z)) }}</button>
-        <input v-if="Store.canEdit" type="checkbox" class="sel" title="この区分の行をすべて選ぶ" :checked="allPicked(s, zoneId(z)).v" @click.stop="pickAll(s, zoneId(z))">
+        <span v-if="Store.canEdit" class="selcell" @click.stop="noop()"><input type="checkbox" class="sel" title="この区分の行をすべて選ぶ" :checked="allPicked(s, zoneId(z)).v" @click.stop="pickAll(s, zoneId(z))"></span>
         <template v-if="z.isDefined">
           <b class="zname" @click="fold(s, zoneId(z))">{{ z.get.name }}</b>
           <span :class='if (z.get.state == "active") "badge cat-in_progress" else "badge"'>{{ stateLabel(z.get) }}</span>
@@ -248,7 +251,7 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
             :draggable='if (r.task.isDefined) "true" else "false"' @dragstart="r.task.foreach(t => Dnd.start(t, zone(zoneId(z)), tasksOf(s, zoneId(z)).v, event))"
             @dragend="Dnd.end()" @click="open(r)">
             <div v-if="r.task.isDefined" class="brow">
-              <input v-if="Store.canEdit" type="checkbox" class="sel" :checked="isSel(s, r.task.get).v" @click.stop="pick(s, zoneId(z), r.task.get, event)">
+              <span v-if="Store.canEdit" class="selcell" @click.stop="noop()"><input type="checkbox" class="sel" :checked="isSel(s, r.task.get).v" @click.stop="pick(s, zoneId(z), r.task.get, event)"></span>
               <TaskRow :task="r.task.get" />
             </div>
           </div>
@@ -282,7 +285,9 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
 .zhead { align-items: center; }
 .zname { cursor: pointer; }
 .fold { width: 1.6rem; padding: 0; }
-.brow { display: flex; align-items: center; gap: .4rem; }
+.brow { display: flex; align-items: stretch; }
+/* チェックボックスの周り（行の高さいっぱい・左右に余白）は、クリックしてもタスクを開かない */
+.selcell { flex: none; display: flex; align-items: center; padding: 0 .55rem 0 .3rem; cursor: default; }
 .brow > :last-child { flex: 1; min-width: 0; }
 .sel { flex: none; width: 1rem; height: 1rem; cursor: pointer; }
 .riding { opacity: .35; }
