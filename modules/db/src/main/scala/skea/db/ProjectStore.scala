@@ -265,6 +265,21 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
     }
   )
 
+  /**
+   * コメントの作成者に指定できる人（ID・名前・メール）. プロジェクトのメンバー（"ユーザ"を含む）か、取り込みで作った
+   * ログインできない利用者（ImportedPeople. 名前か ID）.
+   */
+  def commentAuthor(projectId: UUID, adminGroups: Set[String], v: String): IO[Option[UUID]] = tx {
+    val t = v.trim
+    audienceC(projectId, adminGroups, withRequesters = true).flatMap { aud =>
+      val ids = aud.map(_.id).toArray
+      sql"""select id from app_user where (
+              id = any($ids) and (id::text = $t or lower(name) = lower($t) or lower(coalesce(email, '')) = lower($t)))
+              or (sub like ${ImportedPeople.Prefix + "%"} and (id::text = $t or name = $t))
+            order by case when id = any($ids) then 0 else 1 end limit 1""".query[UUID].option
+    }
+  }
+
   /** withRequesters なら、ヘルプデスクの"ユーザ"も含める。 */
   def audienceC(projectId: UUID,
                 adminGroups: Set[String],

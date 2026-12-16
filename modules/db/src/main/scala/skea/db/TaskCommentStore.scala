@@ -61,11 +61,13 @@ trait TaskCommentStore extends TxStore {
                  body: Json,
                  text: String,
                  via: String,
-                 internal: Boolean = false): IO[CommentDto] = tx {
+                 internal: Boolean = false,
+                 at: Option[Instant] = None): IO[CommentDto] = tx {
     val id = UUID.randomUUID()
-    sql"""insert into comment (id, task_id, author_id, body, body_text, via, internal)
-          values ($id, $taskId, $author, $body, $text, $via, $internal)""".update.run *>
-      sql"update task set updated_at = now() where id = $taskId".update.run *>
+    // at（日時を指定した投稿. 移行など）なら、タスクの更新日時は変えない
+    sql"""insert into comment (id, task_id, author_id, body, body_text, via, internal, created_at, updated_at)
+          values ($id, $taskId, $author, $body, $text, $via, $internal, coalesce($at, now()), coalesce($at, now()))""".update.run *>
+      sql"update task set updated_at = now() where id = $taskId".update.run.whenA(at.isEmpty) *>
       (commentSelect ++ fr"where c.id = $id").query[CommentRow].to[List].flatMap(commentDtos).map(_.head)
   }
 

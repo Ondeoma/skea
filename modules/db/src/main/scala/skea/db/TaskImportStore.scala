@@ -45,11 +45,38 @@ trait TaskImportStore extends TxStore {
       only.fold(Fragment.empty)(ids => fr"and id = any(${ids.toArray})")).query[(UUID, Json)].to[List]
   )
 
-  /** 取り込んだコメントを、元の日時で作る（via は import。通知・出来事は出さない）。 */
-  def importComment(taskId: UUID, author: UUID, body: Json, text: String, at: Option[Instant]): IO[Unit] = tx(
-    sql"""insert into comment (id, task_id, author_id, body, body_text, via, created_at, updated_at)
-          values (${UUID.randomUUID()}, $taskId, $author, $body, $text, 'import', coalesce($at, now()), coalesce($at, now()))""".update.run
+  /** 取り込んだコメントを、元の日時で作る（via は import。通知・出来事は出さない. internal なら内部コメント）。 */
+  def importComment(taskId: UUID,
+                    author: UUID,
+                    body: Json,
+                    text: String,
+                    at: Option[Instant],
+                    internal: Boolean = false): IO[Unit] = tx(
+    sql"""insert into comment (id, task_id, author_id, body, body_text, via, created_at, updated_at, internal)
+          values (${UUID.randomUUID()}, $taskId, $author, $body, $text, 'import', coalesce($at, now()), coalesce($at, now()),
+                  $internal)""".update.run
   ).void
+
+  /** タスクのコメント（タスク・日時・本文の平文. すでにあるコメントを足さないために使う）。 */
+  def commentKeys(taskIds: Set[UUID]): IO[List[(UUID, Instant, String)]] =
+    if taskIds.isEmpty then IO.pure(Nil)
+    else
+      tx(sql"""select task_id, created_at, body_text from comment
+               where task_id = any(${taskIds.toArray}) and deleted_at is null""".query[(
+        UUID,
+        Instant,
+        String
+      )].to[List])
+
+  /** タスクの添付（タスク・名前・日時. すでにある添付を足さないために使う）。 */
+  def attachmentKeys(taskIds: Set[UUID]): IO[List[(UUID, String, Instant)]] =
+    if taskIds.isEmpty then IO.pure(Nil)
+    else
+      tx(sql"select task_id, file_name, created_at from attachment where task_id = any(${taskIds.toArray})".query[(
+        UUID,
+        String,
+        Instant
+      )].to[List])
 
   /** プロジェクトの取り込んだコメント（ID・タスクのID・本文）。 */
   def importedComments(projectId: UUID, only: Option[Set[UUID]] = None): IO[List[(UUID, UUID, Json)]] = tx(

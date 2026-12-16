@@ -155,7 +155,7 @@ class ImportSpec extends ApiDbSuite {
           comments = List(
             "15/Nov/26 10:05 AM;編集 次郎;K-2 を先に",
             "16/Nov/26 9:00 AM;5b10ac8d;見ました"
-          )
+          ).map(ImportComment.raw)
         ),
         ImportRow("画面", ref = Some("K-2"))
       )
@@ -202,7 +202,10 @@ class ImportSpec extends ApiDbSuite {
         ref = Some("R-1"),
         assignee = Some("Goro Kagenaga"),
         reporter = Some("Automation for Jira"),
-        comments = List("15/Nov/26 10:05 AM;Goro Kagenaga;見ました", "16/Nov/26 9:00 AM;Automation for Jira;自動")
+        comments = List(
+          "15/Nov/26 10:05 AM;Goro Kagenaga;見ました",
+          "16/Nov/26 9:00 AM;Automation for Jira;自動"
+        ).map(ImportComment.raw)
       ))
       people = Map("Goro Kagenaga" -> ed.id.toString, "Automation for Jira" -> "")
       r <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = false, None, None, people).asJson)
@@ -240,7 +243,7 @@ class ImportSpec extends ApiDbSuite {
         ref = Some("H-1"),
         assignee = Some("Nanako"),
         reporter = Some("Nanako"),
-        comments = List("15/Nov/26 10:05 AM;Nanako;よろしくお願いします")
+        comments = List("15/Nov/26 10:05 AM;Nanako;よろしくお願いします").map(ImportComment.raw)
       ))
       r <- env.post(
         at,
@@ -270,7 +273,7 @@ class ImportSpec extends ApiDbSuite {
         ref = Some("N-1"),
         assignee = Some("Old Taro"),
         reporter = Some("Old Taro"),
-        comments = List("15/Nov/26 10:05 AM;Old Taro;済みました")
+        comments = List("15/Nov/26 10:05 AM;Old Taro;済みました").map(ImportComment.raw)
       ))
       req = ImportReq(rows, dryRun = false, None, None, Map("Old Taro" -> ""), newPeople = Map("Old Taro" -> leaver))
       // 確認では作らないが、警告も出さない
@@ -423,7 +426,7 @@ class ImportSpec extends ApiDbSuite {
           s"02/Mar/24 10:00 AM;x;無い.png;$site/secure/attachment/10003/y.png",
           // 日本語の画面の書き出しの形（REST API の URL）
           s"02/Mar/24 10:00 AM;編集 次郎;図.png;$site/rest/api/3/attachment/content/10001"
-        )
+        ).map(ImportAttachment.raw)
       ))
       // 認証がなければ添付は取り込まない（確認で知らせる）
       d0 <- env.post(at0, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true).asJson)

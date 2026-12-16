@@ -181,6 +181,11 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case RecurringNotFound extends ErrorCode("SKEA-6105", 404, "繰り返しタスクが見つかりません")
   case TemplateTargetProjectRequired extends ErrorCode("SKEA-6106", 400, "作成先のプロジェクトを指定してください")
   case ImportKeyFieldKind extends ErrorCode("SKEA-6107", 400, "課題キーを残すフィールドは、テキストかテキストエリアにしてください")
+  case ImportTooLarge extends ErrorCode("SKEA-6110", 400, "一度に取り込めるのは、コメント 5000 件・添付ファイル 300 件までです（行を分けて取り込んでください）")
+  case CommentOverrideAdminOnly
+    extends ErrorCode("SKEA-6111", 403, "コメントの日時・作成者の指定と、通知しない投稿は、プロジェクトの管理者だけができます")
+  case CommentAuthorNotFound extends ErrorCode("SKEA-6112", 400, "コメントの作成者が、プロジェクトのメンバーに見つかりません")
+  case CommentDateInvalid extends ErrorCode("SKEA-6113", 400, "コメントの日時を読めません（例 2026-12-11T14:30:00+09:00）")
   case ImportJiraAuth extends ErrorCode("SKEA-6109", 400, "Jira のサイトの URL（https://…）と API トークンを入れてください")
   case AgentAccountNotFound extends ErrorCode("SKEA-7001", 404, "エージェント専用アカウントが見つかりません")
   case TimezoneInvalid extends ErrorCode("SKEA-7002", 400, "タイムゾーンが正しくありません")

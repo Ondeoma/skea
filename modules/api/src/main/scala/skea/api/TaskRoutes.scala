@@ -1,5 +1,7 @@
 package skea.api
 
+import sbirds.shared.AppError
+
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
@@ -337,13 +339,52 @@ final class TaskRoutes(tasks: TaskStore,
     withTask(req, id, Role.View)((_, t, _) => tasks.comments(t.id).flatMap(Ok(_)))
 
   private def postTaskComments(req: Request[IO], id: String): IO[Response[IO]] =
-    withTask(req, id, Role.Edit)((s, t, _) =>
-      body[CommentReq](req)(r =>
-        respond(svc.addComment(Op(s), t, r.body, r.internal.getOrElse(false)))(c =>
-          tasks.deleteDraft(s.user.id, t.id) *> Created(c)
-        )
-      )
+    withTask(req, id, Role.Edit)((s, t, role) =>
+      body[CommentReq](req) { r =>
+        // 日時・作成者の指定と、通知しない投稿（移行のため）は、プロジェクトの管理者（システム管理者を含む）だけ
+        val overrides = r.createdAt.isDefined || r.author.isDefined || r.notifyUsers.contains(false)
+        if !overrides then
+          respond(svc.addComment(Op(s), t, r.body, r.internal.getOrElse(false)))(c =>
+            tasks.deleteDraft(s.user.id, t.id) *> Created(c)
+          )
+        else if role < Role.Admin then fail(AppError(ErrorCode.CommentOverrideAdminOnly))
+        else postCommentAs(s, t, r)
+      }
     )
+
+  /** 日時・作成者を指定したコメント（通知の有無も選べる. 監査ログに残す）. */
+  private def postCommentAs(s: AuthSession, t: TaskCore, r: CommentReq): IO[Response[IO]] = {
+    val zone = Op.zone(cfg.timezone)
+    val at = r.createdAt.map(_.trim).filter(_.nonEmpty).map(ImportService.dateTime(_, zone))
+    if at.exists(_.isEmpty) then fail(AppError(ErrorCode.CommentDateInvalid))
+    else
+      r.author.map(_.trim).filter(_.nonEmpty).traverse(access.commentAuthor(t.projectId, cfg.adminGroups, _)).flatMap {
+        case Some(None) => fail(AppError(ErrorCode.CommentAuthorNotFound))
+        case author =>
+          val notify = r.notifyUsers.getOrElse(true)
+          respond(svc.addComment(
+            Op(s),
+            t,
+            r.body,
+            r.internal.getOrElse(false),
+            as = author.flatten,
+            at = at.flatten,
+            notify = notify
+          ))(c =>
+            activity.auditBy(
+              s,
+              "comment.as",
+              t.id,
+              io.circe.Json.obj(
+                "commentId" -> io.circe.Json.fromString(c.id.toString),
+                "author" -> author.flatten.fold(io.circe.Json.Null)(a => io.circe.Json.fromString(a.toString)),
+                "createdAt" -> at.flatten.fold(io.circe.Json.Null)(x => io.circe.Json.fromString(x.toString)),
+                "notify" -> io.circe.Json.fromBoolean(notify)
+              )
+            ) *> Created(c)
+          )
+      }
+  }
 
   private def postCommentReactions(req: Request[IO], cid: UUID): IO[Response[IO]] =
     reaction(req, cid, on = true)

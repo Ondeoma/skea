@@ -409,12 +409,16 @@ final class TaskService(tasks: TaskStore,
   /**
    * コメントを追加する。internal は内部コメント（ヘルプデスクのエージェントだけに見え、"ユーザ"には通知しない）。
    * 本文に貼った添付は、コメントに合わせて内部・公開にする。groupMentions が false なら、まとめてのメンションは無視する（窓口からの返信）。
+   * as・at は作成者・日時の指定（移行. 管理者だけ）、notify が false なら出来事・通知・メンションを出さない。
    */
   def addComment(op: Op,
                  task: TaskCore,
                  body: Json,
                  internal: Boolean = false,
-                 groupMentions: Boolean = true): Res[CommentDto] = {
+                 groupMentions: Boolean = true,
+                 as: Option[UUID] = None,
+                 at: Option[java.time.Instant] = None,
+                 notify: Boolean = true): Res[CommentDto] = {
     val doc = if body.isString then RichText.fromMarkdown(body.asString.get) else body
     if !RichText.valid(doc) || RichText.isBlank(doc) then IO.pure(Left(AppError(ErrorCode.CommentRequired)))
     else if !op.s.canWrite then IO.pure(Left(AppError(ErrorCode.ApiKeyReadOnly)))
@@ -423,39 +427,50 @@ final class TaskService(tasks: TaskStore,
         c <- sbirds.observe.Telemetry.span(
           "comment.add",
           "task.id" -> task.id.toString
-        )(tasks.addComment(task.id, Some(op.userId), doc, RichText.toPlain(doc), op.via, internal))
+        )(tasks.addComment(task.id, Some(as.getOrElse(op.userId)), doc, RichText.toPlain(doc), op.via, internal, at))
         _ <- tasks.markAttachments(task.id, RichText.attachmentRefs(doc), internal)
         _ <- sbirds.observe.Metrics.count("skea.comments.added", "via" -> op.via, "internal" -> internal.toString)
-        _ <- hub.emit(
-          op,
-          task.projectId,
-          Some(task.id),
-          EventKind.CommentAdded,
-          Json.obj(
-            "commentId" -> c.id.asJson,
-            "text" -> RichText.toPlain(doc).take(500).asJson,
-            "internal" -> internal.asJson
-          )
-        )
-        _ <- tasks.watch(task.id, op.userId).whenA(op.s.isSession)
-        watchers <- tasks.watchers(task.id)
-        ms <- mentioned(task.projectId, doc, groupMentions)
-        _ <- mention(op, task, Some(c.id), ms, if internal then "内部コメント" else "コメント", internal)
-        _ <- notifier.send(
-          NotificationKind.Comment,
-          watchers.toSet -- ms,
-          Some(op.userId),
-          task.projectId,
-          Some(task.id),
-          Some(c.id),
-          s"${task.key} に${if internal then "内部コメント" else "コメント"}がありました",
-          RichText.toPlain(doc).take(300),
-          link(task.key) + s"#comment-${c.id}",
-          mailDelay = 60,
-          internal = internal
-        )
+        _ <- IO.whenA(notify)(notifyComment(op, task, c, doc, internal, groupMentions))
       } yield Right(c)
   }
+
+  /** コメントの出来事・通知・メンション. */
+  private def notifyComment(op: Op,
+                            task: TaskCore,
+                            c: CommentDto,
+                            doc: Json,
+                            internal: Boolean,
+                            groupMentions: Boolean): IO[Unit] =
+    for {
+      _ <- hub.emit(
+        op,
+        task.projectId,
+        Some(task.id),
+        EventKind.CommentAdded,
+        Json.obj(
+          "commentId" -> c.id.asJson,
+          "text" -> RichText.toPlain(doc).take(500).asJson,
+          "internal" -> internal.asJson
+        )
+      )
+      _ <- tasks.watch(task.id, op.userId).whenA(op.s.isSession)
+      watchers <- tasks.watchers(task.id)
+      ms <- mentioned(task.projectId, doc, groupMentions)
+      _ <- mention(op, task, Some(c.id), ms, if internal then "内部コメント" else "コメント", internal)
+      _ <- notifier.send(
+        NotificationKind.Comment,
+        watchers.toSet -- ms,
+        Some(op.userId),
+        task.projectId,
+        Some(task.id),
+        Some(c.id),
+        s"${task.key} に${if internal then "内部コメント" else "コメント"}がありました",
+        RichText.toPlain(doc).take(300),
+        link(task.key) + s"#comment-${c.id}",
+        mailDelay = 60,
+        internal = internal
+      )
+    } yield ()
 
   def updateComment(op: Op, task: TaskCore, commentId: UUID, body: Json): Res[CommentDto] = {
     val doc = if body.isString then RichText.fromMarkdown(body.asString.get) else body

@@ -111,7 +111,7 @@ def pick(s: State, e: dom.Event): Unit = {
       s.people := Map.empty
       // Jira のサイトは、添付ファイルの URL から推す
       if (s.jiraSite.v.isEmpty)
-        build(s).iterator.flatMap(_.attachments).flatMap(a => "https?://[^/;\\s]+".r.findFirstIn(a)).nextOption().foreach(s.jiraSite := _)
+        build(s).iterator.flatMap(_.attachments).flatMap(a => "https?://[^/;\\s]+".r.findFirstIn(a.url)).nextOption().foreach(s.jiraSite := _)
     }
     reader.readAsText(file, "UTF-8")
   }
@@ -144,9 +144,9 @@ def build(s: State): List[ImportRow] = {
       // スプリントの列が複数あれば（Jira は過去のスプリントも書き出す）、最後のもの
       sprint = sprintCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty).lastOption.orElse(get("sprint")),
       priority = get("priority"), taskType = get("taskType"), key = get("key"),
-      comments = commentCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty).map(renameAuthor(_, names)),
+      comments = commentCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty).map(c => ImportComment.raw(renameAuthor(c, names))),
       created = get("created"), updated = get("updated"), resolved = get("resolved"),
-      attachments = attachCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty),
+      attachments = attachCols.flatMap(r.lift).map(_.trim).filter(_.nonEmpty).map(ImportAttachment.raw),
       links = linkCols.flatMap((i, k, in) => r.lift(i).toList.flatMap(_.split("[,;\\s]+")).map(_.trim).filter(_.nonEmpty).map(ImportLink(k, _, in))))
   }.filter(r => r.title.nonEmpty || r.ref.nonEmpty)
 }
@@ -170,10 +170,7 @@ def run(s: State, dryRun: Boolean): Unit = {
 
 /** 取り込む元の人の名前（担当者・報告者・コメントの作成者. 出てくる順） */
 def names(s: State): List[String] =
-  build(s).flatMap(r => r.assignee.toList ++ r.reporter.toList ++ r.comments.flatMap(c => c.split(";", 3) match {
-    case Array(_, a, _) => Some(a.trim).filter(_.nonEmpty)
-    case _ => None
-  })).map(_.trim).filter(_.nonEmpty).distinct
+  build(s).flatMap(r => r.assignee.toList ++ r.reporter.toList ++ r.comments.flatMap(_.authorName)).map(_.trim).filter(_.nonEmpty).distinct
 
 /** その名前の人をどのメンバーにするか（選んでいなければ、同じ名前のメンバー. いなければ空） */
 def personOf(s: State, n: String): String =

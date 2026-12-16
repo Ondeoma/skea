@@ -122,6 +122,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
             svc,
             files,
             new JiraFetch(jira, apiCfg.maxUploadBytes),
+            help,
             apiCfg
           ),
           activity,

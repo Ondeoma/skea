@@ -1,6 +1,7 @@
 package skea.shared
 
 import io.circe.*
+import io.circe.derivation.{Configuration, ConfiguredDecoder, ConfiguredEncoder}
 
 import java.util.UUID
 
@@ -18,7 +19,22 @@ final case class CommentDto(id: UUID,
                             internal: Boolean) derives Encoder.AsObject, Decoder
 
 /** internal はエージェントだけに見える内部コメント（ヘルプデスク）. */
-final case class CommentReq(body: Json, internal: Option[Boolean] = None) derives Encoder.AsObject, Decoder
+/**
+ * コメントの投稿. createdAt（日時）・author（作成者の ID・名前・メール）・notify（false なら通知・メンションを出さない）は、
+ * プロジェクトの管理者だけが指定できる（移行のため. 監査ログに残す）.
+ */
+final case class CommentReq(body: Json,
+                            internal: Option[Boolean] = None,
+                            createdAt: Option[String] = None,
+                            author: Option[String] = None,
+                            notifyUsers: Option[Boolean] = None)
+object CommentReq {
+  // JSON では notifyUsers を notify と書く（Scala では Object.notify とぶつかるため名前を変えている）
+  private given Configuration =
+    Configuration.default.withDefaults.withTransformMemberNames(n => if n == "notifyUsers" then "notify" else n)
+  given Decoder[CommentReq] = ConfiguredDecoder.derived[CommentReq]
+  given Encoder.AsObject[CommentReq] = ConfiguredEncoder.derived[CommentReq]
+}
 
 /** コメントの下書き（ユーザー＋タスクごと）. */
 final case class DraftDto(body: Json, updatedAt: Timestamp) derives Encoder.AsObject, Decoder

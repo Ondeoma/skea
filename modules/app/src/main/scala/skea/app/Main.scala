@@ -129,6 +129,7 @@ object Main extends IOApp.Simple {
           svc,
           files,
           new JiraFetch(outHttp, cfg.api.maxUploadBytes),
+          help,
           cfg.api
         )
         topic <- Resource.eval(fs2.concurrent.Topic[IO, skea.api.FeedItem])

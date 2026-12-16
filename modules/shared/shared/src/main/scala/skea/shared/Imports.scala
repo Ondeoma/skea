@@ -8,7 +8,11 @@ import io.circe.derivation.{Configuration, ConfiguredDecoder}
 /**
  * 取り込む1行. ref は元のID（Jira の課題キーなど. parentRef で親子をつなぐ）. 名前・ラベル・スプリントは名前で探す.
  * key は元の課題キー（説明の中の課題リンクを、取り込んだタスクへのリンクに差し替えるのに使う. なければ ref がキーの形ならそれを使う）.
- * comments はコメント（Jira の書き出しの「日時;作成者;本文」か、本文だけ）.
+ * comments はコメント（Jira の書き出しの「日時;作成者;本文」の文字列か、{at, author, body, internal}）.
+ * attachments は添付ファイル（「日時;作成者;名前;URL」の文字列か、{url, name, at, author, internal}）.
+ * fields はカスタムフィールド（名前か ID → 値. 選択肢は選択肢の文字、チェックボックスは配列か「, 」区切り、日時は Jira の日時の書式も読む）.
+ * shareGroups・shareUsers はヘルプデスクの共有先（グループの名前・「親 › 子」・ID と、"ユーザ"の名前・メール・ID. 通知は出さない）.
+ * すでに取り込んだ課題（同じ元の課題キー）の行は、タスクを作り直さず、まだないコメントと添付ファイルだけを足す.
  */
 final case class ImportRow(title: String,
                            ref: Option[String] = None,
@@ -25,14 +29,80 @@ final case class ImportRow(title: String,
                            taskType: Option[String] = None,
                            key: Option[String] = None,
                            links: List[ImportLink] = Nil,
-                           comments: List[String] = Nil,
+                           comments: List[ImportComment] = Nil,
                            created: Option[String] = None,
                            updated: Option[String] = None,
                            resolved: Option[String] = None,
-                           attachments: List[String] = Nil) derives Encoder.AsObject
+                           attachments: List[ImportAttachment] = Nil,
+                           fields: Map[String, Json] = Map.empty,
+                           shareGroups: List[String] = Nil,
+                           shareUsers: List[String] = Nil) derives Encoder.AsObject
 object ImportRow {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportRow] = ConfiguredDecoder.derived[ImportRow]
+}
+
+/**
+ * 取り込むコメント. raw なら body は Jira の書き出しの「日時;作成者;本文」（JSON では文字列で書く）.
+ * internal なら内部コメント（ヘルプデスクの"ユーザ"には見せない）. at は日時（Jira の書式・ISO 8601）.
+ */
+final case class ImportComment(body: String,
+                               at: Option[String] = None,
+                               author: Option[String] = None,
+                               internal: Boolean = false,
+                               raw: Boolean = false) {
+
+  /** 作成者の名前（raw なら「日時;作成者;本文」の 2 つ目）. */
+  def authorName: Option[String] = (if raw then
+                                      body.split(";", 3) match {
+                                        case Array(_, a, _) => Some(a)
+                                        case _ => None
+                                      }
+                                    else author).map(_.trim).filter(_.nonEmpty)
+}
+object ImportComment {
+  def raw(s: String): ImportComment = ImportComment(s, raw = true)
+  private given Configuration = Configuration.default.withDefaults
+  private val obj: Decoder[ImportComment] = ConfiguredDecoder.derived[ImportComment]
+  given Decoder[ImportComment] = Decoder.decodeString.map(raw).or(obj)
+  given Encoder[ImportComment] = Encoder.instance { c =>
+    if c.raw then Json.fromString(c.body)
+    else
+      Json.obj(
+        "body" -> Json.fromString(c.body),
+        "at" -> c.at.fold(Json.Null)(Json.fromString),
+        "author" -> c.author.fold(Json.Null)(Json.fromString),
+        "internal" -> Json.fromBoolean(c.internal)
+      ).dropNullValues
+  }
+}
+
+/**
+ * 取り込む添付ファイル. raw なら url は Jira の書き出しの「日時;作成者;名前;URL」（JSON では文字列で書く）.
+ * internal なら内部の添付（ヘルプデスクのエージェントだけに見える）.
+ */
+final case class ImportAttachment(url: String,
+                                  name: Option[String] = None,
+                                  at: Option[String] = None,
+                                  author: Option[String] = None,
+                                  internal: Boolean = false,
+                                  raw: Boolean = false)
+object ImportAttachment {
+  def raw(s: String): ImportAttachment = ImportAttachment(s, raw = true)
+  private given Configuration = Configuration.default.withDefaults
+  private val obj: Decoder[ImportAttachment] = ConfiguredDecoder.derived[ImportAttachment]
+  given Decoder[ImportAttachment] = Decoder.decodeString.map(raw).or(obj)
+  given Encoder[ImportAttachment] = Encoder.instance { a =>
+    if a.raw then Json.fromString(a.url)
+    else
+      Json.obj(
+        "url" -> Json.fromString(a.url),
+        "name" -> a.name.fold(Json.Null)(Json.fromString),
+        "at" -> a.at.fold(Json.Null)(Json.fromString),
+        "author" -> a.author.fold(Json.Null)(Json.fromString),
+        "internal" -> Json.fromBoolean(a.internal)
+      ).dropNullValues
+  }
 }
 
 /** 課題どうしのリンク. kind は LinkKind のタスクの種類、ref は相手の元の課題キー. inward なら相手からこの課題へのリンク. */
@@ -90,11 +160,25 @@ object ImportReq {
   given Decoder[ImportReq] = ConfiguredDecoder.derived[ImportReq]
 }
 
-/** links は張った課題のリンクの数、rewritten は課題リンクを差し替えた説明・コメントの数（前に取り込んだタスクの分も含む）、comments は取り込んだコメントの数、attachments は取り込んだ添付ファイルの数. */
+/**
+ * links は張った課題のリンクの数、rewritten は課題リンクを差し替えた説明・コメントの数（前に取り込んだタスクの分も含む）、
+ * comments は取り込んだコメントの数（internalComments はそのうちの内部コメント）、attachments は取り込んだ添付ファイルの数.
+ * appended は、すでに取り込んだタスクにコメント・添付ファイルを足した行の数. skipped は、すでにあったので足さなかったコメント・添付ファイルの数.
+ * unresolved は、解決できなかったものごとの行番号（"people"・"fields"・"shareGroups"・"shareUsers"）.
+ * 確認（dryRun）では、comments・internalComments・attachments は取り込む予定の数.
+ */
 final case class ImportResultDto(created: Int,
                                  keys: Map[String, String],
                                  warnings: List[String],
                                  links: Int = 0,
                                  rewritten: Int = 0,
                                  comments: Int = 0,
-                                 attachments: Int = 0) derives Encoder.AsObject, Decoder
+                                 attachments: Int = 0,
+                                 internalComments: Int = 0,
+                                 appended: Int = 0,
+                                 skipped: Int = 0,
+                                 unresolved: Map[String, List[Int]] = Map.empty) derives Encoder.AsObject
+object ImportResultDto {
+  private given Configuration = Configuration.default.withDefaults
+  given Decoder[ImportResultDto] = ConfiguredDecoder.derived[ImportResultDto]
+}

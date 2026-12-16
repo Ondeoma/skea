@@ -111,7 +111,12 @@ object ApiCatalog {
     Endpoint("DELETE", "/api/worklogs/{worklogId}", "作業時間を削除"),
     Endpoint("GET", "/api/worklogs?from=&to=&projectId=&userId=", "作業時間の一覧（日次の集計用）"),
     Endpoint("GET", "/api/tasks/{taskId}/comments", "コメント"),
-    Endpoint("POST", "/api/tasks/{taskId}/comments", "コメントを追加 {body: Tiptap の文書 または Markdown の文字列}"),
+    Endpoint(
+      "POST",
+      "/api/tasks/{taskId}/comments",
+      "コメントを追加 {body: Tiptap の文書 または Markdown の文字列, internal?, createdAt?, author?, notify?}" +
+        "（createdAt・author〈ID・名前・メール〉・notify: false は、プロジェクトの管理者だけ. 監査ログに残る）"
+    ),
     Endpoint("POST", "/api/comments/{commentId}/reactions", "コメントにリアクション {emoji}（👍 ❤️ 😄 🎉 🙏 👀 🚀 ✅ 🤔 😢 👏 🔥）"),
     Endpoint("DELETE", "/api/comments/{commentId}/reactions?emoji={emoji}", "リアクションを外す"),
     Endpoint("GET", "/api/projects/{projectId}/templates", "タスクのテンプレート"),
@@ -140,7 +145,13 @@ object ApiCatalog {
     Endpoint(
       "POST",
       "/api/projects/{projectId}/import",
-      "タスクの取り込み {rows: [{title, ref?, parentRef?, description?, status?, assignee?, reporter?, labels?, startDate?, dueDate?, sprint?}], dryRun}"
+      "タスクの取り込み（管理者） {rows: [{title, ref?, key?, parentRef?, description?, status?, assignee?, reporter?, labels?, " +
+        "startDate?, dueDate?, sprint?, priority?, taskType?, created?, updated?, resolved?, links?, " +
+        "comments?: [\"日時;作成者;本文\" | {body, at?, author?, internal?}], " +
+        "attachments?: [\"日時;作成者;名前;URL\" | {url, name?, at?, author?, internal?}], " +
+        "fields?: {名前かID: 値}, shareGroups?: [名前・親 › 子・ID], shareUsers?: [名前・メール・ID]}], dryRun, " +
+        "keyField?, jira?: {site, email?, token}, people?, newPeople?, jiraMarkup?}" +
+        "（取り込んだ課題と同じ元のキーの行は、まだないコメント・添付だけを足す. 1 回にコメント 5000・添付 300 まで）"
     ),
     Endpoint("PUT", "/api/comments/{commentId}", "コメントを編集"),
     Endpoint("DELETE", "/api/comments/{commentId}", "コメントを削除"),
