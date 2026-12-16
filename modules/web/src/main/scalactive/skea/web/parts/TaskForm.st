@@ -182,7 +182,7 @@ def itemClass(s: State, k: String): String = {
       <Combo :live="Some(templateOpts(s))" clearLabel="使わない" placeholder="テンプレートを選ぶ（名前で検索）" :onChange="v => applyTemplate(s, v)" />
     </div>
     <div class="items">
-      <div v-for="k in items(s)" :key="k" :class="itemClass(s, k)" v-show="computed { !folded(s, k) || s.more.v }">
+      <div v-for="k in items(s)" :key="k" :class='s.more.mapC(m => itemClass(s, k) + (if (folded(s, k) && !m) " gone" else ""))'>
         <template v-if='k == "title"'><span>タイトル</span><input type="text" v-model="s.title" placeholder="何をしますか？" v-focus></template>
         <template v-else-if='k == "type"'><span>種類</span><Combo :bind="Some(s.taskType)" :options="Opts.types" /></template>
         <template v-else-if='k == "priority"'><span>優先度</span><Combo :bind="Some(s.priority)" :options="Opts.priorities" /></template>
@@ -237,6 +237,8 @@ def itemClass(s: State, k: String): String = {
 <style scoped>
 .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 .7rem; }
 .items .wide { grid-column: 1 / -1; }
+/* 畳んだ項目は隠す（v-show は表示のときに display: block を付け、.field の縦並び（flex）を消してしまうので、クラスで隠す） */
+.items .gone { display: none; }
 .actions { align-items: center; }
 .tpl-save { margin-top: .6rem; padding: .6rem .8rem; }
 </style>

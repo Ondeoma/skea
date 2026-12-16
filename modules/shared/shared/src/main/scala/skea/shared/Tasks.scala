@@ -180,7 +180,9 @@ object BulkUpdateReq {
 /** 一括削除（子タスクも消える. 1 件ずつ消すときと同じ） */
 final case class BulkDeleteReq(taskIds: List[UUID]) derives Encoder.AsObject, Decoder
 
-final case class BoardDto(sprint: Option[SprintDto], tasks: List[TaskDto]) derives Encoder.AsObject, Decoder
+/** ボード. epics は、タスクごとの属するエピック（自分か、一番近い祖先のエピック. ボードの「エピックごとに区切る」）. */
+final case class BoardDto(sprint: Option[SprintDto], tasks: List[TaskDto], epics: Map[UUID, TaskRef] = Map.empty)
+  derives Encoder.AsObject, Decoder
 final case class BacklogDto(sprints: List[SprintDto], tasks: List[TaskDto]) derives Encoder.AsObject, Decoder
 final case class GanttDto(tasks: List[TaskDto], dependencies: List[DependencyDto], milestones: List[MilestoneDto])
   derives Encoder.AsObject, Decoder

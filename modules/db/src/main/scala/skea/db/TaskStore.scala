@@ -125,6 +125,19 @@ final class TaskStore(xa: Transactor[IO])
     (fr"select t.id, t.key, t.title, s.name, s.category from task t join status s on s.id = t.status_id" ++
       where).query[TaskRef].to[List]
 
+  /** タスクごとの属するエピック（自分がエピックなら自分、でなければ一番近い祖先のエピック）. エピックの無いタスクは入らない. */
+  def epicsOf(ids: List[UUID]): IO[Map[UUID, TaskRef]] =
+    if (ids.isEmpty) IO.pure(Map.empty)
+    else tx(
+      sql"""with recursive up(start, id, parent_id, depth) as (
+              select id, id, parent_id, 0 from task where id = any(${ids.toArray})
+              union all select up.start, t.id, t.parent_id, up.depth + 1 from task t join up on t.id = up.parent_id where up.depth < 50)
+            select distinct on (up.start) up.start, t.id, t.key, t.title, s.name, s.category
+            from up join task t on t.id = up.id join status s on s.id = t.status_id
+            where t.type = 'epic' and t.deleted_at is null order by up.start, up.depth"""
+        .query[(UUID, TaskRef)].to[List].map(_.toMap)
+    )
+
   /** 親から順の祖先（ルートが先頭）。 */
   def ancestorsC(id: UUID): ConnectionIO[List[TaskRef]] =
     sql"""with recursive up(id, parent_id, depth) as (

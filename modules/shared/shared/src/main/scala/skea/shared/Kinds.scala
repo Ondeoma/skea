@@ -62,12 +62,14 @@ object Priority {
     case Lowest => "最低"
     case _ => p
   }
+
+  /** 色で高さが分かる印（赤 → 橙 → 黄 → 青 → 白）. */
   def icon(p: String): String = p match {
-    case Highest => "⏫"
-    case High => "🔼"
-    case Low => "🔽"
-    case Lowest => "⏬"
-    case _ => "⏺"
+    case Highest => "🔴"
+    case High => "🟠"
+    case Low => "🔵"
+    case Lowest => "⚪"
+    case _ => "🟡"
   }
   def rank(p: String): Int = 4 - all.indexOf(p)
 

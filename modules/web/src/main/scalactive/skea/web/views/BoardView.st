@@ -110,9 +110,9 @@ def clear(s: State): Unit = applyCond(s, BoardCond())
 
 val dueOpts: List[Opt] = Opt.of(BoardCond.dues)
 
-// ---------------------------------------------------------------- スイムレーン（担当者・ラベルごとの横の区切り）
+// ---------------------------------------------------------------- スイムレーン（担当者・ラベル・エピックごとの横の区切り）
 
-/** レーン. key は "" （区切りなし）、"u:<ユーザー>"・"u:none"、"l:<ラベル>"・"l:none". */
+/** レーン. key は "" （区切りなし）、"u:<ユーザー>"・"u:none"、"l:<ラベル>"・"l:none"、"e:<エピック>"・"e:none". */
 final case class Lane(key: String, title: String, user: Option[UserBrief], color: Option[String])
 
 def lanes(s: State) = computed {
@@ -124,24 +124,33 @@ def lanes(s: State) = computed {
     case "label" =>
       Store.meta.v.toList.flatMap(_.labels).filter(l => ts.exists(_.labelIds.contains(l.id))).map(l => Lane(s"l:${l.id}", l.name, None, Some(l.color))) ++
         (if (ts.exists(_.labelIds.isEmpty)) List(Lane("l:none", "ラベルなし", None, None)) else Nil)
+    case "epic" =>
+      val es = epics(s)
+      ts.flatMap(t => es.get(t.id)).distinctBy(_.id).sortBy(_.key).map(e => Lane(s"e:${e.id}", s"⚡ ${e.key} ${e.title}", None, None)) ++
+        (if (ts.exists(t => !es.contains(t.id))) List(Lane("e:none", "エピックなし", None, None)) else Nil)
     case _ => List(Lane("", "", None, None))
   }
 }
 
-def inLane(ln: Lane, t: TaskDto): Boolean = ln.key match {
+/** タスクごとの属するエピック（自分か、一番近い祖先のエピック）. */
+def epics(s: State): Map[UUID, TaskRef] = s.board.v.map(_.epics).getOrElse(Map.empty)
+
+def inLane(s: State, ln: Lane, t: TaskDto): Boolean = ln.key match {
   case ""                       => true
+  case "e:none"                 => !epics(s).contains(t.id)
+  case k if k.startsWith("e:")  => epics(s).get(t.id).exists(_.id.toString == k.drop(2))
   case "u:none"                 => t.assignee.isEmpty
   case k if k.startsWith("u:")  => t.assignee.exists(_.id.toString == k.drop(2))
   case "l:none"                 => t.labelIds.isEmpty
   case k                        => t.labelIds.exists(_.toString == k.drop(2))
 }
 
-val laneOpts: List[Opt] = Opt.of(List("" -> "区切りなし", "assignee" -> "担当者ごとに区切る", "label" -> "ラベルごとに区切る"))
+val laneOpts: List[Opt] = Opt.of(List("" -> "区切りなし", "assignee" -> "担当者ごとに区切る", "label" -> "ラベルごとに区切る", "epic" -> "エピックごとに区切る"))
 def setLanes(s: State, v: String): Unit = { s.laneBy := v; s.folded := Set.empty; Prefs.set("board.lanes", v) }
 def fold(s: State, ln: Lane): Unit = s.folded := (if (s.folded.v(ln.key)) s.folded.v - ln.key else s.folded.v + ln.key)
 def isOpen(s: State, ln: Lane) = s.folded.mapC(!_.contains(ln.key))
 def foldIcon(s: State, ln: Lane) = s.folded.mapC(f => if (f.contains(ln.key)) "▸" else "▾")
-def laneCount(s: State, ln: Lane) = computed { s.board.v.toList.flatMap(_.tasks).count(t => visible(s, t) && inLane(ln, t)).toString }
+def laneCount(s: State, ln: Lane) = computed { s.board.v.toList.flatMap(_.tasks).count(t => visible(s, t) && inLane(s, ln, t)).toString }
 def laneMode(s: State) = s.laneBy.mapC(_.nonEmpty)
 def colsClass(s: State) = s.laneBy.mapC(l => if (l.isEmpty) "cols" else "cols laned")
 /** 見出しの行とカードの行で列の幅をそろえる（中身の長さで列が広がらないよう、全体の最小幅を列の数で決める）. */
@@ -150,7 +159,7 @@ def zone(st: StatusDto, ln: Lane): String = st.id.toString + "|" + ln.key
 
 /** 列（とレーン）のタスク（絞り込みを反映）. 絞り込みの値も監視するため computed にする. */
 def column(s: State, st: StatusDto, ln: Lane) = computed {
-  s.board.v.toList.flatMap(_.tasks).filter(t => t.statusId == st.id && visible(s, t) && inLane(ln, t))
+  s.board.v.toList.flatMap(_.tasks).filter(t => t.statusId == st.id && visible(s, t) && inLane(s, ln, t))
 }
 def rows(s: State, st: StatusDto, ln: Lane) = computed { Dnd.rows(zone(st, ln), column(s, st, ln).v) }
 def count(s: State, st: StatusDto) = computed { s.board.v.toList.flatMap(_.tasks).count(t => t.statusId == st.id && visible(s, t)).toString }

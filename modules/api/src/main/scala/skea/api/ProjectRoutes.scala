@@ -464,7 +464,7 @@ final class ProjectRoutes(projects: ProjectStore,
               param(req, "sprintId").flatMap(uuidOpt).flatMap(id => ss.find(_.id == id)).orElse(ss.find(_.state ==
                 "active"))
             active.fold(IO.pure(List.empty[TaskDto]))(sp => tasks.board(pid, sp.id, hide)).flatMap(ts =>
-              Ok(BoardDto(active, ts))
+              tasks.epicsOf(ts.map(_.id)).flatMap(es => Ok(BoardDto(active, ts, es)))
             )
           }
       }
