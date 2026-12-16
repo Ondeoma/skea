@@ -261,8 +261,36 @@ object RichText {
     case _ => children(n, b) // 知らないノードは中身だけ出す
   }
 
+  /**
+   * 地の文の URL（http・https だけ）. 空白・引用符・山括弧・日本語の句読点と括弧の手前で切り、
+   * 末尾の「.」「,」「)」など文の区切りらしいものは含めない（対応する「(」が URL の中にあれば残す）.
+   */
+  private val bareUrl = """https?://[^\s<>"'`、。，．「」『』（）【】［］｛｝〈〉《》]+""".r
+
+  private def trimUrl(u: String): String = {
+    val t = u.reverse.dropWhile(c => ".,;:!?*_~'\"]}".contains(c)).reverse
+    if t.endsWith(")") && t.count(_ == '(') < t.count(_ == ')') then trimUrl(t.dropRight(1)) else t
+  }
+
+  /** 平文の中の URL をリンクにして HTML に書く（中身はすべてエスケープする）. */
+  private def autolink(t: String, b: StringBuilder): Unit = {
+    var pos = 0
+    bareUrl.findAllMatchIn(t).foreach { m =>
+      val u = trimUrl(m.matched)
+      if u.length > "https://".length then {
+        b.append(Html.escape(t.substring(pos, m.start)))
+        b.append(
+          s"""<a href="${Html.escape(u)}" target="_blank" rel="noopener noreferrer nofollow">${Html.escape(u)}</a>"""
+        )
+        pos = m.start + u.length
+      }
+    }
+    b.append(Html.escape(t.substring(pos)))
+  }
+
   private def text(n: Json, b: StringBuilder): Unit = {
-    val t = Html.escape(n.hcursor.get[String]("text").getOrElse(""))
+    val raw = n.hcursor.get[String]("text").getOrElse("")
+    val t = Html.escape(raw)
     val marks = n.hcursor.downField("marks").focus.flatMap(_.asArray).map(_.toList).getOrElse(Nil)
     val (open, close) = marks.foldLeft((List.empty[String], List.empty[String])) { case ((o, c), m) =>
       tpe(m) match {
@@ -282,8 +310,79 @@ object RichText {
       }
     }
     open.foreach(b.append)
-    b.append(t)
+    // リンクでもコードでもない文の中の URL は、リンクにする
+    if marks.exists(m => Set("link", "code")(tpe(m))) then b.append(t) else autolink(raw, b)
     close.foreach(b.append)
+  }
+
+  // ------------------------------------------------------------------ Markdown
+
+  /** Markdown にする（MCP などで読むため. 見出し・リスト・ToDo・引用・コード・表・太字・斜体・リンクを残す）. */
+  def toMarkdown(doc: Json): String = mdBlocks(doc, "").replaceAll("\n{3,}", "\n\n").trim
+
+  private def mdInline(n: Json): String = tpe(n) match {
+    case "text" =>
+      val t = n.hcursor.get[String]("text").getOrElse("")
+      val marks = n.hcursor.downField("marks").focus.flatMap(_.asArray).map(_.toList).getOrElse(Nil)
+      marks.foldLeft(t) { (x, m) =>
+        tpe(m) match {
+          case "bold" => s"**$x**"
+          case "italic" => s"*$x*"
+          case "strike" => s"~~$x~~"
+          case "code" => s"`$x`"
+          case "link" =>
+            m.hcursor.downField("attrs").get[String]("href").toOption.flatMap(safeUrl).fold(x)(h => s"[$x]($h)")
+          case _ => x
+        }
+      }
+    case "hardBreak" => "  \n"
+    case "mention" => "@" + attr(n, "label").as[String].getOrElse("")
+    case "taskMention" => attr(n, "key").as[String].getOrElse("")
+    case "image" =>
+      val alt = attr(n, "alt").as[String].getOrElse("")
+      attr(n, "src").as[String].toOption.flatMap(safeUrl).fold(alt)(src => s"![$alt]($src)")
+    case _ => nodes(n.hcursor).map(mdInline).mkString
+  }
+
+  /** ブロックを Markdown にする. ind はリストの入れ子の字下げ. */
+  private def mdBlocks(n: Json, ind: String): String = {
+    def inner = nodes(n.hcursor).map(mdBlocks(_, ind)).mkString
+    def items(marker: Int => String) = nodes(n.hcursor).zipWithIndex.map { (it, i) =>
+      val m = marker(i)
+      val body = nodes(it.hcursor).map(c => mdBlocks(c, ind + " " * m.length)).mkString.trim
+      ind + m + body + "\n"
+    }.mkString + "\n"
+    tpe(n) match {
+      case "doc" => inner
+      case "paragraph" => mdInline(n) + "\n\n"
+      case "heading" =>
+        val lv = attr(n, "level").as[Int].toOption.filter(l => l >= 1 && l <= 6).getOrElse(2)
+        "#" * lv + " " + mdInline(n) + "\n\n"
+      case "bulletList" => items(_ => "- ")
+      case "orderedList" =>
+        val start = attr(n, "start").as[Int].getOrElse(1)
+        items(i => s"${start + i}. ")
+      case "taskList" =>
+        nodes(n.hcursor).map { it =>
+          val c = if attr(it, "checked").as[Boolean].getOrElse(false) then "x" else " "
+          ind + s"- [$c] " + nodes(it.hcursor).map(x => mdBlocks(x, ind + "      ")).mkString.trim + "\n"
+        }.mkString + "\n"
+      case "blockquote" => inner.trim.linesIterator.map(l => if l.isEmpty then ">" else "> " + l).mkString("\n") +
+          "\n\n"
+      case "codeBlock" =>
+        val lang = attr(n, "language").as[String].toOption.filter(_.matches("^[A-Za-z0-9_+-]{1,30}$")).getOrElse("")
+        s"```$lang\n${plainOf(n)}\n```\n\n"
+      case "horizontalRule" => "---\n\n"
+      case "table" =>
+        val rows = nodes(n.hcursor).map(r =>
+          nodes(r.hcursor).map(c => mdInline(c).replace("|", "\\|").replace("\n", " ").trim)
+        )
+        def line(cs: List[String]) = cs.mkString("| ", " | ", " |")
+        rows.headOption.fold("")(h =>
+          (line(h) :: line(h.map(_ => "---")) :: rows.tail.map(line)).mkString("\n") + "\n\n"
+        )
+      case _ => mdInline(n)
+    }
   }
 
   // ------------------------------------------------------------------ 平文・メンション

@@ -120,6 +120,36 @@ class CoreSpec extends munit.FunSuite {
     )
   }
 
+  test("RichText: 地の文の URL をリンクにする") {
+    def a(u: String) = s"""<a href="$u" target="_blank" rel="noopener noreferrer nofollow">$u</a>"""
+    def html(t: String) = RichText.toHtml(RichText.fromPlain(t))
+    val bb = "https://bitbucket.org/octava/scala-insatu-bu/src/main/A.scala#lines-95"
+    assertEquals(html(s"該当箇所は${bb}、修正してください。"), s"<p>該当箇所は${a(bb)}、修正してください。</p>")
+    // 全角の括弧・文末の句点・半角の点は含めない. URL の中の対になった括弧は残す
+    val gh = "https://github.com/Ondeoma/skea/blob/main/x.scala"
+    assertEquals(html(s"（${gh}）"), s"<p>（${a(gh)}）</p>")
+    assertEquals(html(s"see ${gh}."), s"<p>see ${a(gh)}.</p>")
+    val wiki = "https://en.wikipedia.org/wiki/Foo_(bar)"
+    assertEquals(html(s"(${wiki})"), s"<p>(${a(wiki)})</p>")
+    // http・https 以外はリンクにしない. 中身はエスケープする
+    assertEquals(html("javascript:alert(1) ftp://x"), "<p>javascript:alert(1) ftp://x</p>")
+    assertEquals(
+      html("https://a.example/?q=<script>"),
+      s"<p>${a("https://a.example/?q=")}&lt;script&gt;</p>"
+    )
+    // リンクの記法・コードの中はそのまま
+    assertEquals(
+      RichText.toHtml(RichText.fromMarkdown("[リンク](https://example.com) と `https://example.com/x`")),
+      """<p><a href="https://example.com" target="_blank" rel="noopener noreferrer nofollow">リンク</a> と <code>https://example.com/x</code></p>"""
+    )
+  }
+
+  test("RichText: Markdown に戻す（MCP の get_task）") {
+    val md =
+      "## 見出し\n\n本文 **太字** と `コード` と [リンク](https://example.com)\n\n> 引用\n\n- a\n- b\n\n1. x\n2. y\n\n- [x] 済み\n- [ ] まだ\n\n```scala\nval a = 1\n```"
+    assertEquals(RichText.toMarkdown(RichText.fromMarkdown(md)), md)
+  }
+
   test("RichText: Markdown 風の入力") {
     val doc = RichText.fromMarkdown("# 見出し\n\n- a\n- **b**\n\n本文 [リンク](https://example.com)")
     assertEquals(

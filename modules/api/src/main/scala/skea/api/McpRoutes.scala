@@ -228,7 +228,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
     },
     Tool(
       "get_task",
-      "タスクの詳細（説明・サブタスク・リンク・カスタムフィールド・コメント・作業時間）。",
+      "タスクの詳細（説明・サブタスク・リンク・カスタムフィールド・コメント・作業時間）。説明とコメントは Markdown。",
       schema(List("key"), "key" -> str("タスクID（SKEA-12）")),
       readOnly = true
     ) {
@@ -245,7 +245,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
                 (cs, ws) =>
                   Right(Json.obj(
                     "task" -> d.hcursor.downField("task").focus.getOrElse(Json.Null),
-                    "description" -> RichText.toPlain(
+                    "description" -> RichText.toMarkdown(
                       d.hcursor.downField("description").focus.filterNot(_.isNull).getOrElse(RichText.empty)
                     ).asJson,
                     "subtasks" -> d.hcursor.downField("subtasks").focus.getOrElse(Json.Null),
@@ -258,7 +258,8 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
                         "id" -> c.hcursor.get[String]("id").getOrElse("").asJson,
                         "author" -> c.hcursor.downField("author").get[String]("name").getOrElse("").asJson,
                         "at" -> c.hcursor.get[String]("createdAt").getOrElse("").asJson,
-                        "text" -> RichText.toPlain(c.hcursor.downField("body").focus.getOrElse(RichText.empty)).asJson
+                        "text" ->
+                          RichText.toMarkdown(c.hcursor.downField("body").focus.getOrElse(RichText.empty)).asJson
                       )
                     ).asJson,
                     "worklogs" -> ws.getOrElse(Json.arr()),
