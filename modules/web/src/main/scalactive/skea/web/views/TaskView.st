@@ -19,6 +19,7 @@ case class Ident(id: UUID, key: String, projectId: UUID, canEdit: Boolean, isAdm
 
 case class State(detail: RV[Option[TaskDetailDto]] = RV(None),
                  audience: RV[List[UserBrief]] = RV(Nil),
+                 requesters: RV[List[UserBrief]] = RV(Nil),
                  error: RV[String] = RV(""),
                  editTitle: RV[Boolean] = RV(false),
                  title: RV[String] = RV(""),
@@ -52,10 +53,19 @@ def load(s: State, props: Props): Unit =
     case Failure(e) => s.error := e.getMessage
   }
 
+/**
+ * 選択欄の候補に、今の値の人を足す（候補にいない人〈取り込みで作ったログインできない人・外れたメンバーなど〉でも、
+ * 名前を出す. いないと空に見える）.
+ */
+def withCurrent(us: List[UserBrief], cur: Option[UserBrief]): List[UserBrief] =
+  us.distinctBy(_.id) ++ cur.filterNot(c => us.exists(_.id == c.id)).toList
+
 def mounted(s: State, props: Props): Unit = {
   load(s, props)
   Store.openProject(props.taskKey.takeWhile(_ != '-').toUpperCase).foreach { m =>
     Store.audience(m.project.id).foreach(s.audience := _)
+    // ヘルプデスクの"ユーザ"も報告者にできる（問い合わせの報告者）
+    if (m.project.helpdesk) Api.requesters(m.project.id).foreach(s.requesters := _)
   }
   Api.task(props.taskKey).foreach(d => Api.manualRules(d.task.id).foreach(s.rules := _))
   watch(Store.tick, false)((_, _) => if (s.editDesc.v || s.editTitle.v) s.stale := true else load(s, props))
@@ -390,11 +400,11 @@ def ciLabel(st: String): String = st match {
             </div>
           </div>
           <div class="field"><span>担当者</span>
-            <Combo :options="Opts.users(s.audience.v)" :value='d.task.assignee.map(_.id.toString).getOrElse("")' clearLabel="未割り当て"
+            <Combo :options="Opts.users(withCurrent(s.audience.v, d.task.assignee))" :value='d.task.assignee.map(_.id.toString).getOrElse("")' clearLabel="未割り当て"
               :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "assigneeId" -> opt(v))' />
           </div>
           <div class="field"><span>報告者</span>
-            <Combo :options="Opts.users(s.audience.v)" :value='d.task.reporter.map(_.id.toString).getOrElse("")' clearLabel="なし"
+            <Combo :options="Opts.users(withCurrent(s.audience.v ++ s.requesters.v, d.task.reporter))" :value='d.task.reporter.map(_.id.toString).getOrElse("")' clearLabel="なし"
               :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "reporterId" -> opt(v))' />
           </div>
           <div v-if="Store.fixedSprint.mapC(!_)" class="field"><span>スプリント</span>
