@@ -24,6 +24,11 @@ trait TaskImportStore extends TxStore {
     if items.isEmpty then IO.unit
     else tx(items.traverse_((task, sprint) => sql"update task set sprint_id = $sprint where id = $task".update.run))
 
+  /** 問い合わせの印を付け直す（取り込み直しで inquiry を書いたとき）。 */
+  def setInquiry(items: List[(UUID, Boolean)]): IO[Unit] =
+    if items.isEmpty then IO.unit
+    else tx(Update[(Boolean, UUID)]("update task set inquiry = ? where id = ?").updateMany(items.map(_.swap))).void
+
   /** 取り込んだタスクに、元の課題キーを残す。 */
   def setImportRefs(refs: List[(UUID, String)]): IO[Unit] =
     if refs.isEmpty then IO.unit

@@ -228,13 +228,14 @@ final class ImportService(projects: ProjectStore,
       tasks.importRefs(projectId),
       newPeople(req),
       projects.fields(projectId),
-      help.groups(projectId)
-    ).tupled.flatMap { (sts, sprints, aud, rq, imported, made, fieldDefs, groups) =>
+      help.groups(projectId),
+      help.project(projectId).map(_.exists(_.helpdesk))
+    ).tupled.flatMap { (sts, sprints, aud, rq, imported, made, fieldDefs, groups, helpdesk) =>
       users.namesAndEmails((aud ++ rq).map(_.id)).map(all =>
-        (sts, sprints, aud.map(_.id).toSet, rq.map(_.id).toSet, all, imported, made, fieldDefs, groups)
+        (sts, sprints, aud.map(_.id).toSet, rq.map(_.id).toSet, all, imported, made, fieldDefs, groups, helpdesk)
       )
     }.flatMap {
-      (sts, sprints, agents, requesterIds, all, imported, made, fieldDefs, groups) =>
+      (sts, sprints, agents, requesterIds, all, imported, made, fieldDefs, groups, helpdesk) =>
         // members は報告者・コメントの作成者にできる人（ヘルプデスクの"ユーザ"を含む）. 担当者は agents（閲覧以上）だけ
         val members = all.map(_._1).toSet
         val warnings = List.newBuilder[String]
@@ -487,7 +488,9 @@ final class ImportService(projects: ProjectStore,
                     taskType = r.taskType.flatMap(TaskType.parse)
                   ),
                   notify = false,
-                  imported = placeholders
+                  imported = placeholders,
+                  // 問い合わせの印: 書いてあればそのとおり. なければ、ヘルプデスクで報告者がエージェントでない（"ユーザ"・取り込みで作った人）とき
+                  inquiry = helpdesk && r.inquiry.getOrElse(rp.exists(id => !agents(id)))
                 )
                 // 共有先（通知は出さない. 見えるようになった人はウォッチャーにする）
                 _ <- res.toOption.filter(_ => gs.nonEmpty || us.nonEmpty).traverse_(t =>
@@ -508,6 +511,8 @@ final class ImportService(projects: ProjectStore,
             val targets = done ++ appends
             for {
               _ <- tasks.setImportRefs(refs)
+              // 取り込み直しで inquiry を書いた行は、問い合わせの印を付け直す（ヘルプデスクのときだけ）
+              _ <- tasks.setInquiry(appends.flatMap((_, r, id) => r.inquiry.map(i => id -> (helpdesk && i))))
               planned <-
                 plan(done.map((row, r, id) => (row, r, Some(id))) ++ appends.map((row, r, id) => (row, r, Some(id))))
               (cs, skippedComments) = planned

@@ -3,6 +3,7 @@ package skea.api
 import io.circe.Json
 import io.circe.syntax.*
 import cats.effect.IO
+import cats.syntax.all.*
 import org.http4s.*
 import org.http4s.headers.{Authorization, `Content-Type`}
 import skea.shared.*
@@ -87,6 +88,8 @@ class ImportMigrationSpec extends ApiDbSuite {
       _ = assertEquals((r.created, r.comments, r.internalComments), (1, 2, 1))
       k = r.keys("KHT-1")
       det <- env.get(at, s"/api/tasks/$k").map(_._2.as[TaskDetailDto].toOption.get)
+      // 報告者が"ユーザ"なので、問い合わせの印が付く
+      _ = assert(det.task.inquiry, "問い合わせの印")
       _ = assertEquals(det.fields.get(fid("顧客名")), Some(Json.fromString("株式会社サンプル")))
       _ = assertEquals(det.fields.get(fid("ドメイン")), Some(Json.fromString("a.example")))
       _ = assert(det.fields.get(fid("発生時刻")).flatMap(_.asString).exists(_.startsWith("2026-11-15T09:30")), det.fields)
@@ -118,6 +121,27 @@ class ImportMigrationSpec extends ApiDbSuite {
         .map(result)
       _ = assertEquals((r3.created, r3.appended, r3.comments, r3.attachments, r3.skipped), (0, 2, 1, 0, 4))
       _ <- comments(at, k).map(c => assertEquals(c.size, 4))
+      // エージェントが報告者なら印は付かない. inquiry を書けばそのとおりにし、取り込み直しでも付け直せる
+      own <- env.post(
+        at,
+        s"/api/projects/$pid/import",
+        ImportReq(
+          List(
+            ImportRow("社内作業", ref = Some("KHT-2"), reporter = Some(me)),
+            ImportRow("電話", ref = Some("KHT-3"), inquiry = Some(true))
+          ),
+          dryRun = false
+        ).asJson
+      ).map(result)
+      inq = (key: String) =>
+        env.get(at, s"/api/tasks/${own.keys(key)}").map(_._2.as[TaskDetailDto].toOption.get.task.inquiry)
+      _ <- (inq("KHT-2"), inq("KHT-3")).tupled.map(x => assertEquals(x, (false, true)))
+      _ <- env.post(
+        at,
+        s"/api/projects/$pid/import",
+        ImportReq(List(ImportRow("", ref = Some("KHT-2"), inquiry = Some(true))), dryRun = false).asJson
+      )
+      _ <- inq("KHT-2").map(x => assert(x, "取り込み直しで印を付け直す"))
     } yield ()
   }
 

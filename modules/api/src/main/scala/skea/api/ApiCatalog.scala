@@ -149,7 +149,7 @@ object ApiCatalog {
         "startDate?, dueDate?, sprint?, priority?, taskType?, created?, updated?, resolved?, links?, " +
         "comments?: [\"日時;作成者;本文\" | {body, at?, author?, internal?}], " +
         "attachments?: [\"日時;作成者;名前;URL\" | {url, name?, at?, author?, internal?}], " +
-        "fields?: {名前かID: 値}, shareGroups?: [名前・親 › 子・ID], shareUsers?: [名前・メール・ID]}], dryRun, " +
+        "fields?: {名前かID: 値}, shareGroups?: [名前・親 › 子・ID], shareUsers?: [名前・メール・ID], inquiry?}], dryRun, " +
         "keyField?, jira?: {site, email?, token}, people?, newPeople?, jiraMarkup?}" +
         "（取り込んだ課題と同じ元のキーの行は、まだないコメント・添付だけを足す. 1 回にコメント 5000・添付 300 まで）"
     ),

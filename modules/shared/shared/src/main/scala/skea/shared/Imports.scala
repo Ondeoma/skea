@@ -12,7 +12,9 @@ import io.circe.derivation.{Configuration, ConfiguredDecoder}
  * attachments は添付ファイル（「日時;作成者;名前;URL」の文字列か、{url, name, at, author, internal}）.
  * fields はカスタムフィールド（名前か ID → 値. 選択肢は選択肢の文字、チェックボックスは配列か「, 」区切り、日時は Jira の日時の書式も読む）.
  * shareGroups・shareUsers はヘルプデスクの共有先（グループの名前・「親 › 子」・ID と、"ユーザ"の名前・メール・ID. 通知は出さない）.
- * すでに取り込んだ課題（同じ元の課題キー）の行は、タスクを作り直さず、まだないコメントと添付ファイルだけを足す.
+ * inquiry はヘルプデスクの問い合わせの印（省けば、ヘルプデスクのプロジェクトで報告者がエージェントでないとき問い合わせにする）.
+ * すでに取り込んだ課題（同じ元の課題キー）の行は、タスクを作り直さず、まだないコメントと添付ファイルだけを足す
+ * （inquiry を書いたときは、問い合わせの印も直す）.
  */
 final case class ImportRow(title: String,
                            ref: Option[String] = None,
@@ -36,7 +38,8 @@ final case class ImportRow(title: String,
                            attachments: List[ImportAttachment] = Nil,
                            fields: Map[String, Json] = Map.empty,
                            shareGroups: List[String] = Nil,
-                           shareUsers: List[String] = Nil) derives Encoder.AsObject
+                           shareUsers: List[String] = Nil,
+                           inquiry: Option[Boolean] = None) derives Encoder.AsObject
 object ImportRow {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportRow] = ConfiguredDecoder.derived[ImportRow]
