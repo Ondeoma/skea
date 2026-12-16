@@ -8,8 +8,12 @@ import skea.web.parts.*
 import java.util.UUID
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
-// バックログ: スプリントごとのタスクと、スプリントに入っていないタスク（ドラッグでスプリント間・順序を移動）
+// バックログ: スプリントごとのタスクと、スプリントに入っていないタスク（ドラッグでスプリント間・順序を移動）.
+// 行のチェックボックスで選び（Shift で範囲）、選んだものをまとめてドラッグ・移動できる. スプリントは折りたためる
 case class State(data: RV[Option[BacklogDto]] = RV(None),
+                 selected: RV[Set[UUID]] = RV(Set.empty),
+                 anchor: RV[Option[UUID]] = RV(None),
+                 folded: RV[Set[String]] = RV(Set.empty),
                  editing: RV[Option[Option[SprintDto]]] = RV(None),
                  name: RV[String] = RV(""),
                  goal: RV[String] = RV(""),
@@ -26,6 +30,7 @@ def load(s: State): Unit = pid.foreach(p => Api.backlog(p).foreach(b => s.data :
 
 def mounted(s: State): Unit = {
   pageTitle("バックログ")
+  s.folded := pid.map(p => Prefs.get(s"backlog.folded.$p", "").split(",").filter(_.nonEmpty).toSet).getOrElse(Set.empty)
   load(s)
   watch(Store.tick, false)((_, _) => load(s))
 }
@@ -44,6 +49,9 @@ def summary(s: State, sprint: Option[UUID]) = computed {
 }
 val originOpts: List[Opt] = Opt.of(BoardCond.origins)
 def sprints(s: State) = s.data.mapC(_.map(_.sprints).getOrElse(Nil))
+/** 区分の並び（スプリント → バックログ. None がバックログ）. */
+def zones(s: State) = s.data.mapC(d => d.toList.flatMap(_.sprints).map(Some(_)) :+ None)
+def zoneId(z: Option[SprintDto]): Option[UUID] = z.map(_.id)
 def hasActive(s: State) = s.data.mapC(_.exists(_.sprints.exists(_.state == "active")))
 
 // ---------------------------------------------------------------- ドラッグ＆ドロップ
@@ -55,10 +63,101 @@ def rows(s: State, sprint: Option[UUID]) = computed { Dnd.rows(zone(sprint), tas
 def drop(s: State, sprint: Option[UUID], e: dom.Event): Unit = {
   val all = s.data.v.toList.flatMap(_.tasks).filter(_.sprintId == sprint)
   Dnd.drop(zone(sprint), tasksOf(s, sprint).v, e).foreach { (id, after0, before) =>
-    val after = after0.orElse(before.flatMap(b => all.takeWhile(_.id != b).filterNot(_.id == id).lastOption.map(_.id)))
-    Flip.animate(s.data.v.foreach(b => s.data := Some(b.copy(tasks = Dnd.reinsert(b.tasks, id, after, before)(_.copy(sprintId = sprint))))))
-    Api.moveTask(id, MoveTaskReq(None, sprint, Option.when(sprint.isEmpty)(true), after, before)).failed.foreach { err => Toasts.error(err); load(s) }
+    // 選んだ行をつかんだら、選んだものをまとめて動かす
+    if (s.selected.v.contains(id) && s.selected.v.size > 1) moveAll(s, sprint, picked(s), before)
+    else {
+      val after = after0.orElse(before.flatMap(b => all.takeWhile(_.id != b).filterNot(_.id == id).lastOption.map(_.id)))
+      Flip.animate(s.data.v.foreach(b => s.data := Some(b.copy(tasks = Dnd.reinsert(b.tasks, id, after, before)(_.copy(sprintId = sprint))))))
+      Api.moveTask(id, MoveTaskReq(None, sprint, Option.when(sprint.isEmpty)(true), after, before)).failed.foreach { err => Toasts.error(err); load(s) }
+    }
   }
+}
+
+/** 選んだタスクを、画面の並び（スプリント → バックログ、区分の中は順に）で. */
+def picked(s: State): List[UUID] = {
+  val sel = s.selected.v
+  val order = s.data.v.toList.flatMap(d => d.sprints.map(sp => Some(sp.id)) :+ None)
+  order.flatMap(z => s.data.v.toList.flatMap(_.tasks).filter(t => t.sprintId == z && sel(t.id)).map(_.id))
+}
+
+/**
+ * まとめて動かす: moving を順に、before の前（None なら末尾）へ入れる（サーバーへも順に送る. 間に動かすタスク同士は並びを保つ）.
+ * 動かしたら選択を外す.
+ */
+def moveAll(s: State, sprint: Option[UUID], moving: List[UUID], before0: Option[UUID]): Unit = {
+  val mv = moving.toSet
+  val zone = s.data.v.toList.flatMap(_.tasks).filter(_.sprintId == sprint)
+  // 落とした位置の後ろが動かすタスクなら、その先の動かさないタスクの前に入れる
+  val before = before0.flatMap(b => zone.dropWhile(_.id != b).find(t => !mv(t.id)).map(_.id))
+  val rest = zone.filterNot(t => mv(t.id))
+  val after0 = before.fold(rest.lastOption.map(_.id))(b => rest.takeWhile(_.id != b).lastOption.map(_.id))
+  val steps = moving.foldLeft((after0, List.empty[(UUID, Option[UUID])])) { case ((after, acc), id) => (Some(id), acc :+ (id -> after)) }._2
+  Flip.animate(s.data.v.foreach(b => s.data := Some(b.copy(tasks = steps.foldLeft(b.tasks) { case (ts, (id, after)) =>
+    Dnd.reinsert(ts, id, after, before)(_.copy(sprintId = sprint))
+  }))))
+  s.selected := Set.empty
+  s.anchor := None
+  // 順に送る（前のタスクの位置を基準にするため）
+  val done = steps.foldLeft(scala.concurrent.Future.successful(()): scala.concurrent.Future[Unit]) { case (f, (id, after)) =>
+    f.flatMap(_ => Api.moveTask(id, MoveTaskReq(None, sprint, Option.when(sprint.isEmpty)(true), after, before)).map(_ => ()))
+  }
+  done.failed.foreach { err => Toasts.error(err); load(s) }
+  done.foreach(_ => if (moving.size > 1) Toasts.show(s"${moving.size} 件を移動しました"))
+}
+
+/** 選んだタスクを、区分（スプリント・バックログ）の末尾へまとめて動かす（移動先の選択から）. */
+def moveTo(s: State, v: String): Unit = if (v.nonEmpty) {
+  val sprint = if (v == "backlog") None else Some(UUID.fromString(v))
+  val moving = picked(s)
+  if (moving.nonEmpty) moveAll(s, sprint, moving, None)
+}
+def destOpts(s: State) = s.data.mapC(d => Opt.of(d.toList.flatMap(_.sprints).map(sp => sp.id.toString -> sp.name) :+ ("backlog" -> "バックログ")))
+
+// ---------------------------------------------------------------- 選択
+
+def isSel(s: State, t: TaskDto) = s.selected.mapC(_.contains(t.id))
+def selCount(s: State) = s.selected.mapC(_.size)
+def hasSel(s: State) = s.selected.mapC(_.nonEmpty)
+
+/** チェックボックス: 切り替える. Shift を押していれば、前に選んだ行からここまで（同じ区分の表示中の行）を同じ状態にする. */
+def pick(s: State, sprint: Option[UUID], t: TaskDto, e: dom.Event): Unit = {
+  val on = !s.selected.v.contains(t.id)
+  val list = tasksOf(s, sprint).v.map(_.id)
+  val range = s.anchor.v.filter(_ => e.asInstanceOf[dom.MouseEvent].shiftKey).map(a => (list.indexOf(a), list.indexOf(t.id))) match {
+    case Some((i, j)) if i >= 0 && j >= 0 => list.slice(math.min(i, j), math.max(i, j) + 1)
+    case _ => List(t.id)
+  }
+  s.selected := (if (on) s.selected.v ++ range else s.selected.v -- range)
+  s.anchor := Some(t.id)
+}
+
+/** 区分の表示中の行をすべて選ぶ・外す. */
+def pickAll(s: State, sprint: Option[UUID]): Unit = {
+  val ids = tasksOf(s, sprint).v.map(_.id).toSet
+  s.selected := (if (ids.nonEmpty && ids.subsetOf(s.selected.v)) s.selected.v -- ids else s.selected.v ++ ids)
+}
+def allPicked(s: State, sprint: Option[UUID]) = computed {
+  val ids = tasksOf(s, sprint).v.map(_.id)
+  ids.nonEmpty && ids.forall(s.selected.v.contains)
+}
+def clearSel(s: State): Unit = { s.selected := Set.empty; s.anchor := None }
+
+/** ドラッグ中の、いっしょに動く行（選んだ行）を薄くする. */
+def rowCls(s: State, r: DndRow) = computed {
+  val base = Dnd.cls(r).v
+  r.task.filter(t => Dnd.drag.v.exists(d => d.id != t.id && s.selected.v.contains(d.id)) && s.selected.v.contains(t.id))
+    .fold(base)(_ => base + " riding")
+}
+
+// ---------------------------------------------------------------- 折りたたみ
+
+def zoneKey(sprint: Option[UUID]): String = zone(sprint)
+def isOpen(s: State, sprint: Option[UUID]) = s.folded.mapC(!_.contains(zoneKey(sprint)))
+def foldIcon(s: State, sprint: Option[UUID]) = s.folded.mapC(f => if (f.contains(zoneKey(sprint))) "▸" else "▾")
+def fold(s: State, sprint: Option[UUID]): Unit = {
+  val k = zoneKey(sprint)
+  s.folded := (if (s.folded.v(k)) s.folded.v - k else s.folded.v + k)
+  pid.foreach(p => Prefs.set(s"backlog.folded.$p", s.folded.v.mkString(",")))
 }
 
 def open(r: DndRow): Unit = if (!Dnd.recentlyDropped) r.task.foreach(t => Router.go("/tasks/" + t.key))
@@ -114,38 +213,48 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
       <span class="grow"></span>
       <button v-if="Store.canEdit" @click="edit(s, None)">＋ スプリントを作成</button>
     </div>
-    <section v-for="sp in sprints(s)" :key="sp.id" :class="zoneClass(Some(sp.id))" @dragover="Dnd.over(zone(Some(sp.id)), event)" @drop="drop(s, Some(sp.id), event)">
-      <header class="row">
-        <b>{{ sp.name }}</b>
-        <span :class='if (sp.state == "active") "badge cat-in_progress" else "badge"'>{{ stateLabel(sp) }}</span>
-        <span class="muted small">{{ dates(sp) }}</span>
-        <span class="muted small">{{ summary(s, Some(sp.id)) }}</span>
-        <span class="grow"></span>
-        <button v-if='Store.canEdit.v && sp.state == "planned"' class="small" :disabled="hasActive(s)" @click="start(s, sp)">開始</button>
-        <button v-if="Store.canEdit" class="ghost small" @click="edit(s, Some(sp))">編集</button>
-        <button v-if='Store.canEdit.v && sp.state != "active"' class="ghost small" @click="remove(s, sp)">削除</button>
+    <div v-if="hasSel(s)" class="row selbar">
+      <b>{{ selCount(s) }} 件を選択中</b>
+      <span class="muted small">チェックした行をドラッグするとまとめて動きます</span>
+      <span class="grow"></span>
+      <Combo :options="destOpts(s).v" value="" placeholder="移動先を選ぶ…" :small="true" :onChange="v => moveTo(s, v)" />
+      <button class="ghost small" @click="clearSel(s)">選択を外す</button>
+    </div>
+    <section v-for="z in zones(s)" :key="zone(zoneId(z))" :class="zoneClass(zoneId(z))" @dragover="Dnd.over(zone(zoneId(z)), event)" @drop="drop(s, zoneId(z), event)">
+      <header class="row zhead">
+        <button class="ghost small fold" :title='"折りたたむ・開く"' @click="fold(s, zoneId(z))">{{ foldIcon(s, zoneId(z)) }}</button>
+        <input v-if="Store.canEdit" type="checkbox" class="sel" title="この区分の行をすべて選ぶ" :checked="allPicked(s, zoneId(z)).v" @click.stop="pickAll(s, zoneId(z))">
+        <template v-if="z.isDefined">
+          <b class="zname" @click="fold(s, zoneId(z))">{{ z.get.name }}</b>
+          <span :class='if (z.get.state == "active") "badge cat-in_progress" else "badge"'>{{ stateLabel(z.get) }}</span>
+          <span class="muted small">{{ dates(z.get) }}</span>
+          <span class="muted small">{{ summary(s, zoneId(z)) }}</span>
+          <span class="grow"></span>
+          <button v-if='Store.canEdit.v && z.get.state == "planned"' class="small" :disabled="hasActive(s)" @click="start(s, z.get)">開始</button>
+          <button v-if="Store.canEdit" class="ghost small" @click="edit(s, z)">編集</button>
+          <button v-if='Store.canEdit.v && z.get.state != "active"' class="ghost small" @click="remove(s, z.get)">削除</button>
+        </template>
+        <template v-else>
+          <b class="zname" @click="fold(s, None)">バックログ</b>
+          <span class="muted small">{{ summary(s, None) }}</span>
+          <span class="grow"></span>
+          <button v-if="Store.canEdit" class="small" @click="create()">＋ タスク</button>
+        </template>
       </header>
-      <div v-if="sp.goal.nonEmpty" class="muted small goal">🎯 {{ sp.goal }}</div>
-      <div class="rows">
-        <div v-for="r in rows(s, Some(sp.id))" :key="r.key" :class="Dnd.cls(r)" :data-task="r.id" :style="Dnd.gapStyle(r)"
-          :draggable='if (r.task.isDefined) "true" else "false"' @dragstart="r.task.foreach(t => Dnd.start(t, zone(Some(sp.id)), tasksOf(s, Some(sp.id)).v, event))"
-          @dragend="Dnd.end()" @click="open(r)">
-          <TaskRow v-if="r.task.isDefined" :task="r.task.get" />
+      <template v-if="isOpen(s, zoneId(z))">
+        <div v-if="z.exists(_.goal.nonEmpty)" class="muted small goal">🎯 {{ z.map(_.goal).getOrElse("") }}</div>
+        <div class="rows">
+          <div v-for="r in rows(s, zoneId(z))" :key="r.key" :class="rowCls(s, r)" :data-task="r.id" :style="Dnd.gapStyle(r)"
+            :draggable='if (r.task.isDefined) "true" else "false"' @dragstart="r.task.foreach(t => Dnd.start(t, zone(zoneId(z)), tasksOf(s, zoneId(z)).v, event))"
+            @dragend="Dnd.end()" @click="open(r)">
+            <div v-if="r.task.isDefined" class="brow">
+              <input v-if="Store.canEdit" type="checkbox" class="sel" :checked="isSel(s, r.task.get).v" @click.stop="pick(s, zoneId(z), r.task.get, event)">
+              <TaskRow :task="r.task.get" />
+            </div>
+          </div>
+          <div v-if="tasksOf(s, zoneId(z)).mapC(_.isEmpty)" class="muted small hint">{{ if (z.isDefined) "タスクをここへドラッグして計画します" else "バックログは空です" }}</div>
         </div>
-        <div v-if="tasksOf(s, Some(sp.id)).mapC(_.isEmpty)" class="muted small hint">タスクをここへドラッグして計画します</div>
-      </div>
-    </section>
-    <section :class="zoneClass(None)" @dragover="Dnd.over(zone(None), event)" @drop="drop(s, None, event)">
-      <header class="row"><b>バックログ</b><span class="muted small">{{ summary(s, None) }}</span><span class="grow"></span>
-        <button v-if="Store.canEdit" class="small" @click="create()">＋ タスク</button></header>
-      <div class="rows">
-        <div v-for="r in rows(s, None)" :key="r.key" :class="Dnd.cls(r)" :data-task="r.id" :style="Dnd.gapStyle(r)"
-          :draggable='if (r.task.isDefined) "true" else "false"' @dragstart="r.task.foreach(t => Dnd.start(t, zone(None), tasksOf(s, None).v, event))"
-          @dragend="Dnd.end()" @click="open(r)">
-          <TaskRow v-if="r.task.isDefined" :task="r.task.get" />
-        </div>
-        <div v-if="tasksOf(s, None).mapC(_.isEmpty)" class="muted small hint">バックログは空です</div>
-      </div>
+      </template>
     </section>
     <Modal v-if="s.editing.mapC(_.isDefined)" :onClose="_ => s.editing := None">
       <form @submit.prevent="save(s)">
@@ -170,4 +279,13 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
 .goal { margin: -.2rem 0 .4rem; }
 .rows { display: flex; flex-direction: column; gap: 2px; }
 .hint { padding: .6rem; text-align: center; }
+.zhead { align-items: center; }
+.zname { cursor: pointer; }
+.fold { width: 1.6rem; padding: 0; }
+.brow { display: flex; align-items: center; gap: .4rem; }
+.brow > :last-child { flex: 1; min-width: 0; }
+.sel { flex: none; width: 1rem; height: 1rem; cursor: pointer; }
+.riding { opacity: .35; }
+.selbar { position: sticky; top: 0; z-index: 5; background: var(--card); border: 1px solid var(--accent); border-radius: 8px;
+  padding: .4rem .7rem; margin-bottom: .8rem; align-items: center; gap: .6rem; }
 </style>
