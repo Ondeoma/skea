@@ -131,7 +131,8 @@ final case class HelpTaskDto(id: UUID,
                              assignee: Option[UserBrief],
                              createdAt: Timestamp,
                              updatedAt: Timestamp,
-                             mine: Boolean) derives Encoder.AsObject, Decoder
+                             mine: Boolean,
+                             statusPosition: Int = 0) derives Encoder.AsObject, Decoder
 final case class HelpTaskDetailDto(task: HelpTaskDto,
                                    projectKey: String,
                                    projectName: String,
@@ -165,6 +166,7 @@ object HelpSearch {
     "reporter:名前" -> "問い合わせた人",
     "created>-7d / updated<2026-12-01" -> "作成日・更新日・完了日（resolved）。today・-7d・-2w・-1m も使える",
     "comment:語 / commented:me" -> "返信の本文・返信した人",
+    "field:項目=値" -> "フォームの項目の値（文字は一部、選択肢は一致）",
     "has:attachment / has:comments" -> "添付・返信がある",
     "key:HELP-12" -> "番号",
     "-語 / -status:完了" -> "先頭の - で除外",

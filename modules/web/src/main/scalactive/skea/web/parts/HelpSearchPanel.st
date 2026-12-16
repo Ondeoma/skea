@@ -31,7 +31,10 @@ case class State(q: RV[String] = RV("is:open"),
                  attachment: RV[Boolean] = RV(false),
                  replies: RV[Boolean] = RV(false),
                  watching: RV[Boolean] = RV(false),
-                 order: RV[String] = RV("-updated"))
+                 order: RV[String] = RV("-updated"),
+                 // フォームの項目（窓口のフォームに出すカスタムフィールド）と、その条件の値
+                 form: RV[List[CustomFieldDto]] = RV(Nil),
+                 fieldVals: RV[Map[String, String]] = RV(Map.empty))
 
 val PageSize = 50
 
@@ -40,6 +43,7 @@ def initState() = State(q = RV(Router.queryParam("q").v.getOrElse("is:open")))
 def mounted(s: State, props: Props): Unit = {
   run(s, props)
   Api.get[List[StatusDto]](s"/api/help/projects/${props.projectId}/statuses").foreach(s.statuses := _)
+  Api.get[List[CustomFieldDto]](s"/api/help/projects/${props.projectId}/form").foreach(s.form := _)
   // 自分への通知が届いたら（返信・ステータスの変更など）結果を取り直す
   watch(Store.helpTick, false)((_, _) => run(s, props))
 }
@@ -64,7 +68,11 @@ def run(s: State, props: Props, more: Boolean = false): Unit = {
 def preset(s: State, props: Props, q: String): Unit = { s.q := q; run(s, props) }
 
 def cond(s: State): HelpCond = HelpCond(s.words.v, s.scope.v, s.cats.v, s.sts.v, s.assignee.v, s.reporter.v, s.createdFrom.v, s.createdTo.v,
-  s.updatedFrom.v, s.updatedTo.v, s.attachment.v, s.replies.v, s.watching.v, s.order.v)
+  s.updatedFrom.v, s.updatedTo.v, s.attachment.v, s.replies.v, s.watching.v, s.order.v,
+  s.form.v.map(f => f.name -> s.fieldVals.v.getOrElse(f.name, "")))
+
+def fieldVal(s: State, f: CustomFieldDto) = s.fieldVals.mapC(_.getOrElse(f.name, ""))
+def setFieldVal(s: State, f: CustomFieldDto, v: String): Unit = s.fieldVals := s.fieldVals.v.updated(f.name, v)
 
 /** 詳細条件を検索欄の構文にして検索する. */
 def apply(s: State, props: Props): Unit = { s.q := HelpQuery.build(cond(s)); run(s, props) }
@@ -72,6 +80,7 @@ def apply(s: State, props: Props): Unit = { s.q := HelpQuery.build(cond(s)); run
 def clear(s: State, props: Props): Unit = {
   List(s.words, s.scope, s.assignee, s.reporter, s.createdFrom, s.createdTo, s.updatedFrom, s.updatedTo).foreach(_ := "")
   s.cats := Nil; s.sts := Nil; s.attachment := false; s.replies := false; s.watching := false; s.order := "-updated"
+  s.fieldVals := Map.empty
   preset(s, props, "is:open")
 }
 
@@ -128,6 +137,12 @@ def hasMore(s: State) = computed { !s.loading.v && s.hits.v.count(!_.fuzzy) < s.
             <label><input type="checkbox" :checked="s.replies.v" @change="s.replies := Dom.checked(event)"> 返信がある</label>
             <label><input type="checkbox" :checked="s.watching.v" @change="s.watching := Dom.checked(event)"> 通知を受け取っている</label>
           </div></div>
+        <label v-for="f in s.form" :key="f.id" class="field"><span>{{ f.name }}</span>
+          <select v-if="f.options.nonEmpty" :value="fieldVal(s, f)" @change="setFieldVal(s, f, Dom.value(event))">
+            <option value="">指定なし</option>
+            <option v-for="o in f.options" :key="o" :value="o">{{ o }}</option>
+          </select>
+          <input v-else type="text" :value="fieldVal(s, f)" placeholder="含む文字" @input="setFieldVal(s, f, Dom.value(event))"></label>
         <label class="field"><span>並び順</span>
           <select v-model="s.order">
             <option v-for="o in HelpQuery.orders" :key="o._1" :value="o._1">{{ o._2 }}</option>

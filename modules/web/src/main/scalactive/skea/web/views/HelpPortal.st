@@ -29,7 +29,9 @@ case class State(portal: RV[Option[HelpPortalDto]] = RV(None),
                  // フォームの項目の値. 画面の描き直しのきっかけにしない（入力のたびに入力欄が作り直されてフォーカスが外れるため）.
                  // 値は入力欄（FieldInput）自身が持っていて、ここは送信に使うだけ
                  values: scala.collection.mutable.Map[String, io.circe.Json] = scala.collection.mutable.Map.empty,
-                 error: RV[String] = RV(""))
+                 error: RV[String] = RV(""),
+                 // 問い合わせの見せ方（一覧・カンバン. この端末に覚える）
+                 view: RV[String] = RV(Prefs.get("help.view", "list")))
 
 def initState() = State(act = useAction())
 
@@ -128,11 +130,16 @@ def guest(s: State) = s.portal.mapC(_.exists(p => p.role.isEmpty))
 def loggedIn = Store.me.mapC(_.isDefined)
 def agent(s: State) = s.portal.mapC(_.exists(_.role.exists(r => Roles.rank(r) >= 1)))
 def name(s: State) = s.portal.mapC(_.map(_.name).getOrElse(""))
+def setView(s: State, v: String): Unit = { s.view := v; Prefs.set("help.view", v) }
+def viewClass(s: State, v: String) = s.view.mapC(x => if (x == v) "chip active" else "chip")
+def isBoard(s: State) = s.view.mapC(_ == "board")
+/** カンバンのときは画面の幅を広げる. */
+def pageClass(s: State) = s.view.mapC(v => if (v == "board") "page help" else "page narrow help")
 def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
 </script>
 
 <template>
-  <div class="page narrow help">
+  <div :class="pageClass(s)">
     <!-- ゲスト登録を許可していない窓口は、ログインするまで名前も出さない（ログインすれば参加している人は使える） -->
     <div v-if="computed { s.missing.v && !loggedIn.v }" class="card welcome">
       <p>この窓口を使うにはログインしてください。</p>
@@ -188,8 +195,13 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
           </div>
         </form>
 
+        <div class="row views">
+          <button type="button" :class='viewClass(s, "list")' @click='setView(s, "list")'>☰ 一覧</button>
+          <button type="button" :class='viewClass(s, "board")' @click='setView(s, "board")'>▦ カンバン</button>
+        </div>
         <template v-for="p in s.portal.mapC(_.toList)">
-          <HelpSearchPanel :projectId="p.projectId" :projectKey="p.key" />
+          <HelpBoard v-if="isBoard(s)" :projectId="p.projectId" />
+          <HelpSearchPanel v-else :projectId="p.projectId" :projectKey="p.key" />
         </template>
       </template>
     </template>
@@ -204,5 +216,6 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
 .actions { margin-top: .6rem; gap: .5rem; }
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
 .req { color: var(--danger); }
+.views { gap: .35rem; margin: 1rem 0 .6rem; }
 .hint { margin-top: .15rem; }
 </style>

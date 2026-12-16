@@ -74,6 +74,25 @@ object SearchSql {
   def status(v: String): Fragment =
     Sql.or(values(v).map(x => uuidOpt(x).fold(fr"lower(s.name) = lower($x)")(id => fr"s.id = $id")))
 
+  /**
+   * カスタムフィールドの条件 field:名前=値（文字は部分一致、選択肢・チェックボックスは一致. 値を省くと「値がある」）.
+   * formOnly なら窓口のフォームに出す項目だけ（"ユーザ"に見えない項目の値を探らせない）.
+   */
+  def field(v: String, formOnly: Boolean): Fragment = {
+    val (name, value) = v.split("=", 2) match {
+      case Array(n, x) => (n.trim, Some(x.trim).filter(_.nonEmpty))
+      case Array(n) => (n.trim, None)
+      case _ => (v, None)
+    }
+    fr"""exists(select 1 from task_field_value fv join custom_field cf on cf.id = fv.field_id
+         where fv.task_id = t.id and cf.name = $name""" ++
+      (if formOnly then fr"and cf.help_form" else Fragment.empty) ++
+      value.fold(Fragment.empty)(x =>
+        fr"""and ((jsonb_typeof(fv.value) = 'string' and fv.value #>> '{}' ilike ${"%" + x + "%"})
+             or jsonb_exists(fv.value, $x))"""
+      ) ++ fr")"
+  }
+
   def key(v: String): Fragment = fr"t.key = any(${values(v).map(_.toUpperCase).toArray})"
 
   private def commentScope(publicOnly: Boolean): Fragment =

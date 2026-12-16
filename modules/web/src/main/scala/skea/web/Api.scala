@@ -82,6 +82,10 @@ object Api extends sbirds.web.ApiBase {
   def helpProjects(): Future[List[HelpPortalDto]] = get[List[HelpPortalDto]]("/api/help/projects")
   def createRequest(pid: UUID, r: HelpRequestReq): Future[HelpTaskDto] =
     post[HelpTaskDto](s"/api/help/projects/$pid/tasks", r.asJson)
+
+  /** 窓口で自分に見える問い合わせ（done なら完了したものも）. */
+  def helpTasks(pid: UUID, done: Boolean): Future[List[HelpTaskDto]] =
+    get[List[HelpTaskDto]](s"/api/help/projects/$pid/tasks?done=$done")
   def helpTask(key: String): Future[HelpTaskDetailDto] = get[HelpTaskDetailDto](s"/api/help/tasks/${enc(key)}")
   def helpReply(key: String, body: Json): Future[CommentDto] =
     post[CommentDto](s"/api/help/tasks/${enc(key)}/comments", CommentReq(body).asJson)

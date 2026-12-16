@@ -122,8 +122,8 @@ final class HelpRoutes(help: HelpStore,
     )
 
   private def getHelpProjectTasks(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withHelpProject(req, pid)((s, _, _) =>
-      help.visibleTasks(pid, s.user.id, param(req, "done").contains("true")).flatMap(Ok(_))
+    withHelpProject(req, pid)((s, _, r) =>
+      help.visibleTasks(pid, s.user.id, param(req, "done").contains("true"), agent = r.isAgent).flatMap(Ok(_))
     )
 
   private def getHelpProjectSearch(req: Request[IO], pid: UUID): IO[Response[IO]] =

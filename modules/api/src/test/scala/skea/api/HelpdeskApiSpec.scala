@@ -332,6 +332,36 @@ class HelpdeskApiSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("窓口のカンバン: \"ユーザ\"には自分に見える問い合わせ、エージェントにはすべてを、ステータスの並びつきで返す") { env =>
+    def keys(t: String, pid: UUID) = env.get(t, s"/api/help/projects/$pid/tasks?done=true").map(
+      _._2.as[List[HelpTaskDto]].toOption.get
+    )
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r <- env.user("問い合わせる人")
+      (rq, rt) = r
+      key = "K" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "カンバン", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(rq.id, Roles.Requester).asJson)
+      mine <- env.post(rt, s"/api/help/projects/$pid/tasks", HelpRequestReq("自分の問い合わせ", None).asJson)
+        .map(_._2.hcursor.get[String]("key").toOption.get)
+      other <- env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq("社内のタスク").asJson)
+        .map(_._2.hcursor.get[String]("key").toOption.get)
+      forReq <- keys(rt, pid)
+      _ = assertEquals(forReq.map(_.key), List(mine), "ユーザには自分に見えるものだけ")
+      forAgent <- keys(at, pid)
+      _ = assertEquals(forAgent.map(_.key).toSet, Set(mine, other), "エージェントにはすべて")
+      sts <- env.projects.statuses(pid)
+      _ = assertEquals(
+        forAgent.map(_.statusPosition).toSet,
+        forAgent.flatMap(t => sts.find(_.name == t.statusName).map(_.position)).toSet,
+        "ステータスの並びを返す"
+      )
+    } yield ()
+  }
+
   withEnv("窓口の共有: 自分のメールと同じドメインのグループにだけ共有でき、共有したグループの人はウォッチャーになる") { env =>
     val dom = s"${UUID.randomUUID().toString.take(6)}.example.jp"
     def gid(r: (Status, Json)) = r._2.hcursor.get[UUID]("id").toOption.get
@@ -657,6 +687,12 @@ class HelpdeskApiSpec extends ApiDbSuite {
       // キーワードの検索でも、カスタムフィールドの値に当たる
       words <- env.get(at, s"/api/search?projectId=$pid&q=${java.net.URLEncoder.encode("example.com", "UTF-8")}")
       _ = assert(words._2.noSpaces.contains(k), words._2.noSpaces.take(300))
+      // 窓口の検索でも、フォームの項目で探せる（"ユーザ"）
+      portal <- env.get(
+        rt,
+        s"/api/help/projects/$pid/search?q=${java.net.URLEncoder.encode("field:画面URL=example.com", "UTF-8")}"
+      )
+      _ = assert(portal._2.noSpaces.contains(k), portal._2.noSpaces.take(300))
     } yield ()
   }
 

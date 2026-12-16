@@ -67,20 +67,29 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   private val taskCols =
     fr"""t.id, t.key, t.project_id, t.title, s.name, s.category, s.color, r.id,""" ++ UserSql.shownName("r") ++
-      fr""", r.avatar_url, a.id,""" ++ UserSql.shownName("a") ++ fr""", a.avatar_url, t.created_at, t.updated_at"""
+      fr""", r.avatar_url, a.id,""" ++ UserSql.shownName("a") ++
+      fr""", a.avatar_url, t.created_at, t.updated_at, s.position"""
   private val taskFrom =
     fr"""from task t join status s on s.id = t.status_id left join app_user r on r.id = t.reporter_id left join app_user a on a.id = t.assignee_id"""
 
   private type TaskRow =
-    (UUID, String, UUID, String, String, String, String, Option[UserBrief], Option[UserBrief], Instant, Instant)
+    (UUID, String, UUID, String, String, String, String, Option[UserBrief], Option[UserBrief], Instant, Instant, Int)
 
   private def taskDto(userId: UUID)(r: TaskRow): HelpTaskDto =
-    HelpTaskDto(r._1, r._2, r._3, r._4, r._5, r._6, r._7, r._8, r._9, r._10, r._11, r._8.exists(_.id == userId))
+    HelpTaskDto(r._1, r._2, r._3, r._4, r._5, r._6, r._7, r._8, r._9, r._10, r._11, r._8.exists(_.id == userId), r._12)
 
-  /** プロジェクトのタスクのうち userId に見えるもの（新しく更新された順）。done が false なら完了のものを除く。 */
-  def visibleTasks(projectId: UUID, userId: UUID, done: Boolean, limit: Int = 500): IO[List[HelpTaskDto]] =
-    tx((fr"select" ++ taskCols ++ taskFrom ++ fr"where t.project_id = $projectId and t.deleted_at is null and" ++
-      visibleTo(userId) ++ (if done then Fragment.empty else fr"and s.category <> 'done'") ++
+  /**
+   * プロジェクトのタスクのうち userId に見えるもの（新しく更新された順）。done が false なら完了のものを除く。
+   * agent（エージェントが窓口を見るとき）なら、窓口の検索と同じく、すべてのタスク。
+   */
+  def visibleTasks(projectId: UUID,
+                   userId: UUID,
+                   done: Boolean,
+                   limit: Int = 500,
+                   agent: Boolean = false): IO[List[HelpTaskDto]] =
+    tx((fr"select" ++ taskCols ++ taskFrom ++ fr"where t.project_id = $projectId and t.deleted_at is null" ++
+      (if agent then Fragment.empty else fr"and" ++ visibleTo(userId)) ++
+      (if done then Fragment.empty else fr"and s.category <> 'done'") ++
       fr"order by t.updated_at desc limit $limit").query[TaskRow].map(taskDto(userId)).to[List])
 
   def task(taskId: UUID, userId: UUID): IO[Option[HelpTaskDto]] = tx((fr"select" ++ taskCols ++ taskFrom ++
@@ -164,6 +173,7 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       case "resolved" => SearchSql.dateCol(fr"(t.resolved_at at time zone $zone)", f.op, v, today)
       case "key" => Right(SearchSql.key(v))
       case "comment" => Right(SearchSql.comment(v, publicOnly = true))
+      case "field" => Right(SearchSql.field(v, formOnly = true))
       case "commented" => Right(SearchSql.commented(v, me, publicOnly = true))
       case "is" =>
         SearchSql.values(v).traverse {

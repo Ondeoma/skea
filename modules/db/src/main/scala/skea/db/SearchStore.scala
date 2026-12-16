@@ -114,21 +114,7 @@ final class SearchStore(xa: Transactor[IO], tasks: TaskStore) extends TxStore(xa
           fr"t.parent_id in (select id from task where key = ${x.toUpperCase})"
         )))
       case "key" => Right(SearchSql.key(v))
-      case "field" =>
-        // field:名前=値（値を省くと「値がある」）
-        val (name, value) = v.split("=", 2) match {
-          case Array(n, x) => (n.trim, Some(x.trim).filter(_.nonEmpty))
-          case Array(n) => (n.trim, None)
-          case _ => (v, None)
-        }
-        Right(value match {
-          case None =>
-            fr"exists(select 1 from task_field_value fv join custom_field cf on cf.id = fv.field_id where fv.task_id = t.id and cf.name = $name)"
-          case Some(x) =>
-            fr"""exists(select 1 from task_field_value fv join custom_field cf on cf.id = fv.field_id where fv.task_id = t.id and cf.name = $name
-                 and ((jsonb_typeof(fv.value) = 'string' and fv.value #>> '{}' ilike ${"%" + x +
-                "%"}) or jsonb_exists(fv.value, $x)))"""
-        })
+      case "field" => Right(SearchSql.field(v, formOnly = false))
       case "commented" => Right(SearchSql.commented(v, ctx.userId, publicOnly = false))
       case "comment" => Right(SearchSql.comment(v, publicOnly = false))
       case other => Left(s"使えない条件です: $other")

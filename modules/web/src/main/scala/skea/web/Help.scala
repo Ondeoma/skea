@@ -43,7 +43,9 @@ final case class HelpCond(
   attachment: Boolean = false,
   replies: Boolean = false,
   watching: Boolean = false,
-  order: String = "-updated")
+  order: String = "-updated",
+  fields: List[(String, String)] = Nil
+) // フォームの項目の名前と値
 
 object HelpQuery {
 
@@ -66,7 +68,7 @@ object HelpQuery {
     Option.when(c.replies)("has:comments"),
     Option.when(c.watching)("is:watching"),
     Some(c.order).filter(o => o.nonEmpty && o != "-updated").map("order:" + _)
-  ).flatten.mkString(" ")
+  ).flatten.++(c.fields.filter(_._2.trim.nonEmpty).map((n, v) => "field:" + quote(n + "=" + v.trim))).mkString(" ")
 
   /** よく使う絞り込み（ボタン）. */
   val presets: List[(String, String)] = List(
