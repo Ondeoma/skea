@@ -87,14 +87,21 @@ object SearchSql {
     fr"exists(select 1 from comment c where c.task_id = t.id and" ++ commentScope(publicOnly) ++
       fr"and c.body_text &@~ ${SearchQuery.phrase(v)})"
 
-  /** 全文検索（タスクの key・タイトル・説明と、コメントをそれぞれのインデックスで探す. OR で1つの条件にするとインデックスが使われない）。 */
+  /**
+   * 全文検索（タスクの key・タイトル・説明と、コメントをそれぞれのインデックスで探す. OR で1つの条件にするとインデックスが使われない）。
+   * カスタムフィールドの値も探す（インデックスはなく、タイプミスは許さない. publicOnly なら窓口のフォームに出す項目だけ）。
+   */
   def textCond(text: String, fuzzy: Boolean, publicOnly: Boolean): Fragment = {
     val ratio = if fuzzy then FuzzyRatio else 0.0
     fr"""t.id in (select x.id from task x where array[x.key, x.title, x.description_text] &@~
                    pgroonga_condition($text, index_name => 'task_search_idx', fuzzy_max_distance_ratio => $ratio::real)
                  union select c.task_id from comment c where""" ++ commentScope(publicOnly) ++
       fr"""and c.body_text &@~
-                   pgroonga_condition($text, index_name => 'comment_search_idx', fuzzy_max_distance_ratio => $ratio::real))"""
+                   pgroonga_condition($text, index_name => 'comment_search_idx', fuzzy_max_distance_ratio => $ratio::real)
+                 union select fv.task_id from task_field_value fv join custom_field cf on cf.id = fv.field_id
+                   where (fv.value #>> '{}') &@~ $text""" ++
+      (if publicOnly then fr"and cf.help_form" else Fragment.empty) ++
+      fr")"
   }
 
   def orderCol(k: String): Fragment = k match {

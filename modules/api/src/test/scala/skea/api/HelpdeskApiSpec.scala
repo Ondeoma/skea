@@ -654,6 +654,9 @@ class HelpdeskApiSpec extends ApiDbSuite {
       hits <-
         env.get(at, s"/api/search?projectId=$pid&q=${java.net.URLEncoder.encode("field:発生時刻=2026-12-11", "UTF-8")}")
       _ = assert(hits._2.noSpaces.contains(k), hits._2.noSpaces.take(300))
+      // キーワードの検索でも、カスタムフィールドの値に当たる
+      words <- env.get(at, s"/api/search?projectId=$pid&q=${java.net.URLEncoder.encode("example.com", "UTF-8")}")
+      _ = assert(words._2.noSpaces.contains(k), words._2.noSpaces.take(300))
     } yield ()
   }
 

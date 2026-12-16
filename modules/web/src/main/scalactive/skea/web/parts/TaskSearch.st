@@ -97,6 +97,21 @@ def setCond(s: State, props: Props, key: String, op: String, value: String): Uni
   run(s, props)
 }
 
+/** カスタムフィールド（プロジェクトの一覧のときだけ）. */
+def fieldChoices(props: Props) = Store.meta.mapC(m => if (props.projectKey.isDefined) m.toList.flatMap(_.fields) else Nil)
+
+/** カスタムフィールドの条件の値（field:名前=値 の値）. */
+def fieldCond(s: State, name: String) = s.q.mapC(q =>
+  tokens(q).filterNot(_.startsWith("-")).flatMap(parts).collect { case ("field", ":", v) if v.startsWith(name + "=") => v.drop(name.length + 1) }
+    .headOption.getOrElse(""))
+
+/** カスタムフィールドの条件を置き換えて検索し直す（値が空なら外す. 文字は部分一致、選択肢は一致）. */
+def setField(s: State, props: Props, name: String, value: String): Unit = {
+  val kept = tokens(s.q.v).filterNot(t => !t.startsWith("-") && parts(t).exists(p => p._1 == "field" && p._2 == ":" && p._3.startsWith(name + "=")))
+  s.q := (kept ++ Option(value.trim).filter(_.nonEmpty).map(v => "field:" + quote(name + "=" + v))).mkString(" ")
+  run(s, props)
+}
+
 /** 日付の条件の簡単な指定（今日・7日以内など）. 範囲の両端を置き換える. */
 def preset(s: State, props: Props, key: String, from: String, to: String): Unit = {
   val kept = tokens(s.q.v).filterNot(t => !t.startsWith("-") && parts(t).exists(p => p._1 == key && (p._2 == ">=" || p._2 == "<=")))
@@ -323,6 +338,11 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
       <div v-if="labelChoices(props).mapC(_.nonEmpty)" class="cf"><span>ラベル</span>
         <Combo :live="Some(labelChoices(props).mapC(Opt.names))" :shows='Some(cond(s, "label"))' clearLabel="指定なし" :small="true"
           :onChange='v => setCond(s, props, "label", ":", v)' />
+      </div>
+      <div v-for="f in fieldChoices(props)" :key="f.id" class="cf"><span>{{ f.name }}</span>
+        <Combo v-if="f.options.nonEmpty" :options="Opt.names(f.options)" :shows='Some(fieldCond(s, f.name))' clearLabel="指定なし" :small="true"
+          :onChange="v => setField(s, props, f.name, v)" />
+        <input v-else type="text" :value="fieldCond(s, f.name)" placeholder="含む文字" @change="setField(s, props, f.name, Dom.value(event))">
       </div>
       <div class="cf date"><span>作成日</span>
         <div class="row nowrap">
