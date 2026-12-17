@@ -80,7 +80,7 @@ def viaLabel(c: CommentDto): String = c.via match {
       <div v-if="props.editing">
         <RichEditor :content="Some(props.c.body)" :projectId="Some(props.projectId)" :taskId="Some(props.taskId)" :autofocus="true"
           :uploadUrl="Comments.uploadUrl(props.taskId)" :onReady="h => s.editor := Some(h)" :onSubmit="_ => save(s, props)" />
-        <div class="row actions"><button class="primary small" @click="save(s, props)">保存</button><button class="small" @click="props.onEdit(None)">キャンセル</button></div>
+        <div class="row actions"><EmojiButton :onPick="(e: String) => s.editor.v.foreach(_.insertText(e))" /><button class="primary small" @click="save(s, props)">保存</button><button class="small" @click="props.onEdit(None)">キャンセル</button></div>
       </div>
       <div class="foot">
         <button v-for="r in props.c.reactions" :key="r.emoji" :class="chipClass(r)" :title="names(r)" @click="react(s, props, r.emoji)">

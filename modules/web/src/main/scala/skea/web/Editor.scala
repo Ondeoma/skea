@@ -27,6 +27,7 @@ private trait TiptapHandle extends js.Object {
   def isEmpty(): Boolean = js.native
   def clear(): Unit = js.native
   def focus(): Unit = js.native
+  def insertText(t: String): Unit = js.native
   def destroy(): Unit = js.native
 
   /** steps（[[コマンド名, ...引数], ...]）を1つの変更として続けて行う. */
@@ -50,6 +51,9 @@ final class EditorHandle private[web] (h: TiptapHandle, el: dom.Element) {
   def isEmpty(): Boolean = h.isEmpty()
   def clear(): Unit = h.clear()
   def focus(): Unit = h.focus()
+
+  /** カーソルの位置に文字を入れる（絵文字・カスタム絵文字の「:名前:」）. */
+  def insertText(t: String): Unit = h.insertText(t)
   def destroy(): Unit = { h.destroy(); el.innerHTML = ""; el.classList.remove("sk-editor") }
 }
 

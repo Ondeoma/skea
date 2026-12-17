@@ -244,6 +244,8 @@ export function createEditor(area, opts) {
     isEmpty: () => editor.isEmpty,
     clear: () => editor.commands.clearContent(false),
     focus: () => editor.commands.focus('end'),
+    /** カーソルの位置に文字を入れる（絵文字・カスタム絵文字の「:名前:」）。 */
+    insertText: (t) => editor.chain().focus().insertContent(t).run(),
     destroy: () => { offLanguages(); editor.destroy() },
     /** steps を行う（例: [['toggleBold']]、[['toggleHeading', { level: 2 }]]）。 */
     run: (steps) => chainOf(editor.chain().focus(), steps).run(),

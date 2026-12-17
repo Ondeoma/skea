@@ -37,6 +37,8 @@ def start(s: State, me: MeDto): Unit = {
   Store.me := Some(me)
   AppNames.set(me.appNames)
   Observe.setUser(me.id.toString)
+  // 本文の「:名前:」をカスタム絵文字の画像にするため、先に一覧を読む
+  Emojis.load()
   Store.loadAll().onComplete { r =>
     val path = dom.window.location.pathname
     if (r.toOption.contains(true)) {

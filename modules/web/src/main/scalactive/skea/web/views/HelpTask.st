@@ -150,6 +150,7 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
           :mentionUrl='Some("/api/help/tasks/" + d.task.id + "/mention-options")'
           :onReady="h => s.editor := Some(h)" :onSubmit="_ => reply(s, props)" />
         <div class="row actions">
+          <EmojiButton :onPick="(e: String) => s.editor.v.foreach(_.insertText(e))" />
           <label class="btn small">📎 ファイルを添付<input type="file" multiple class="hidden" @change="upload(s, props, event)"></label>
           <span v-if="s.upload.busy" class="muted small">アップロード中…</span>
           <span class="grow"></span>
