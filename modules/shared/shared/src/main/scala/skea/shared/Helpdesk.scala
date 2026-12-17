@@ -178,6 +178,7 @@ object HelpSearch {
     "field:項目=値" -> "フォームの項目の値（文字は一部、選択肢は一致）",
     "has:attachment / has:comments" -> "添付・返信がある",
     "key:HELP-12" -> "番号",
+    "project:HELP,IT" -> "窓口（キーか名前。カンマで複数. 窓口のトップでまたいで探すとき）",
     "-語 / -status:完了" -> "先頭の - で除外",
     "order:-updated,created" -> "並び順（created・updated・resolved・key・title・status・assignee。- で降順）"
   )

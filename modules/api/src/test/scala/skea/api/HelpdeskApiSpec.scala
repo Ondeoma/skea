@@ -1200,6 +1200,9 @@ class HelpdeskApiSpec extends ApiDbSuite {
       y1 <- env.post(t2, s"/api/help/projects/$p1/tasks", HelpRequestReq(s"$word 二郎の", None).asJson).map(keyOf)
       // 一郎: 2 つの窓口の自分のものだけ（二郎のものは見えない）
       _ <- keys(t1, word).map(assertEquals(_, Set(x1, x2)))
+      // 窓口を絞る（キーでも名前でも. 小文字のキーも）
+      _ <- keys(t1, s"$word project:$k2").map(assertEquals(_, Set(x2)))
+      _ <- keys(t1, s"$word project:${k1.toLowerCase},窓口2").map(assertEquals(_, Set(x1, x2)))
       // 窓口1 の担当: エージェントの窓口1 はすべて、"ユーザ"として入っている窓口2 は自分に見えるもの（無い）だけ
       _ <- keys(at1, word).map(assertEquals(_, Set(x1, y1)))
       // 二郎: 自分のものだけ

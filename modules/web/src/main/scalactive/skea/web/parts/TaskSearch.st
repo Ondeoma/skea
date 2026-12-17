@@ -29,7 +29,9 @@ case class State(q: RV[String] = RV(""),
                  group: RV[String] = RV(Prefs.get("list.group", "")),
                  edit: RV[Boolean] = RV(false),
                  colsOpen: RV[Boolean] = RV(false),
-                 projStatuses: RV[Map[UUID, List[StatusDto]]] = RV(Map.empty))
+                 projStatuses: RV[Map[UUID, List[StatusDto]]] = RV(Map.empty),
+                 // 全体の検索でプロジェクトを 1 つに絞ったときの、そのプロジェクトの情報（カスタムフィールド・ステータスなどの候補）
+                 projMeta: RV[Option[ProjectMetaDto]] = RV(None))
 
 def initState(props: Props) = State(q = RV(props.initial))
 
@@ -39,7 +41,7 @@ def fullQuery(s: State, props: Props): String =
 def run(s: State, props: Props): Unit = {
   s.loading := true
   Api.search(fullQuery(s, props), None, s.limit.v).onComplete {
-    case Success(r) => s.result := Some(r); s.loading := false; s.selected := Set.empty; loadStatuses(s)
+    case Success(r) => s.result := Some(r); s.loading := false; s.selected := Set.empty; loadStatuses(s); syncMeta(s, props)
     case Failure(e) => Toasts.error(e); s.loading := false
   }
   if (props.projectKey.isEmpty) dom.window.history.replaceState(null, "", "/search?q=" + Api.enc(s.q.v))
@@ -97,8 +99,36 @@ def setCond(s: State, props: Props, key: String, op: String, value: String): Uni
   run(s, props)
 }
 
-/** カスタムフィールド（プロジェクトの一覧のときだけ）. */
-def fieldChoices(props: Props) = Store.meta.mapC(m => if (props.projectKey.isDefined) m.toList.flatMap(_.fields) else Nil)
+// ---------------------------------------------------------------- 対象のプロジェクト（全体の検索）
+
+/** 条件で選んだプロジェクトのキー（project:A,B）. */
+def projectKeys(s: State) = s.q.mapC(q =>
+  tokens(q).filterNot(_.startsWith("-")).flatMap(parts).collect { case ("project", ":", v) => v }
+    .flatMap(_.split(',').map(_.trim.toUpperCase).filter(_.nonEmpty)).distinct)
+
+def setProjects(s: State, props: Props, keys: List[String]): Unit = setCond(s, props, "project", ":", keys.distinct.mkString(","))
+def addProject(s: State, props: Props, k: String): Unit = if (k.nonEmpty) setProjects(s, props, projectKeys(s).v :+ k)
+def removeProject(s: State, props: Props, k: String): Unit = setProjects(s, props, projectKeys(s).v.filterNot(_ == k))
+def projectName(k: String): String = Store.projects.v.find(_.key == k).fold(k)(p => s"${p.key} ${p.name}")
+def projectOpts(s: State) = computed {
+  val sel = projectKeys(s).v.toSet
+  Store.projects.v.filterNot(p => sel(p.key)).map(p => Opt(p.key, p.key + " " + p.name))
+}
+
+/** プロジェクトが 1 つに決まったら、その情報（カスタムフィールドなどの候補）を読む. 決まっていなければ外す. */
+def syncMeta(s: State, props: Props): Unit =
+  if (props.projectKey.isEmpty) projectKeys(s).v match {
+    case List(k) if !s.projMeta.v.exists(_.project.key == k) =>
+      Store.projects.v.find(_.key == k).foreach(p => Api.meta(p.id).foreach(m => s.projMeta := Some(m)))
+    case List(_) => ()
+    case _ => s.projMeta := None
+  }
+
+/** 候補に使うプロジェクトの情報（プロジェクトの一覧ならそのプロジェクト、全体の検索なら 1 つに絞ったとき）. */
+def metaOf(s: State, props: Props) = computed { if (props.projectKey.isDefined) Store.meta.v else s.projMeta.v }
+
+/** カスタムフィールド（プロジェクトが 1 つに決まっているときだけ）. */
+def fieldChoices(s: State, props: Props) = metaOf(s, props).mapC(_.toList.flatMap(_.fields))
 
 /** カスタムフィールドの条件の値（field:名前=値 の値）. */
 def fieldCond(s: State, name: String) = s.q.mapC(q =>
@@ -128,10 +158,10 @@ val categoryOpts: List[Opt] = StatusCategory.all.map(c => Opt(c, StatusCategory.
 val orderOpts: List[Opt] = Opt.of(List("-updated" -> "更新が新しい順", "-created" -> "作成が新しい順", "created" -> "作成が古い順", "due" -> "期日が近い順",
   "-priority" -> "優先度が高い順", "rank" -> "バックログの順", "key" -> "ID 順"))
 def userChoices(s: State, props: Props) = computed {
-  if (props.projectKey.isDefined) Store.meta.v.toList.flatMap(_.members.map(_.user)) else s.users.v
+  metaOf(s, props).v.fold(s.users.v)(_.members.map(_.user))
 }
-def statusChoices(props: Props) = Store.meta.mapC(m => if (props.projectKey.isDefined) m.toList.flatMap(_.statuses.map(_.name)) else Nil)
-def labelChoices(props: Props) = Store.meta.mapC(m => if (props.projectKey.isDefined) m.toList.flatMap(_.labels.map(_.name)) else Nil)
+def statusChoices(s: State, props: Props) = metaOf(s, props).mapC(_.toList.flatMap(_.statuses.map(_.name)))
+def labelChoices(s: State, props: Props) = metaOf(s, props).mapC(_.toList.flatMap(_.labels.map(_.name)))
 def hasConds(s: State) = s.q.mapC(q => tokens(q).exists(t => parts(t).isDefined))
 def clearConds(s: State, props: Props): Unit = { s.q := tokens(s.q.v).filter(t => parts(t).isEmpty).mkString(" "); run(s, props) }
 def today: String = Fmt.today()
@@ -312,6 +342,14 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
       <a v-if="hasConds(s)" href="#" class="muted" @click.prevent="clearConds(s, props)">条件をすべて外す</a>
     </div>
     <div v-if="s.conds" class="conds">
+      <div v-if="props.projectKey.isEmpty" class="cf proj"><span>プロジェクト（指定なしなら すべて）</span>
+        <div class="row pchips">
+          <span v-for="k in projectKeys(s)" :key="k" class="chip">{{ projectName(k) }}
+            <button type="button" class="ghost x" title="外す" @click="removeProject(s, props, k)">×</button></span>
+          <Combo :live="Some(projectOpts(s))" placeholder="＋ プロジェクト" :small="true" :onChange="v => addProject(s, props, v)" />
+        </div>
+        <span v-if="projectKeys(s).mapC(_.size > 1)" class="muted">1 つに絞ると、そのプロジェクトのカスタムフィールドでも絞れます</span>
+      </div>
       <div class="cf"><span>担当者</span>
         <Combo :live="Some(userOpts(s, props, true))" :shows='Some(cond(s, "assignee"))' clearLabel="指定なし" :small="true"
           :onChange='v => setCond(s, props, "assignee", ":", v)' />
@@ -321,7 +359,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
           :onChange='v => setCond(s, props, "reporter", ":", v)' />
       </div>
       <div class="cf"><span>ステータス</span>
-        <Combo :live="Some(statusChoices(props).mapC(Opt.names))" :shows='Some(cond(s, "status"))' clearLabel="指定なし" :small="true"
+        <Combo :live="Some(statusChoices(s, props).mapC(Opt.names))" :shows='Some(cond(s, "status"))' clearLabel="指定なし" :small="true"
           :onChange='v => setCond(s, props, "status", ":", v)' />
       </div>
       <div class="cf"><span>状態</span>
@@ -335,11 +373,11 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
         <Combo :options="Opts.priorities" :shows='Some(cond(s, "priority"))' clearLabel="指定なし" :small="true"
           :onChange='v => setCond(s, props, "priority", ":", v)' />
       </div>
-      <div v-if="labelChoices(props).mapC(_.nonEmpty)" class="cf"><span>ラベル</span>
-        <Combo :live="Some(labelChoices(props).mapC(Opt.names))" :shows='Some(cond(s, "label"))' clearLabel="指定なし" :small="true"
+      <div v-if="labelChoices(s, props).mapC(_.nonEmpty)" class="cf"><span>ラベル</span>
+        <Combo :live="Some(labelChoices(s, props).mapC(Opt.names))" :shows='Some(cond(s, "label"))' clearLabel="指定なし" :small="true"
           :onChange='v => setCond(s, props, "label", ":", v)' />
       </div>
-      <div v-for="f in fieldChoices(props)" :key="f.id" class="cf"><span>{{ f.name }}</span>
+      <div v-for="f in fieldChoices(s, props)" :key="f.id" class="cf"><span>{{ f.name }}</span>
         <Combo v-if="f.options.nonEmpty" :options="Opt.names(f.options)" :shows='Some(fieldCond(s, f.name))' clearLabel="指定なし" :small="true"
           :onChange="v => setField(s, props, f.name, v)" />
         <input v-else type="text" :value="fieldCond(s, f.name)" placeholder="含む文字" @change="setField(s, props, f.name, Dom.value(event))">
@@ -485,6 +523,10 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
 .cf { display: flex; flex-direction: column; gap: .15rem; font-size: .82rem; }
 .cf > span { font-size: .75rem; color: var(--muted); }
 .cf .combo { min-width: 9rem; }
+.cf.proj { flex-basis: 100%; }
+.pchips { flex-wrap: wrap; gap: .35rem; align-items: center; }
+.pchips .chip { display: inline-flex; align-items: center; gap: .2rem; }
+.pchips .x { padding: 0 .2rem; font-size: .8rem; line-height: 1; }
 .cf.date input { width: 9.6rem; font-size: .85rem; padding: .25rem .4rem; }
 .presets { display: flex; gap: .6rem; font-size: .75rem; }
 .chips-row { margin-bottom: .5rem; }

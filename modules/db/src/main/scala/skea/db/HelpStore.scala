@@ -165,6 +165,11 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   private def filterSql(f: Filter, me: UUID, today: LocalDate, zone: String): Either[String, Fragment] = {
     val v = f.value
     val res: Either[String, Fragment] = f.key match {
+      case "project" =>
+        val vs = SearchSql.values(v)
+        Right(
+          fr"t.project_id in (select id from project where key = any(${vs.map(_.toUpperCase).toArray}) or name = any(${vs.toArray}))"
+        )
       case "status" => Right(SearchSql.status(v))
       case "category" => SearchSql.category(v)
       case "assignee" => Right(SearchSql.userMatch(fr"t.assignee_id", v, me, byEmail = false))

@@ -35,19 +35,20 @@ case class State(q: RV[String] = RV("is:open"),
                  order: RV[String] = RV("-updated"),
                  // フォームの項目（窓口のフォームに出すカスタムフィールド）と、その条件の値
                  form: RV[List[CustomFieldDto]] = RV(Nil),
-                 fieldVals: RV[Map[String, String]] = RV(Map.empty))
+                 fieldVals: RV[Map[String, String]] = RV(Map.empty),
+                 // 窓口をまたぐときに絞る窓口（キー. URL の ?p=）. 1 つなら、その窓口の詳細条件（ステータス・フォームの項目）も出す
+                 portals: RV[List[String]] = RV(Nil))
 
 val PageSize = 50
 
-def initState() = State(q = RV(Router.queryParam("q").v.getOrElse("is:open")))
+def initState() = State(
+  q = RV(Router.queryParam("q").v.getOrElse("is:open")),
+  portals = RV(Router.queryParam("p").v.toList.flatMap(_.split(',').map(_.trim.toUpperCase).filter(_.nonEmpty)))
+)
 
 def mounted(s: State, props: Props): Unit = {
   run(s, props)
-  // 詳細条件の候補（ステータス・フォームの項目）は窓口ごとに違うので、窓口をまたぐときは読まない（区分では絞れる）
-  props.projectId.foreach { p =>
-    Api.get[List[StatusDto]](s"/api/help/projects/$p/statuses").foreach(s.statuses := _)
-    Api.get[List[CustomFieldDto]](s"/api/help/projects/$p/form").foreach(s.form := _)
-  }
+  loadChoices(s, props)
   // 自分への通知が届いたら（返信・ステータスの変更など）結果を取り直す
   watch(Store.helpTick, false)((_, _) => run(s, props))
 }
@@ -58,8 +59,15 @@ def run(s: State, props: Props, more: Boolean = false): Unit = {
   val offset = if (more) s.hits.v.size else 0
   s.loading := true
   val base = props.projectId.fold("/help")(_ => s"/help/${props.projectKey}")
-  dom.window.history.replaceState(null, "", base + (if (q == "is:open") "" else "?q=" + js.URIUtils.encodeURIComponent(q)))
-  Api.get[HelpSearchResultDto](props.projectId.fold("/api/help/search")(p => s"/api/help/projects/$p/search") + Api.query("q" -> Some(q), "limit" -> Some(PageSize.toString),
+  val params = List(
+    Option.when(q != "is:open")("q=" + js.URIUtils.encodeURIComponent(q)),
+    Option.when(props.projectId.isEmpty && s.portals.v.nonEmpty)("p=" + s.portals.v.mkString(","))
+  ).flatten
+  dom.window.history.replaceState(null, "", base + (if (params.isEmpty) "" else params.mkString("?", "&", "")))
+  // 窓口を選んでいれば、その窓口に絞る（project: の条件を前に足す）
+  val full = (Option.when(props.projectId.isEmpty && s.portals.v.nonEmpty)("project:" + s.portals.v.mkString(",")).toList :+ q)
+    .filter(_.nonEmpty).mkString(" ")
+  Api.get[HelpSearchResultDto](props.projectId.fold("/api/help/search")(p => s"/api/help/projects/$p/search") + Api.query("q" -> Some(full), "limit" -> Some(PageSize.toString),
     "offset" -> Some(offset.toString))).onComplete { r =>
     s.loading := false
     r.fold(Toasts.error, res => {
@@ -69,6 +77,30 @@ def run(s: State, props: Props, more: Boolean = false): Unit = {
     })
   }
 }
+
+/**
+ * 詳細条件の候補（ステータス・フォームの項目）を読む. 窓口ごとに違うので、窓口が 1 つに決まっているとき（窓口の中か、
+ * またぐ検索で 1 つだけ選んだとき）だけ. 決まっていなければ外す（区分では絞れる）.
+ */
+def loadChoices(s: State, props: Props): Unit =
+  props.projectId.orElse(s.portals.v match {
+    case List(k) => Store.helpProjects.v.find(_.key == k).map(_.projectId)
+    case _ => None
+  }) match {
+    case Some(p) =>
+      Api.get[List[StatusDto]](s"/api/help/projects/$p/statuses").foreach(s.statuses := _)
+      Api.get[List[CustomFieldDto]](s"/api/help/projects/$p/form").foreach(s.form := _)
+    case None =>
+      s.statuses := Nil; s.form := Nil; s.sts := Nil; s.fieldVals := Map.empty
+  }
+
+/** 窓口をまたぐとき: 絞る窓口を変えて検索し直す. */
+def setPortals(s: State, props: Props, ks: List[String]): Unit = { s.portals := ks.distinct; loadChoices(s, props); run(s, props) }
+def portalOpts(s: State) = computed {
+  val sel = s.portals.v.toSet
+  Store.helpProjects.v.filterNot(p => sel(p.key)).map(p => Opt(p.key, p.name))
+}
+def portalLabel(k: String): String = Store.helpProjects.v.find(_.key == k).fold(k)(_.name)
 
 /** 窓口をまたぐときに結果に出す窓口の名前. */
 def portalName(props: Props, pid: UUID): String =
@@ -111,6 +143,14 @@ def hasMore(s: State) = computed { !s.loading.v && s.hits.v.count(!_.fuzzy) < s.
       <button type="submit" class="primary">検索</button>
       <button type="button" :class='s.advanced.mapC(a => if (a) "small active" else "small")' @click="s.advanced := !s.advanced.v">詳細条件 {{ s.advanced.mapC(a => if (a) "▴" else "▾") }}</button>
     </form>
+    <div v-if="props.projectId.isEmpty" class="row portals">
+      <span class="muted small">窓口:</span>
+      <span v-if="s.portals.mapC(_.isEmpty)" class="muted small">すべて</span>
+      <span v-for="k in s.portals" :key="k" class="chip">{{ portalLabel(k) }}
+        <button type="button" class="ghost x" title="外す" @click="setPortals(s, props, s.portals.v.filterNot(_ == k))">×</button></span>
+      <Combo :live="Some(portalOpts(s))" placeholder="＋ 窓口を選ぶ" :small="true" :onChange="v => setPortals(s, props, s.portals.v :+ v)" />
+      <span v-if="s.portals.mapC(_.size > 1)" class="muted small">1 つに絞ると、その窓口のステータス・項目でも絞れます</span>
+    </div>
     <div class="chips presets">
       <button v-for="p in HelpQuery.presets" :key="p._1" :class="presetClass(s, p._1)" @click="preset(s, props, p._1)">{{ p._2 }}</button>
     </div>
@@ -197,6 +237,9 @@ def hasMore(s: State) = computed { !s.loading.v && s.hits.v.count(!_.fuzzy) < s.
 .bar { gap: .5rem; margin-top: 1.2rem; }
 .q { min-width: 0; }
 .presets { margin: .6rem 0; }
+.portals { gap: .4rem; flex-wrap: wrap; align-items: center; margin-top: .6rem; }
+.portals .chip { display: inline-flex; align-items: center; gap: .2rem; }
+.portals .x { padding: 0 .2rem; font-size: .8rem; line-height: 1; }
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
 .adv { padding: 1rem; margin: .4rem 0 1rem; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .2rem 1rem; }
