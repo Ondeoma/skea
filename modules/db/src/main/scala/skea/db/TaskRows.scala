@@ -41,7 +41,8 @@ final case class TaskDetailParts(task: TaskDto,
                                  commits: List[CommitDto],
                                  attachments: List[AttachmentDto],
                                  latestEventId: Long,
-                                 pulls: List[PullLinkDto] = Nil)
+                                 pulls: List[PullLinkDto] = Nil,
+                                 branches: List[BranchLinkDto] = Nil)
 
 /** タスクの変更。None は「変えない」、Some(None) は「空にする」。 */
 final case class TaskChanges(title: Option[String] = None,

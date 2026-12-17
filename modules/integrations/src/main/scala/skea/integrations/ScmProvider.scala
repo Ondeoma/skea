@@ -11,7 +11,7 @@ final case class ScmCommit(sha: String,
                            branch: Option[String],
                            repo: Option[String] = None)
 
-/** プルリクエスト（GitHub・Forgejo の pull_request の形）。state は open・closed・merged。 */
+/** プルリクエスト（GitHub・spiwakawaka の pull_request、Bitbucket の pullrequest、GitLab の merge request）。state は open・closed・merged。 */
 final case class ScmPull(repo: Option[String],
                          number: Int,
                          title: String,
@@ -21,11 +21,14 @@ final case class ScmPull(repo: Option[String],
                          branch: Option[String],
                          headSha: Option[String])
 
+/** ブランチ（push・ブランチの作成・削除の Webhook から）。url はブランチを開く画面（分からなければ空）。deleted は消されたとき。 */
+final case class ScmBranch(repo: Option[String], name: String, url: String, deleted: Boolean)
+
 /** CI の実行の結果（workflow_run の形）。 */
 final case class ScmRun(repo: Option[String], headSha: String, workflow: String, conclusion: String, url: String)
 
 enum ScmProvider {
-  case GitHub, GitLab, Bitbucket, Forgejo
+  case GitHub, GitLab, Bitbucket, Spiwakawaka
 }
 
 object ScmProvider {
@@ -33,7 +36,7 @@ object ScmProvider {
     case "github" => Some(GitHub)
     case "gitlab" => Some(GitLab)
     case "bitbucket" => Some(Bitbucket)
-    case "forgejo" | "gitea" | "codeberg" => Some(Forgejo)
+    case "spiwakawaka" => Some(Spiwakawaka)
     case _ => None
   }
   extension (p: ScmProvider) {
@@ -41,7 +44,7 @@ object ScmProvider {
       case GitHub => "github"
       case GitLab => "gitlab"
       case Bitbucket => "bitbucket"
-      case Forgejo => "forgejo"
+      case Spiwakawaka => "spiwakawaka"
     }
   }
 }

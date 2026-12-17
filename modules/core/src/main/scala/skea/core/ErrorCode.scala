@@ -145,7 +145,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case LinkServiceNotConfigured extends ErrorCode("SKEA-5001", 404, "… との連携は設定されていません")
   case LinkTitlesTooMany extends ErrorCode("SKEA-5002", 400, "ids は100件までです")
   case LinkServiceUnreachable extends ErrorCode("SKEA-5003", 502, "… に問い合わせできませんでした: …")
-  case ScmProviderInvalid extends ErrorCode("SKEA-5004", 400, "プロバイダは github / gitlab / bitbucket / forgejo です")
+  case ScmProviderInvalid extends ErrorCode("SKEA-5004", 400, "プロバイダは github / gitlab / bitbucket / spiwakawaka です")
   case ScmRepoNameAndUrlRequired extends ErrorCode("SKEA-5005", 400, "名前（owner/repo）と URL（http(s)://）を入力してください")
   case ScmApiUrlInvalid extends ErrorCode("SKEA-5006", 400, "API の URL は http(s):// で始めてください")
   case UrlSchemeInvalid extends ErrorCode("SKEA-5007", 400, "URL は http(s):// で始めてください")

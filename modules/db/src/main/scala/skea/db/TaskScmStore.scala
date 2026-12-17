@@ -11,7 +11,7 @@ import skea.shared.*
 import java.time.Instant
 import java.util.UUID
 
-/** タスクにリンクしたコミット・プルリクエスト。 */
+/** タスクにリンクしたコミット・プルリクエスト・ブランチ。 */
 trait TaskScmStore extends TxStore {
   this: TaskStore =>
 
@@ -37,6 +37,27 @@ trait TaskScmStore extends TxStore {
           values ($taskId, $repoId, $repoName, $sha, $message, $url, $author, $branch, $at) on conflict do nothing""".update.run.map(
       _ > 0
     )
+  )
+
+  // ---------------------------------------------------------------- ブランチ
+
+  def branchesC(taskId: UUID): ConnectionIO[List[BranchLinkDto]] =
+    sql"""select b.repo_name, r.provider, b.name, b.url, b.deleted_at is not null, b.updated_at
+          from task_branch b join scm_repo r on r.id = b.repo_id where b.task_id = $taskId
+          order by (b.deleted_at is null) desc, b.updated_at desc""".query[BranchLinkDto].to[List]
+
+  /** ブランチをタスクにリンクする（あれば URL を新しくし、消した印を外す）。新しくリンクしたら true。 */
+  def linkBranch(taskId: UUID, repoId: UUID, repoName: String, name: String, url: String): IO[Boolean] = tx(
+    sql"""insert into task_branch (task_id, repo_id, repo_name, name, url) values ($taskId, $repoId, $repoName, $name, $url)
+          on conflict (task_id, repo_id, repo_name, name) do update set
+            url = case when excluded.url = '' then task_branch.url else excluded.url end, deleted_at = null, updated_at = now()
+          returning (xmax = 0)""".query[Boolean].unique
+  )
+
+  /** 消されたブランチに印を付ける（リンクは残す）。 */
+  def markBranchDeleted(repoId: UUID, repoName: String, name: String): IO[Int] = tx(
+    sql"""update task_branch set deleted_at = now(), updated_at = now()
+          where repo_id = $repoId and repo_name = $repoName and name = $name and deleted_at is null""".update.run
   )
 
   // ---------------------------------------------------------------- プルリクエスト

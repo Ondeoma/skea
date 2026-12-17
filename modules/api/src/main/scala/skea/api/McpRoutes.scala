@@ -233,7 +233,7 @@ final class McpRoutes(api: HttpRoutes[IO],
     },
     Tool(
       "get_task",
-      "タスクの詳細（説明・サブタスク・リンク・カスタムフィールド・コメント・作業時間）。説明とコメントは Markdown。",
+      "タスクの詳細（説明・サブタスク・リンク・カスタムフィールド・コメント・作業時間・リンクしたコミット・プルリクエスト・ブランチ）。説明とコメントは Markdown。",
       schema(List("key"), "key" -> str("タスクID（SKEA-12）")),
       readOnly = true
     ) {
@@ -258,6 +258,8 @@ final class McpRoutes(api: HttpRoutes[IO],
                     "predecessors" -> d.hcursor.downField("predecessors").focus.getOrElse(Json.Null),
                     "fields" -> d.hcursor.downField("fields").focus.getOrElse(Json.Null),
                     "commits" -> d.hcursor.downField("commits").focus.getOrElse(Json.Null),
+                    "pulls" -> d.hcursor.downField("pulls").focus.getOrElse(Json.Null),
+                    "branches" -> d.hcursor.downField("branches").focus.getOrElse(Json.Null),
                     "comments" -> cs.toOption.flatMap(_.asArray).toList.flatten.map(c =>
                       Json.obj(
                         "id" -> c.hcursor.get[String]("id").getOrElse("").asJson,

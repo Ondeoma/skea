@@ -19,7 +19,10 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import scala.concurrent.duration.*
 
-/** ソースコード管理との連携（Webhook の受信・ポーリング）。コミットメッセージのタスクIDでタスクにリンクする。 */
+/**
+ * ソースコード管理との連携（Webhook の受信・ポーリング）。タスクIDで、コミット（メッセージ）・プルリクエスト（タイトル・説明・ブランチ名）・
+ * ブランチ（名前）をタスクにリンクする。
+ */
 final class ScmService(integ: IntegrationStore,
                        tasks: TaskStore,
                        projects: ProjectStore,
@@ -27,7 +30,7 @@ final class ScmService(integ: IntegrationStore,
                        api: ScmApi,
                        lock: JobLock) {
 
-  /** 受信した Webhook。リンクしたコミットの数を返す。 */
+  /** 受信した Webhook。リンクしたもの（コミット・プルリクエスト・ブランチ）の数を返す。 */
   def receive(repoId: UUID, headers: Headers, body: Array[Byte]): Res[Int] =
     integ.repo(repoId).flatMap {
       case None => IO.pure(Left(AppError(ErrorCode.ScmRepoNotFound)))
@@ -37,7 +40,7 @@ final class ScmService(integ: IntegrationStore,
           // 署名の秘密を開けなければ受け付けない（空の秘密で確かめない）
           case Some(p) if !r.secret.exists(ScmWebhook.verify(p, _, headers, body)) =>
             IO.pure(Left(AppError(ErrorCode.ScmSignatureInvalid)))
-          case Some(p) if ScmWebhook.event(p, headers).contains("pull_request") =>
+          case Some(p) if ScmWebhook.isPull(p, headers) =>
             ScmWebhook.pull(p, text(body)) match {
               case Left(e) => IO.pure(Left(AppError(ErrorCode.InvalidInput, e)))
               case Right(pr) => Integrations.called("scm.webhook", "ok") *> linkPull(r, pr).map(Right(_))
@@ -56,22 +59,56 @@ final class ScmService(integ: IntegrationStore,
                   safeUrl(run.url)
                 ).map(Right(_))
             }
+          case Some(p) if ScmWebhook.isRefEvent(p, headers) =>
+            ScmWebhook.branches(p, ScmWebhook.event(p, headers), text(body)) match {
+              case Left(e) => IO.pure(Left(AppError(ErrorCode.InvalidInput, e)))
+              case Right(bs) => Integrations.called("scm.webhook", "ok") *> linkBranches(r, bs).map(Right(_))
+            }
           case Some(p) if !ScmWebhook.isPush(p, headers) => IO.pure(Right(0))
           case Some(p) =>
-            ScmWebhook.commits(p, text(body)) match {
+            (
+              ScmWebhook.commits(p, text(body)),
+              ScmWebhook.branches(p, ScmWebhook.event(p, headers), text(body))
+            ).tupled match {
               case Left(e) => IO.pure(Left(AppError(ErrorCode.InvalidInput, e)))
-              case Right(cs) => Integrations.called("scm.webhook", "ok") *> linkAll(r, cs).map(Right(_))
+              case Right((cs, bs)) =>
+                Integrations.called("scm.webhook", "ok") *>
+                  (linkAll(r, cs), linkBranches(r, bs)).mapN(_ + _).map(Right(_))
             }
         }
+    }
+
+  /** 一括監視で組織名などを指定したときは、その配下のリポジトリだけ（ほかは false）。 */
+  private def inScope(r: RepoRow, repo: Option[String]): Boolean =
+    Option.when(r.allRepos)(r.name.trim.toLowerCase).filter(_.nonEmpty).forall(o =>
+      repo.exists(_.toLowerCase.startsWith(o + "/"))
+    )
+
+  /**
+   * ブランチを、名前のタスクIDでタスクにリンクする（push のたびに呼ぶ. あれば URL を新しくし、消されたら消した印を付ける）。
+   * 新しくリンクした数を返す。
+   */
+  def linkBranches(r: RepoRow, bs: List[ScmBranch]): IO[Int] =
+    projects.find(r.projectId).flatMap {
+      case None => IO.pure(0)
+      case Some(p) =>
+        bs.filter(b => inScope(r, b.repo)).traverse { b =>
+          val repo = b.repo.getOrElse(r.name)
+          if b.deleted then tasks.markBranchDeleted(r.id, repo, b.name).as(0)
+          else {
+            val keys = TaskKeys.extract(b.name.toUpperCase).filter(_.startsWith(p.key + "-"))
+            tasks.idsByKeys(p.id, keys).flatMap(_.values.toList.traverse(tid =>
+              tasks.linkBranch(tid, r.id, repo, b.name, safeUrl(b.url)).map(n => if n then 1 else 0)
+            )).map(_.sum)
+          }
+        }.map(_.sum)
     }
 
   def linkAll(r: RepoRow, commits: List[ScmCommit]): IO[Int] =
     projects.find(r.projectId).flatMap {
       case None => IO.pure(0)
       case Some(p) =>
-        // 一括監視で組織名などを指定したときは、その配下のリポジトリだけ
-        val owner = Option.when(r.allRepos)(r.name.trim.toLowerCase).filter(_.nonEmpty)
-        commits.filter(c => owner.forall(o => c.repo.exists(_.toLowerCase.startsWith(o + "/")))).traverse { c =>
+        commits.filter(c => inScope(r, c.repo)).traverse { c =>
           val keys = TaskKeys.extract(c.message).filter(_.startsWith(p.key + "-"))
           val repo = c.repo.getOrElse(r.name)
           tasks.idsByKeys(p.id, keys).flatMap(_.values.toList.traverse { tid =>
@@ -111,9 +148,8 @@ final class ScmService(integ: IntegrationStore,
     projects.find(r.projectId).flatMap {
       case None => IO.pure(0)
       case Some(p) =>
-        val owner = Option.when(r.allRepos)(r.name.trim.toLowerCase).filter(_.nonEmpty)
         val repo = pr.repo.getOrElse(r.name)
-        if owner.exists(o => !repo.toLowerCase.startsWith(o + "/")) then IO.pure(0)
+        if !inScope(r, Some(repo)) then IO.pure(0)
         else {
           val keys = TaskKeys.extract(pr.title + "\n" + pr.body + "\n" + pr.branch.getOrElse("").toUpperCase)
             .filter(_.startsWith(p.key + "-")).distinct

@@ -12,7 +12,7 @@ import java.time.{Instant, OffsetDateTime}
 /** 各サービスの REST API で最近のコミットを取得する（Webhook を設定できない環境向けのポーリング）。 */
 final class ScmApi(http: Client[IO]) {
 
-  /** API の URL（未指定ならサービスの既定。Forgejo は Web の URL から作る）。 */
+  /** API の URL（未指定ならサービスの既定。spiwakawaka は Web の URL の origin。そこに /api/repos/… が付く）。 */
   def apiBase(p: ScmProvider, webUrl: String, apiUrl: Option[String]): String =
     apiUrl.map(_.stripSuffix("/")).getOrElse(p match {
       case ScmProvider.GitHub => "https://api.github.com"
@@ -20,9 +20,9 @@ final class ScmApi(http: Client[IO]) {
         val u = Uri.unsafeFromString(webUrl)
         s"${u.scheme.fold("https")(_.value)}://${u.authority.fold("gitlab.com")(_.toString)}/api/v4"
       case ScmProvider.Bitbucket => "https://api.bitbucket.org/2.0"
-      case ScmProvider.Forgejo =>
+      case ScmProvider.Spiwakawaka =>
         val u = Uri.unsafeFromString(webUrl)
-        s"${u.scheme.fold("https")(_.value)}://${u.authority.fold("")(_.toString)}/api/v1"
+        s"${u.scheme.fold("https")(_.value)}://${u.authority.fold("")(_.toString)}"
     })
 
   private def get(url: String, auth: Header.ToRaw): IO[Json] =
@@ -43,13 +43,27 @@ final class ScmApi(http: Client[IO]) {
     val base = apiBase(p, webUrl, apiUrl)
     val enc = java.net.URLEncoder.encode(_: String, "UTF-8")
     p match {
-      case ScmProvider.GitHub | ScmProvider.Forgejo =>
-        val auth: Header.ToRaw =
-          if p == ScmProvider.GitHub then Authorization(Credentials.Token(AuthScheme.Bearer, token))
-          else ("Authorization" -> s"token $token")
+      case ScmProvider.Spiwakawaka =>
+        // spiwakawaka の API（/api/repos/{名前空間}/{名前}/commits. 応答は CommitDto の並び）. 画面の URL は origin/{owner/repo}/commit/{sha}
+        val auth = Authorization(Credentials.Token(AuthScheme.Bearer, token))
+        val q = branch.fold("")(b => s"&ref=${enc(b)}")
+        get(s"$base/api/repos/$name/commits?limit=50$q", auth).map(_.asArray.toList.flatten.map { j =>
+          val c = j.hcursor
+          ScmCommit(
+            s(c, "sha"),
+            s(c, "message").trim,
+            s"$base/$name/commit/${s(c, "sha")}",
+            c.downField("author").get[String]("name").getOrElse(""),
+            scala.util.Try(
+              Instant.parse(c.downField("author").get[String]("at").getOrElse(""))
+            ).getOrElse(Instant.now()),
+            branch
+          )
+        })
+      case ScmProvider.GitHub =>
+        val auth = Authorization(Credentials.Token(AuthScheme.Bearer, token))
         val q = branch.fold("")(b => s"&sha=${enc(b)}")
-        val per = if p == ScmProvider.GitHub then "per_page" else "limit"
-        get(s"$base/repos/$name/commits?$per=50$q", auth).map(_.asArray.toList.flatten.map { j =>
+        get(s"$base/repos/$name/commits?per_page=50$q", auth).map(_.asArray.toList.flatten.map { j =>
           val c = j.hcursor
           ScmCommit(
             s(c, "sha"),
@@ -118,10 +132,10 @@ final class ScmApi(http: Client[IO]) {
             owner.fold(IO.raiseError(e))(o => get(s"$base/users/${enc(o)}/repos?sort=pushed&per_page=$limit", auth))
           )
           .map(_.asArray.toList.flatten.flatMap(_.hcursor.get[String]("full_name").toOption))
-      case ScmProvider.Forgejo =>
-        val auth: Header.ToRaw = "Authorization" -> s"token $token"
-        get(owner.fold(s"$base/user/repos?limit=$limit")(o => s"$base/orgs/${enc(o)}/repos?limit=$limit"), auth)
-          .map(_.asArray.toList.flatten.flatMap(_.hcursor.get[String]("full_name").toOption))
+      case ScmProvider.Spiwakawaka =>
+        val auth = Authorization(Credentials.Token(AuthScheme.Bearer, token))
+        get(s"$base/api/repos?limit=$limit" + owner.fold("")(o => s"&namespace=${enc(o)}"), auth)
+          .map(_.asArray.toList.flatten.flatMap(_.hcursor.get[String]("fullName").toOption))
       case ScmProvider.GitLab =>
         val q =
           owner.fold(s"$base/projects?membership=true")(o => s"$base/groups/${enc(o)}/projects?include_subgroups=true")

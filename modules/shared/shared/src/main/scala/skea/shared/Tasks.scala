@@ -58,6 +58,14 @@ final case class CommitDto(repoName: String,
                            branch: Option[String],
                            committedAt: Timestamp) derives Encoder.AsObject, Decoder
 
+/** タスクにリンクしたブランチ（名前にタスクIDがあるもの）。deleted は消されたブランチ。 */
+final case class BranchLinkDto(repoName: String,
+                               provider: String,
+                               name: String,
+                               url: String,
+                               deleted: Boolean,
+                               updatedAt: Timestamp) derives Encoder.AsObject, Decoder
+
 /** タスクにリンクしたプルリクエスト。state は open・closed・merged、ciState は先頭のコミットの CI の結果。 */
 final case class PullLinkDto(repoName: String,
                              provider: String,
@@ -94,7 +102,8 @@ final case class TaskDetailDto(task: TaskDto,
                                attachments: List[AttachmentDto],
                                role: String,
                                latestEventId: Long,
-                               pulls: List[PullLinkDto] = Nil) derives Encoder.AsObject, Decoder
+                               pulls: List[PullLinkDto] = Nil,
+                               branches: List[BranchLinkDto] = Nil) derives Encoder.AsObject, Decoder
 
 final case class CreateTaskReq(title: String,
                                description: Option[Json] = None,

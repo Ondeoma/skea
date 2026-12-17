@@ -46,7 +46,7 @@ class ScmPullSpec extends ApiDbSuite {
       r <- env.post(
         at,
         s"/api/projects/$pid/repos",
-        RepoReq("forgejo", "team/app", "https://git.example.com/team/app", None, None, None, None).asJson
+        RepoReq("spiwakawaka", "team/app", "https://git.example.com/team/app", None, None, None, None).asJson
       )
       repoId = r._2.hcursor.get[UUID]("id").toOption.get
       secret = r._2.hcursor.get[String]("secret").toOption.get

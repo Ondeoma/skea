@@ -86,7 +86,7 @@ class SecretEncSpec extends ApiDbSuite {
       made <- env.post(
         at,
         s"/api/projects/$pid/repos",
-        RepoReq("forgejo", "team/app", "https://git.example.com/team/app", None, None, Some("tok-123"), None).asJson
+        RepoReq("spiwakawaka", "team/app", "https://git.example.com/team/app", None, None, Some("tok-123"), None).asJson
       )
       repo = made._2.as[RepoDto].toOption.get
       secret = repo.secret.get

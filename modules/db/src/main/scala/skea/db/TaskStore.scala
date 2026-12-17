@@ -174,9 +174,10 @@ final class TaskStore(xa: Transactor[IO])
             sql"select field_id::text, value from task_field_value where task_id = $id".query[(String, Json)].to[List]
           cms <- commitsC(id)
           prs <- pullsC(id)
+          brs <- branchesC(id)
           ats <- attachmentsC(id)
           ev <- sql"select coalesce(max(id), 0) from task_event where project_id = ${t.projectId}".query[Long].unique
-        } yield TaskDetailParts(t, c, anc, subs, ws, lks, pre, suc, fs.toMap, cms, ats, ev, prs)
+        } yield TaskDetailParts(t, c, anc, subs, ws, lks, pre, suc, fs.toMap, cms, ats, ev, prs, brs)
       })
     }))
 

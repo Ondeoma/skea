@@ -358,6 +358,17 @@ def ciLabel(st: String): String = st match {
             </div>
           </section>
 
+          <section v-if="d.branches.nonEmpty">
+            <h3>ブランチ</h3>
+            <div v-for="b in d.branches" :key='b.repoName + ":" + b.name' class="commit small">
+              <a v-if="b.url.nonEmpty" :href="Fmt.href(b.url)" target="_blank" rel="noopener" :class='if (b.deleted) "key branch-deleted" else "key"'>{{ b.name }}</a>
+              <span v-else :class='if (b.deleted) "key branch-deleted" else "key"'>{{ b.name }}</span>
+              <span v-if="b.deleted" class="muted">削除済み</span>
+              <span class="grow"></span>
+              <span class="muted">{{ b.repoName }} · {{ Fmt.ago(b.updatedAt) }}</span>
+            </div>
+          </section>
+
           <section v-if="d.commits.nonEmpty">
             <h3>コミット</h3>
             <div v-for="c in d.commits" :key="c.sha" class="commit small">
@@ -487,6 +498,7 @@ section { margin-bottom: 1.2rem; }
 .pr-ci { flex: none; font-size: .75rem; }
 .pr-ci-success { color: #16a34a; }
 .pr-ci-failure, .pr-ci-error { color: #dc2626; }
+.branch-deleted { text-decoration: line-through; }
 .link-row, .commit { display: flex; gap: .6rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid var(--line); }
 .kind { width: 8em; flex: none; }
 .addlink { margin-top: .5rem; }

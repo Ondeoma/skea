@@ -7,7 +7,7 @@ import skea.shared.*
 
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
-// ソースコード管理との連携（GitHub / GitLab / Bitbucket / Forgejo・Gitea）
+// ソースコード管理との連携（GitHub / GitLab / Bitbucket / spiwakawaka）
 case class State(repos: RV[List[RepoDto]] = RV(Nil),
                  editing: RV[Option[Option[RepoDto]]] = RV(None),
                  provider: RV[String] = RV("github"),
@@ -69,17 +69,24 @@ def setMode(s: State, all: Boolean): Unit = {
 }
 
 def title(r: RepoDto): String = if (r.allRepos) (if (r.name.isEmpty) "すべてのリポジトリ" else s"${r.name} のすべてのリポジトリ") else r.name
-def hookHelp(r: RepoDto): String =
-  if (!r.allRepos) "リポジトリの Webhook（push イベント）に設定してください。"
-  else r.provider match {
-    case "github"    => "組織（Organization）の Settings → Webhooks に設定すると、組織のすべてのリポジトリの push を受け取ります。"
-    case "gitlab"    => "グループの Webhook（Premium）か、管理者の System hooks に設定してください。"
-    case "bitbucket" => "ワークスペースの Webhook に設定してください。"
-    case _           => "組織の Webhook か、管理者の「既定の Webhook / システムの Webhook」に設定してください。"
+def hookHelp(r: RepoDto): String = {
+  val events = r.provider match {
+    case "github"    => "イベントは push・Pull requests・Branch or tag creation／deletion・Workflow runs（CI の結果）"
+    case "gitlab"    => "イベントは Push events・Merge request events"
+    case "bitbucket" => "イベントは Repository: Push と Pull Request: Created・Updated・Merged・Declined"
+    case _           => "イベントは「push・ブランチ・タグ」「プルリクエスト」「CI の結果」"
   }
+  if (!r.allRepos) s"リポジトリの Webhook に設定してください（$events）。"
+  else r.provider match {
+    case "github"    => s"組織（Organization）の Settings → Webhooks に設定すると、組織のすべてのリポジトリを受け取ります（$events）。"
+    case "gitlab"    => s"グループの Webhook（Premium）か、管理者の System hooks に設定してください（$events）。"
+    case "bitbucket" => s"ワークスペースの Webhook に設定してください（$events）。"
+    case _           => s"spiwakawaka の Webhook はリポジトリごとです。各リポジトリに設定するか、アクセストークンを登録して取得してください（$events）。"
+  }
+}
 def mode(s: State, all: Boolean) = s.allRepos.mapC(a => if (a == all) "chip active" else "chip")
 
-def label(p: String): String = p match { case "github" => "GitHub"; case "gitlab" => "GitLab"; case "bitbucket" => "Bitbucket"; case _ => "Forgejo / Gitea" }
+def label(p: String): String = p match { case "github" => "GitHub"; case "gitlab" => "GitLab"; case "bitbucket" => "Bitbucket"; case _ => "spiwakawaka" }
 def key = Store.meta.mapC(_.map(_.project.key).getOrElse("KEY"))
 def secretHelp(p: String): String = p match {
   case "gitlab" => "Secret token に設定"
@@ -91,8 +98,8 @@ def secretHelp(p: String): String = p match {
 <template>
   <section>
     <div class="row"><h2>リポジトリ連携</h2><span class="grow"></span><button v-if="Store.isProjectAdmin" class="primary small" @click="edit(s, None)">＋ リポジトリを追加</button></div>
-    <p class="muted small">コミットメッセージに <code>{{ key }}-123</code> のようなタスクIDを書くと、そのタスクにコミットが自動でリンクされます。
-      リポジトリ側に下の Webhook（push イベント）を設定してください。Webhook を設定できない場合は、アクセストークンを登録すると5分ごとにコミットを取得します。</p>
+    <p class="muted small">コミットメッセージ・プルリクエストのタイトルや説明・ブランチ名に <code>{{ key }}-123</code> のようなタスクIDを書くと、
+      そのタスクに自動でリンクされます。リポジトリ側に下の Webhook（push とプルリクエストのイベント）を設定してください。Webhook を設定できない場合は、アクセストークンを登録すると5分ごとにコミットを取得します。</p>
     <div v-for="r in s.repos" :key="r.id" class="panel">
       <div class="row"><b>{{ label(r.provider) }}</b><a :href="Fmt.href(r.webUrl)" target="_blank" rel="noopener">{{ title(r) }}</a>
         <span v-if="r.allRepos" class="badge">一括監視</span>
@@ -115,7 +122,7 @@ def secretHelp(p: String): String = p match {
       <form @submit.prevent="save(s)">
           <h2>リポジトリ</h2>
           <div class="field"><span>サービス</span>
-            <Combo :bind="Some(s.provider)" :options='Opt.of(List("github" -> "GitHub", "gitlab" -> "GitLab", "bitbucket" -> "Bitbucket", "forgejo" -> "Forgejo / Gitea"))' /></div>
+            <Combo :bind="Some(s.provider)" :options='Opt.of(List("github" -> "GitHub", "gitlab" -> "GitLab", "bitbucket" -> "Bitbucket", "spiwakawaka" -> "spiwakawaka"))' /></div>
           <div class="field"><span>監視する範囲</span>
             <div class="chips">
               <button type="button" :class="mode(s, false)" @click="setMode(s, false)">1つのリポジトリ</button>
