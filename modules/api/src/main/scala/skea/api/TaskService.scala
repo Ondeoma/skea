@@ -65,11 +65,12 @@ final class TaskService(tasks: TaskStore,
              need: Role = Role.Edit,
              imported: Set[UUID] = Set.empty,
              inquiry: Boolean = false,
-             number: Option[Long] = None): Res[TaskDto] =
+             number: Option[Long] = None,
+             mentionDescription: Boolean = true): Res[TaskDto] =
     sbirds.observe.Telemetry.span(
       "task.create",
       "project.id" -> projectId.toString
-    )(createImpl(op, projectId, r, notify, need, imported, inquiry, number))
+    )(createImpl(op, projectId, r, notify, need, imported, inquiry, number, mentionDescription))
       .flatTap(res => IO.whenA(res.isRight)(sbirds.observe.Metrics.count("skea.tasks.created", "via" -> op.via)))
 
   private def createImpl(op: Op,
@@ -79,7 +80,8 @@ final class TaskService(tasks: TaskStore,
                          need: Role,
                          imported: Set[UUID],
                          inquiry: Boolean,
-                         number: Option[Long]): Res[TaskDto] =
+                         number: Option[Long],
+                         mentionDescription: Boolean): Res[TaskDto] =
     (needWrite(op), Dates.parse(r.startDate, "開始日"), Dates.parse(r.dueDate, "期日")).tupled match {
       case Left(f) => IO.pure(Left(f))
       case Right(_) if r.title.trim.isEmpty => IO.pure(Left(AppError(ErrorCode.TaskTitleRequired)))
@@ -135,7 +137,7 @@ final class TaskService(tasks: TaskStore,
                       link(t.key)
                     )
                   )
-                  _ <- desc.filter(_ => notify).traverse_(d =>
+                  _ <- desc.filter(_ => notify && mentionDescription).traverse_(d =>
                     mentioned(projectId, d, groups = need != Role.Requester).flatMap(m => mention(op, t, None, m, "説明"))
                   )
                   dto <- tasks.dto(t.id)
@@ -365,6 +367,13 @@ final class TaskService(tasks: TaskStore,
         uuidOpt(k.drop(2)).fold(IO.pure(List.empty[UUID]))(g => projects.groupMembers(projectId, g, adminGroups))
       else projects.usersWithRole(projectId, k.drop(2))
     }.map(_.toSet ++ RichText.mentions(doc))
+
+  /**
+   * 説明のメンションを、allowed の人にだけ通知する（まとめてのメンションは無視. 窓口の"ユーザ"が問い合わせを作ったとき、
+   * 共有を付けた後に、見られる人と許されたエージェントにだけ出す）。
+   */
+  def mentionInDescription(op: Op, t: TaskCore, desc: Json, allowed: Set[UUID]): IO[Unit] =
+    mentioned(t.projectId, desc, groups = false).flatMap(m => mention(op, t, None, m.intersect(allowed), "説明"))
 
   private def mention(op: Op,
                       t: TaskCore,

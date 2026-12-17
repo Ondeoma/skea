@@ -51,6 +51,8 @@ final class HelpRoutes(help: HelpStore,
       getHelpProjectShareOptions(req, pid)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "share-user-options" =>
       getHelpProjectShareUserOptions(req, pid)
+    case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "mention-options" =>
+      getHelpProjectMentionOptions(req, pid)
     case req @ POST -> Root / "api" / "help" / "projects" / UuidVar(pid) / "tasks" => postHelpProjectTasks(req, pid)
     case req @ GET -> Root / "api" / "help" / "tasks" / id => getHelpTask(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "comments" => postHelpTaskComments(req, id)
@@ -428,7 +430,7 @@ final class HelpRoutes(help: HelpStore,
           case Right(by) => reporter(caller, role, pid, by)
         }.flatMap {
           case Left(f) => fail(f)
-          case Right(s) => createRequest(s, caller, pid, r)
+          case Right(s) => createRequest(s, caller, role, pid, r)
         }
       )
     )
@@ -452,8 +454,17 @@ final class HelpRoutes(help: HelpStore,
     }
 
   /** 問い合わせを作る（s は起票する人。代理の起票なら、caller が代理で起票したことを社内メモに残す）。 */
-  private def createRequest(s: AuthSession, caller: AuthSession, pid: UUID, r: HelpRequestReq): IO[Response[IO]] = {
+  /**
+   * 問い合わせを作る。"ユーザ"が作るときは、説明のメンションを共有を付けた後に出す（見られる人と、許されたエージェントにだけ.
+   * 共有する前は共有先の人も見られないため）。
+   */
+  private def createRequest(s: AuthSession,
+                            caller: AuthSession,
+                            role: Role,
+                            pid: UUID,
+                            r: HelpRequestReq): IO[Response[IO]] = {
     val op = Op(s)
+    val requester = !role.isAgent
     val groups = r.groupIds.getOrElse(Nil).distinct
     val users = r.userIds.getOrElse(Nil).distinct
     // 共有先とフォームの入力を先に確かめる（だめなら作らない）
@@ -479,7 +490,8 @@ final class HelpRoutes(help: HelpStore,
                     pid,
                     CreateTaskReq(r.title.trim.take(300), desc, assigneeId = lead, sprintId = sprint, fields = values),
                     need = Role.Requester,
-                    inquiry = true
+                    inquiry = true,
+                    mentionDescription = !requester
                   )
                     .flatTap(_.traverse_(t =>
                       IO.whenA(pend.nonEmpty)(help.attachPending(pend, s.user.id, t.id).void)
@@ -503,7 +515,15 @@ final class HelpRoutes(help: HelpStore,
                     )
                   ))
                 )
-                share *> behalf *> notifyAgents(op, t) *> Metrics.count(
+                // "ユーザ"が書いた説明のメンション（共有を付けた後に、見られる人と許されたエージェントへ）
+                val mentions = IO.whenA(requester)(
+                  tasks.core(t.id).flatMap(_.traverse_(c =>
+                    c.description.traverse_(d =>
+                      mentionOptions(s, c, role).flatMap(o => svc.mentionInDescription(op, c, d, o.map(_.id).toSet))
+                    )
+                  ))
+                )
+                share *> behalf *> mentions *> notifyAgents(op, t) *> Metrics.count(
                   "skea.helpdesk.requests.created",
                   "via" -> op.via,
                   "shared" -> (groups.nonEmpty || users.nonEmpty).toString,
@@ -549,6 +569,25 @@ final class HelpRoutes(help: HelpStore,
           as.map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = true))).filterNot(_.id == s.user.id)
       }
     }
+
+  /**
+   * 問い合わせを作るときにメンションできる人: 共有先に選べる人（同じグループの人. 共有すると届く）と、エージェント
+   * （エージェント本人か、設定 mentionAgents で許されているとき）。
+   */
+  private def getHelpProjectMentionOptions(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withHelpProject(req, pid)((s, p, role) => {
+      val q = param(req, "q")
+      shareables(s, pid).flatMap { case (_, _, mates) =>
+        (
+          help.usersIn(mates.map(_.id).toSet, q),
+          if role.isAgent || p.mentionAgents then projects.audience(pid, cfg.adminGroups, q) else IO.pure(Nil)
+        ).tupled.flatMap { (us, as) =>
+          val agentIds = as.map(_.id).toSet
+          Ok((us.filterNot(u => agentIds(u.id)).map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = false)) ++
+            as.map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = true))).filterNot(_.id == s.user.id))
+        }
+      }
+    })
 
   private def getHelpTaskMentionOptions(req: Request[IO], id: String): IO[Response[IO]] =
     withHelpTask(req, id)((s, t, r) => mentionOptions(s, t, r, param(req, "q")).flatMap(Ok(_)))

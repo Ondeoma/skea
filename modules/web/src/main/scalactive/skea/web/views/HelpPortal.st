@@ -171,7 +171,8 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
             <label v-if='k == "title"' class="field"><span>件名</span><input type="text" v-model="s.title" placeholder="例: ログインできません" v-focus></label>
             <div v-else-if='k == "description"' class="field"><span>内容</span>
               <RichEditor placeholder="状況をできるだけ詳しく書いてください（画像・ファイルはドロップか貼り付けで添付できます）"
-                :uploadUrl='s.portal.v.map(p => "/api/help/projects/" + p.projectId + "/uploads")' :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s)" />
+                :uploadUrl='s.portal.v.map(p => "/api/help/projects/" + p.projectId + "/uploads")'
+                :mentionUrl='s.portal.v.map(p => "/api/help/projects/" + p.projectId + "/mention-options")' :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s)" />
             </div>
             <template v-else>
               <div v-for="f in formField(s, k)" :key="f.id" class="field">

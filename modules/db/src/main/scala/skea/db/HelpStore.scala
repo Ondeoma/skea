@@ -450,12 +450,18 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
     for {
       shared <- shareAudienceC(taskId)
       reporter <- sql"select reporter_id from task where id = $taskId".query[Option[UUID]].option.map(_.flatten)
-      ids = (shared ++ reporter).toArray
-      us <-
-      (fr"""select id, name, avatar_url from app_user where id = any($ids) and not disabled and idp_revoked_at is null""" ++
-        UserSql.matching("app_user", q) ++ fr"order by name").query[UserBrief].to[List]
+      us <- usersInC(shared ++ reporter, q)
     } yield us
   )
+
+  /** ids のうち有効な人（q は名前・メールアドレスの絞り込み）。 */
+  def usersIn(ids: Set[UUID], q: Option[String] = None): IO[List[UserBrief]] = tx(usersInC(ids, q))
+
+  private def usersInC(ids: Set[UUID], q: Option[String]): ConnectionIO[List[UserBrief]] = {
+    val arr = ids.toArray
+    (fr"""select id, name, avatar_url from app_user where id = any($arr) and not disabled and idp_revoked_at is null""" ++
+      UserSql.matching("app_user", q) ++ fr"order by name").query[UserBrief].to[List]
+  }
 
   /** 個人の共有と、共有した人（窓口で"ユーザ"が自分の共有だけを外せるようにする）。 */
   def userShares(taskId: UUID): IO[List[(UserBrief, Option[UUID])]] =

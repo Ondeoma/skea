@@ -1106,4 +1106,65 @@ class HelpdeskApiSpec extends ApiDbSuite {
       _ <- env.get(t1, s"/api/tasks/$ck/viewers").map(r => assertNotEquals(r._1, Status.Ok, "\"ユーザ\"は使えない"))
     } yield ()
   }
+
+  withEnv("問い合わせを作るときのメンション: 候補は同じグループの人（設定でエージェントも）、通知は共有して見られる人と許されたエージェントだけ") { env =>
+    def mentionDoc(ids: UUID*): Json = Json.obj(
+      "type" -> "doc".asJson,
+      "content" -> Json.arr(Json.obj(
+        "type" -> "paragraph".asJson,
+        "content" -> Json.arr(ids.map(id =>
+          Json.obj("type" -> "mention".asJson, "attrs" -> Json.obj("id" -> id.toString.asJson, "label" -> "x".asJson))
+        )*)
+      ))
+    )
+    def mentions(u: UUID, pid: UUID) =
+      env.activity.list(u, Nil, unreadOnly = false, List(pid), None, 50).map(_.items.count(_.kind ==
+        NotificationKind.Mention))
+    val tag = UUID.randomUUID().toString.filter(_.isLetterOrDigit).take(8)
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r1 <- env.user("一郎")
+      (u1, t1) = r1
+      r2 <- env.user("二郎", Some(s"jiro.$tag@example.com"))
+      (u2, _) = r2
+      r3 <- env.user("三郎")
+      (u3, _) = r3
+      key = "C" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "作成のメンション", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- List(u1, u2, u3).traverse_(u =>
+        env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      )
+      g <- env.post(at, s"/api/projects/$pid/requester-groups", RequesterGroupReq("総務", None).asJson)
+        .map(_._2.hcursor.get[UUID]("id").toOption.get)
+      _ <- List(u1, u2, u3).traverse_(u =>
+        env.put(at, s"/api/projects/$pid/requester-groups/$g/members", GroupMemberReq(u.id).asJson)
+      )
+      opts = (q: String) =>
+        env.get(t1, s"/api/help/projects/$pid/mention-options${if q.isEmpty then "" else s"?q=$q"}")
+          .map(_._2.as[List[MentionOptionDto]].toOption.get)
+      _ <- opts("").map(o => assertEquals(o.map(x => x.id -> x.agent).toSet, Set(u2.id -> false, u3.id -> false)))
+      _ <- opts(s"jiro.$tag").map(o => assertEquals(o.map(_.id), List(u2.id)))
+      // 二郎にだけ共有して作る: 二郎には届き、共有していない三郎と、許していないエージェントには届かない
+      c1 <- env.post(
+        t1,
+        s"/api/help/projects/$pid/tasks",
+        HelpRequestReq("作成", Some(mentionDoc(u2.id, u3.id, agent.id)), userIds = Some(List(u2.id))).asJson
+      )
+      _ = assertEquals(c1._1, Status.Created)
+      _ <- mentions(u2.id, pid).map(assertEquals(_, 1))
+      _ <- mentions(u3.id, pid).map(assertEquals(_, 0, "共有していない人には届かない"))
+      _ <- mentions(agent.id, pid).map(assertEquals(_, 0, "許していなければエージェントには届かない"))
+      // 設定でエージェントも許す
+      _ <- env.put(
+        at,
+        s"/api/projects/$pid/helpdesk",
+        HelpdeskSettingsReq(true, false, Nil, mentionAgents = Some(true)).asJson
+      )
+      _ <- opts("").map(o => assert(o.exists(x => x.id == agent.id && x.agent), o))
+      _ <- env.post(t1, s"/api/help/projects/$pid/tasks", HelpRequestReq("作成2", Some(mentionDoc(agent.id))).asJson)
+      _ <- mentions(agent.id, pid).map(assertEquals(_, 1))
+    } yield ()
+  }
 }
