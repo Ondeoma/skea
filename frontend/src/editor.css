@@ -1,5 +1,8 @@
 /* リッチテキストエディタ（Tiptap）と、サーバーが組み立てた HTML の表示（.rich） */
-.sk-editor { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
+/* 枠ははみ出しを隠さない（ツールバーの絵文字の選ぶ画面を枠の外まで出す）. 角の丸みはツールバー・入力欄に付ける */
+.sk-editor { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.sk-editor > .sk-toolbar:first-child { border-radius: 7px 7px 0 0; }
+.sk-editor > .sk-area { border-radius: 0 0 7px 7px; }
 .sk-editor:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
 .sk-toolbar { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-bottom: 1px solid var(--line); background: var(--side); }
 .sk-tb { border: none; background: transparent; color: inherit; min-width: 28px; height: 28px; border-radius: 5px; cursor: pointer; font-size: .85rem; padding: 0 6px; }
