@@ -41,7 +41,7 @@ class IdpRevokeSpec extends ApiDbSuite {
       _ <- env.sess.sessionFor(u.id).map(s => assertEquals(s, None, "通知・自動化の宛先にもしない"))
       // 何度呼ばれても同じ（止めた時刻は最初のまま）
       _ <- h.revoked(u.sub, "deleted")
-      listed <- env.users.list(None, includeDisabled = true, limit = 5000).map(_.find(_.id == u.id).get)
+      listed <- env.users.list(u.email, includeDisabled = true).map(_.find(_.id == u.id).get)
       _ = assert(listed.idpRevoked && !listed.disabled, "管理画面に IdP で停止中と出る（disabled とは別）")
       _ <- h.restored(u.sub)
       _ <- env.callKey(key, Method.GET, "/api/me").map(r => assertEquals(r._1, Status.Ok, "戻すと API キーはそのまま使える"))
@@ -68,7 +68,7 @@ class IdpRevokeSpec extends ApiDbSuite {
       _ <- env.projects.setMember(pid, u.id, skea.core.Role.Edit)
       shown = (in: Boolean) =>
         for {
-          found <- env.users.list(Some(u.name), includeDisabled = false)
+          found <- env.users.list(u.email, includeDisabled = false)
           aud <- env.projects.audience(pid, Set.empty)
           editors <- env.projects.usersWithRole(pid, "edit")
           meta <- env.projects.meta(pid, skea.core.Role.Admin)
@@ -98,7 +98,7 @@ class IdpRevokeSpec extends ApiDbSuite {
       _ <- env.callKey(key, Method.GET, "/api/me").map(r => assertEquals(r._1, Status.Unauthorized))
       _ <- env.users.upsert(u.sub, u.name, u.email, None)
       _ <- env.callKey(key, Method.GET, "/api/me").map(r => assertEquals(r._1, Status.Ok))
-      listed <- env.users.list(None, includeDisabled = true, limit = 5000).map(_.find(_.id == u.id).get)
+      listed <- env.users.list(u.email, includeDisabled = true).map(_.find(_.id == u.id).get)
       _ = assert(!listed.idpRevoked)
     } yield ()
   }

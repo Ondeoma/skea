@@ -168,7 +168,7 @@ object ScmWebhook {
   private def enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%2F", "/")
 
   /** ブランチを開く画面の URL。 */
-  private def branchUrl(p: ScmProvider, repo: String, name: String): String =
+  def branchUrl(p: ScmProvider, repo: String, name: String): String =
     if repo.isEmpty then ""
     else
       p match {

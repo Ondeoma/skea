@@ -105,7 +105,7 @@ final class TaskRoutes(tasks: TaskStore,
         )
     }
 
-  /** リアクションを付ける・外す（決まった絵文字だけ。閲覧できる人なら付けられる）。 */
+  /** リアクションを付ける・外す（絵文字 1 つか、登録したカスタム絵文字。閲覧できる人なら付けられる）。 */
   private def reaction(req: Request[IO], cid: UUID, on: Boolean): IO[Response[IO]] =
     authed(req)(s =>
       tasks.commentAuthor(cid).flatMap {
@@ -113,9 +113,9 @@ final class TaskRoutes(tasks: TaskStore,
         case Some((tid, _)) => respond(access.task(s, tid.toString, Role.View))((t, _) => {
             val emojiName =
               if on then req.as[ReactionReq].attempt.map(_.toOption.map(_.emoji)) else IO.pure(param(req, "emoji"))
-            // 決まった絵文字か、登録済みのカスタム絵文字（:名前:）だけ。外すときは何でも外せる
+            // 絵文字 1 つ（選ぶ欄の検索で出る、分類にない絵文字も）か、登録済みのカスタム絵文字（:名前:）だけ。外すときは何でも外せる
             val usable = emojiName.flatMap {
-              case Some(e) if !on || Reactions.all.contains(e) => IO.pure(Some(e))
+              case Some(e) if !on || Reactions.all.contains(e) || sbirds.shared.Emoji.isOne(e) => IO.pure(Some(e))
               case Some(e) =>
                 Reactions.customName(e).fold(IO.pure(None: Option[String]))(n => emoji.find(n).map(_.map(_ => e)))
               case None => IO.pure(None)

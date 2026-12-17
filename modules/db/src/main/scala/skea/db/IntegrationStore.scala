@@ -78,7 +78,8 @@ final case class RepoRow(id: UUID,
                          branch: Option[String],
                          lastPolledAt: Option[Instant],
                          lastSha: Option[String],
-                         allRepos: Boolean)
+                         allRepos: Boolean,
+                         backfill: Option[Json] = None)
 
 /**
  * Webhook（送信）・自動化・SCM の設定と送信待ち。
@@ -391,7 +392,8 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
                                    branch: Option[String],
                                    lastPolledAt: Option[Instant],
                                    lastSha: Option[String],
-                                   allRepos: Boolean) {
+                                   allRepos: Boolean,
+                                   backfill: Option[String]) {
     def row: RepoRow = RepoRow(
       id,
       projectId,
@@ -405,13 +407,14 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
       branch,
       lastPolledAt,
       lastSha,
-      allRepos
+      allRepos,
+      backfill.flatMap(io.circe.parser.parse(_).toOption)
     )
   }
 
   private val repoCols =
     fr"""select id, project_id, provider, name, web_url, api_url, secret_enc, secret, token_enc, branch, last_polled_at, last_sha,
-         all_repos from scm_repo"""
+         all_repos, backfill::text from scm_repo"""
 
   private def repoList(where: Fragment): IO[List[RepoRow]] =
     tx((repoCols ++ where).query[RepoRaw].to[List]).map(_.map(_.row))
@@ -455,6 +458,19 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
   )
 
   def deleteRepo(id: UUID): IO[Unit] = tx(sql"delete from scm_repo where id = $id".update.run.void)
+
+  /**
+   * 過去の分の取り込みを始めた印を付ける. 動いているもの（2 時間以内に始めて終わっていない）があれば付けずに false.
+   */
+  def startBackfill(id: UUID, state: Json): IO[Boolean] = tx(
+    sql"""update scm_repo set backfill = ${state.noSpaces}::jsonb where id = $id and not (
+            coalesce(backfill->>'state', '') = 'running' and (backfill->>'startedAt')::timestamptz > now() - interval '2 hours')"""
+      .update.run.map(_ > 0)
+  )
+
+  /** 過去の分の取り込みの進み具合・結果を書く. */
+  def setBackfill(id: UUID, state: Json): IO[Unit] =
+    tx(sql"update scm_repo set backfill = ${state.noSpaces}::jsonb where id = $id".update.run.void)
 
   def markPolled(id: UUID, lastSha: Option[String]): IO[Unit] = tx(
     sql"update scm_repo set last_polled_at = now(), last_sha = coalesce($lastSha, last_sha) where id = $id".update.run.void

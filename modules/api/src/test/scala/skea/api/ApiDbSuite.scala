@@ -24,6 +24,9 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
 
   /** 取り込みで添付ファイルを取りに行く先（Jira の代わり）。 */
   protected def jiraApp: HttpApp[IO] = HttpApp.notFound[IO]
+
+  /** リポジトリのサービスの API（過去の分の取り込み・ポーリング）の代わり. */
+  protected def scmApp: HttpApp[IO] = HttpApp.notFound[IO]
   protected def apiCfg: ApiConfig = ApiConfig(adminGroups = Set.empty, cookieSecure = false, publicUrl = publicUrl)
 
   /** 本番と同じ組み立てのルート（外部への送信はしない）。 */
@@ -76,7 +79,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
         tasks,
         projects,
         hub,
-        new skea.integrations.ScmApi(noHttp),
+        new skea.integrations.ScmApi(Client.fromHttpApp(scmApp)),
         new JobLock(xa, "test-scm")
       ),
       sess,

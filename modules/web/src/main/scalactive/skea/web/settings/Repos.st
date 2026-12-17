@@ -16,25 +16,37 @@ case class State(repos: RV[List[RepoDto]] = RV(Nil),
                  apiUrl: RV[String] = RV(""),
                  branch: RV[String] = RV(""),
                  token: RV[String] = RV(""),
+                 // Bitbucket で Atlassian の API トークンを使うときのメールアドレス（保存のときに「メールアドレス:トークン」にする）
+                 tokenUser: RV[String] = RV(""),
+                 // 過去の分の取り込みの指定を開いているリポジトリと、いつ以降か（空ならすべて）
+                 backfillOpen: RV[Option[java.util.UUID]] = RV(None),
+                 since: RV[String] = RV(""),
                  allRepos: RV[Boolean] = RV(false),
                  secret: RV[Option[(java.util.UUID, String)]] = RV(None))
 
 def initState() = State()
 
 
-def load(s: State): Unit = Api.get[List[RepoDto]](s"/api/projects/${Store.pid}/repos").foreach(s.repos := _)
+def load(s: State): Unit = Api.get[List[RepoDto]](s"/api/projects/${Store.pid}/repos").foreach { rs =>
+  s.repos := rs
+  // 取り込み中のものがあれば、終わるまで読み直す
+  if (rs.exists(_.backfill.exists(_.state == "running")))
+    org.scalajs.dom.window.setTimeout(() => if (org.scalajs.dom.document.querySelector(".repos-page") != null) load(s), 3000)
+}
 
 def mounted(s: State): Unit = load(s)
 
 def edit(s: State, r: Option[RepoDto]): Unit = {
   s.provider := r.map(_.provider).getOrElse("github"); s.name := r.map(_.name).getOrElse("")
   s.webUrl := r.map(_.webUrl).getOrElse(""); s.apiUrl := r.flatMap(_.apiUrl).getOrElse("")
-  s.branch := r.flatMap(_.branch).getOrElse(""); s.token := ""; s.allRepos := r.exists(_.allRepos); s.editing := Some(r)
+  s.branch := r.flatMap(_.branch).getOrElse(""); s.token := ""; s.tokenUser := ""; s.allRepos := r.exists(_.allRepos); s.editing := Some(r)
 }
 
 def save(s: State): Unit = {
+  val user = s.tokenUser.v.trim
+  val token = Option(s.token.v.trim).filter(_.nonEmpty).map(t => if (s.provider.v == "bitbucket" && user.nonEmpty) s"$user:$t" else t)
   val r = RepoReq(s.provider.v, s.name.v.trim, s.webUrl.v.trim, Option(s.apiUrl.v.trim).filter(_.nonEmpty), Option(s.branch.v.trim).filter(_.nonEmpty),
-    Option(s.token.v.trim).filter(_.nonEmpty), Some(s.allRepos.v))
+    token, Some(s.allRepos.v))
   val f = s.editing.v.flatten match {
     case Some(x) => Api.putUnit(s"/api/repos/${x.id}", r.asJson)
     case None    => Api.post[RepoDto](s"/api/projects/${Store.pid}/repos", r.asJson).map(showSecret(s, _))
@@ -53,6 +65,22 @@ def resetSecret(s: State, r: RepoDto): Unit =
 
 def remove(s: State, r: RepoDto): Unit =
   Dialog.confirm(s"「${r.name}」の連携をやめますか？（リンク済みのコミットも消えます）") { Toasts.report(Api.delete(s"/api/repos/${r.id}"))(_ => load(s)) }
+
+/** 過去の分の取り込みを始める（裏で動く. 進み具合は一覧で見る）. */
+def backfill(s: State, r: RepoDto): Unit =
+  Toasts.report(Api.post[RepoBackfillDto](s"/api/repos/${r.id}/backfill", RepoBackfillReq(Option(s.since.v.trim).filter(_.nonEmpty)).asJson)) { _ =>
+    Toasts.show("過去の分の取り込みを始めました（数分かかることがあります）"); s.backfillOpen := None; load(s)
+  }
+
+def backfillText(b: RepoBackfillDto): String = {
+  val counts = s"${b.repos} リポジトリ・コミット ${b.commits} 件・プルリクエスト ${b.pulls} 件・ブランチ ${b.branches} 件を紐付け"
+  val range = b.since.fold("すべての期間")(d => s"$d 以降")
+  b.state match {
+    case "running" => s"過去の分を取り込み中…（$range。ここまで $counts）"
+    case "done"    => s"過去の分の取り込み: 完了（$range。${b.finishedAt.map(Fmt.ago).getOrElse("")}。$counts）"
+    case _         => s"過去の分の取り込み: 失敗（$range）"
+  }
+}
 
 def poll(s: State, r: RepoDto): Unit = Toasts.report(Api.post[Json](s"/api/repos/${r.id}/poll")) { j =>
   Toasts.show(s"${j.hcursor.get[Int]("linked").getOrElse(0)} 件のコミットをリンクしました"); load(s); Store.changed()
@@ -96,7 +124,7 @@ def secretHelp(p: String): String = p match {
 </script>
 
 <template>
-  <section>
+  <section class="repos-page">
     <div class="row"><h2>リポジトリ連携</h2><span class="grow"></span><button v-if="Store.isProjectAdmin" class="primary small" @click="edit(s, None)">＋ リポジトリを追加</button></div>
     <p class="muted small">コミットメッセージ・プルリクエストのタイトルや説明・ブランチ名に <code>{{ key }}-123</code> のようなタスクIDを書くと、
       そのタスクに自動でリンクされます。リポジトリ側に下の Webhook（push とプルリクエストのイベント）を設定してください。Webhook を設定できない場合は、アクセストークンを登録すると5分ごとにコミットを取得します。</p>
@@ -105,6 +133,7 @@ def secretHelp(p: String): String = p match {
         <span v-if="r.allRepos" class="badge">一括監視</span>
         <span v-if="r.branch.isDefined" class="badge">{{ r.branch.getOrElse("") }}</span><span class="grow"></span>
         <button v-if="r.hasToken" class="small" @click="poll(s, r)">今すぐ取得</button>
+        <button v-if="r.hasToken && Store.isProjectAdmin.v" class="small" @click="s.backfillOpen := Some(r.id)">過去の分を取り込む</button>
         <button v-if="Store.isProjectAdmin" class="ghost small" @click="edit(s, Some(r))">編集</button><button v-if="Store.isProjectAdmin" class="ghost small" @click="remove(s, r)">削除</button></div>
       <div v-if="Store.isProjectAdmin" class="small hook">
         <div class="muted">{{ hookHelp(r) }}</div>
@@ -115,6 +144,14 @@ def secretHelp(p: String): String = p match {
         <div v-else>秘密の値（{{ secretHelp(r.provider) }}）: {{ if (r.hasSecret) "設定済み（作ったときだけ表示します）" else "読めません（作り直してください）" }}
           <button class="ghost small" @click="resetSecret(s, r)">作り直す</button></div>
       </div>
+      <div v-if="s.backfillOpen.mapC(_.contains(r.id))" class="row backfill">
+        <span class="small">コミット・プルリクエスト・ブランチを遡って読み、タスクIDで紐付けます（{{ if (r.allRepos) "配下のすべてのリポジトリ、500 件まで" else "このリポジトリ" }}。
+          紐付けても通知・自動化は動きません）。</span>
+        <label class="small">いつ以降 <input type="date" v-model="s.since"></label><span class="muted small">空ならすべて（リポジトリごとにコミット 5000 件まで）</span>
+        <button class="primary small" @click="backfill(s, r)">始める</button><button class="ghost small" @click="s.backfillOpen := None">やめる</button>
+      </div>
+      <div v-for="b in r.backfill.toList" class="small" :class='if (b.state == "failed") "error" else "muted"'>{{ backfillText(b) }}
+        <div v-for="e in b.errors" class="error">{{ e }}</div></div>
       <div class="small muted">{{ if (r.hasToken) "ポーリング: 有効" + r.lastPolledAt.map(t => "（前回 " + Fmt.ago(t) + "）").getOrElse("") else "ポーリング: なし（Webhook のみ）" }}</div>
     </div>
     <p v-if="s.repos.mapC(_.isEmpty)" class="muted">連携しているリポジトリはありません</p>
@@ -141,7 +178,11 @@ def secretHelp(p: String): String = p match {
           </template>
           <label class="field"><span>API の URL（自前のサーバーで既定と違う場合のみ）</span><input type="url" v-model="s.apiUrl"></label>
           <label v-if="s.allRepos.mapC(!_)" class="field"><span>ブランチ（ポーリングの対象。空なら既定のブランチ）</span><input type="text" v-model="s.branch"></label>
-          <label class="field"><span>アクセストークン（ポーリングする場合。読み取り権限だけで十分。一括監視では最近更新された20件のリポジトリを確認します。保存後は表示されません）</span><input type="password" v-model="s.token" autocomplete="new-password"></label>
+          <label v-if='s.provider.mapC(_ == "bitbucket")' class="field"><span>メールアドレス（Atlassian の API トークンを使うとき。リポジトリ・ワークスペースのアクセストークンなら空）</span>
+            <input type="email" v-model="s.tokenUser" autocomplete="off" placeholder="you@example.com"></label>
+          <label class="field"><span>アクセストークン（ポーリング・過去の分の取り込みに使う。読み取り権限だけで十分。一括監視のポーリングでは最近更新された20件のリポジトリを確認します。保存後は表示されません）</span><input type="password" v-model="s.token" autocomplete="new-password"></label>
+          <p v-if='s.provider.mapC(_ == "bitbucket")' class="muted small">Atlassian の API トークンは、Atlassian のアカウントの「セキュリティ → API トークン」で、Bitbucket のリポジトリの読み取りの権限（スコープ）を付けて作ります（プランを問いません）。
+            そのアカウントが見られるリポジトリを読めます。</p>
           <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
         </form>
     </Modal>
@@ -151,4 +192,5 @@ def secretHelp(p: String): String = p match {
 <style scoped>
 .hook { margin: .4rem 0; }
 .hook code { word-break: break-all; }
+.backfill { flex-wrap: wrap; gap: .5rem; align-items: center; margin: .4rem 0; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; }
 </style>

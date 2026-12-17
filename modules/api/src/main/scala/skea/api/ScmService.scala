@@ -104,7 +104,8 @@ final class ScmService(integ: IntegrationStore,
         }.map(_.sum)
     }
 
-  def linkAll(r: RepoRow, commits: List[ScmCommit]): IO[Int] =
+  /** コミットをメッセージのタスクIDでタスクにリンクする。emit が false なら出来事を出さない（過去の分の取り込み）。 */
+  def linkAll(r: RepoRow, commits: List[ScmCommit], emit: Boolean = true): IO[Int] =
     projects.find(r.projectId).flatMap {
       case None => IO.pure(0)
       case Some(p) =>
@@ -115,6 +116,7 @@ final class ScmService(integ: IntegrationStore,
             tasks.linkCommit(tid, r.id, repo, c.sha, c.message, safeUrl(c.url), c.author, c.branch, c.at).flatMap {
               isNew =>
                 if !isNew then IO.pure(0)
+                else if !emit then IO.pure(1)
                 else
                   hub.emitSystem(
                     p.id,
@@ -143,8 +145,9 @@ final class ScmService(integ: IntegrationStore,
   /**
    * プルリクエストを、タイトル・説明・ブランチ名のタスクキーでタスクにリンクする。
    * 新しくリンクしたら pull.linked、マージされたら pull.merged を出す（自動化のトリガー。マージでタスクを完了にするなど）。
+   * emit が false なら出さない（過去の分の取り込み. 古いマージで自動化が動かないように. 数は新しく紐付けたものだけ）。
    */
-  def linkPull(r: RepoRow, pr: ScmPull): IO[Int] =
+  def linkPull(r: RepoRow, pr: ScmPull, emit: Boolean = true): IO[Int] =
     projects.find(r.projectId).flatMap {
       case None => IO.pure(0)
       case Some(p) =>
@@ -177,7 +180,8 @@ final class ScmService(integ: IntegrationStore,
                 val linked = hub.emitSystem(p.id, Some(tid), "scm", EventKind.PullLinked, detail).whenA(prev.isEmpty)
                 val merged = hub.emitSystem(p.id, Some(tid), "scm", EventKind.PullMerged, detail)
                   .whenA(pr.state == "merged" && !prev.contains("merged"))
-                (linked *> merged).as(1)
+                // 過去の分の取り込み（emit なし）では、新しく紐付けたものだけを数える（すでにあれば状態を書き直すだけ）
+                (linked *> merged).whenA(emit).as(if !emit && prev.isDefined then 0 else 1)
               }
           }).map(_.sum)
         }
@@ -220,6 +224,86 @@ final class ScmService(integ: IntegrationStore,
             linkAll(r, cs).flatTap(_ => integ.markPolled(r.id, cs.headOption.map(_.sha))).map(Right(_))
       }
     }
+
+  // ---------------------------------------------------------------- 過去の分の取り込み
+
+  /**
+   * 過去の分（コミット・プルリクエスト・ブランチ）を API で遡って読み、タスクキーで紐付ける（裏で動かし、進み具合と結果は scm_repo.backfill）。
+   * 一括監視なら、配下のすべてのリポジトリ（上限 500）. 紐付けても出来事は出さない（古いマージで自動化が一斉に動かないように）。
+   * 動いているものがあれば始めない。
+   */
+  def startBackfill(r: RepoRow, since: Option[java.time.LocalDate]): Res[RepoBackfillDto] =
+    (ScmProvider.parse(r.provider), r.token) match {
+      case (None, _) => IO.pure(Left(AppError(ErrorCode.ScmProviderUnknown)))
+      case (_, None) => IO.pure(Left(AppError(ErrorCode.ScmTokenMissing)))
+      case (Some(p), Some(token)) =>
+        (
+          NetGuard.check(r.webUrl),
+          r.apiUrl.filter(_.trim.nonEmpty).fold(IO.pure(Right(()): Either[String, Unit]))(NetGuard.check)
+        ).tupled.flatMap {
+          case (Left(m), _) => IO.pure(Left(AppError(ErrorCode.InvalidInput, m)))
+          case (_, Left(m)) => IO.pure(Left(AppError(ErrorCode.InvalidInput, m)))
+          case _ =>
+            IO.realTimeInstant.flatMap { now =>
+              val st = RepoBackfillDto("running", now, since = since.map(_.toString))
+              integ.startBackfill(r.id, st.asJson).flatMap {
+                case false => IO.pure(Left(AppError(ErrorCode.ScmBackfillRunning)))
+                case true =>
+                  val from = since.map(_.atStartOfDay(java.time.ZoneOffset.UTC).toInstant)
+                  backfillWith(r, p, token, from, st)
+                    .flatMap(done =>
+                      IO.realTimeInstant.flatMap(t =>
+                        integ.setBackfill(r.id, done.copy(state = "done", finishedAt = Some(t)).asJson)
+                      )
+                    )
+                    .handleErrorWith(e =>
+                      Log.report(ErrorCode.ScmPollFailed, s"backfill ${r.id}: ${e.getMessage}", e) *>
+                        IO.realTimeInstant.flatMap(t =>
+                          integ.setBackfill(
+                            r.id,
+                            st.copy(
+                              state = "failed",
+                              finishedAt = Some(t),
+                              errors = List(Option(e.getMessage).getOrElse("取得できませんでした").take(300))
+                            ).asJson
+                          )
+                        )
+                    )
+                    .start.as(Right(st))
+              }
+            }
+        }
+    }
+
+  /** リポジトリごとに読んで紐付ける（読めなかったリポジトリは飛ばして errors に書く. 10 リポジトリごとに進み具合を書く）。 */
+  private def backfillWith(r: RepoRow,
+                           p: ScmProvider,
+                           token: String,
+                           since: Option[java.time.Instant],
+                           st0: RepoBackfillDto): IO[RepoBackfillDto] =
+    sbirds.observe.Telemetry.span("scm.backfill", "scm.provider" -> r.provider) {
+      val names =
+        if r.allRepos then api.allRepos(p, r.webUrl, r.apiUrl, Option(r.name.trim).filter(_.nonEmpty), token)
+        else IO.pure(List(r.name))
+      names.flatMap(_.zipWithIndex.foldLeftM(st0) { case (st, (n, i)) =>
+        val one = for {
+          cs <- api.commitsSince(p, r.webUrl, r.apiUrl, n, Option.unless(r.allRepos)(r.branch).flatten, token, since)
+          c <- linkAll(r, cs.map(_.copy(repo = Some(n))), emit = false)
+          ps <- api.pullsSince(p, r.webUrl, r.apiUrl, n, token, since)
+          pl <- ps.traverse(linkPull(r, _, emit = false)).map(_.sum)
+          bs <- api.branches(p, r.webUrl, r.apiUrl, n, token)
+          b <- linkBranches(r, bs)
+        } yield st.copy(
+          repos = st.repos + 1,
+          commits = st.commits + c,
+          pulls = st.pulls + pl,
+          branches = st.branches + b
+        )
+        one.handleError(e =>
+          st.copy(errors = (st.errors :+ s"$n: ${Option(e.getMessage).getOrElse("読めませんでした").take(200)}").take(10))
+        ).flatTap(x => integ.setBackfill(r.id, x.asJson).whenA((i + 1) % 10 == 0))
+      })
+    } <* Integrations.called("scm.backfill", "ok")
 
   /** トークンを登録したリポジトリを5分ごとに確認する（複数ノードでも1つだけが動く）。 */
   def pollLoop: IO[Nothing] =

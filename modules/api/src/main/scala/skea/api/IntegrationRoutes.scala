@@ -55,6 +55,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
     case req @ PUT -> Root / "api" / "repos" / UuidVar(id) => putRepo(req, id)
     case req @ DELETE -> Root / "api" / "repos" / UuidVar(id) => deleteRepo(req, id)
     case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "poll" => postRepoPoll(req, id)
+    case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "backfill" => postRepoBackfill(req, id)
     case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "secret" => postRepoSecret(req, id)
     case req @ POST -> Root / "hooks" / "scm" / UuidVar(id) => postHooksScm(req, id)
   }
@@ -212,7 +213,8 @@ final class IntegrationRoutes(integ: IntegrationStore,
       r.hasToken,
       r.lastPolledAt,
       r.allRepos,
-      r.secret.isDefined
+      r.secret.isDefined,
+      r.backfill.flatMap(_.as[RepoBackfillDto].toOption)
     )
 
   /** 受信 Webhook のトリガーなら、新しい秘密の値（すでにあるルールでは保存されている値を使い続ける）。 */
@@ -467,6 +469,28 @@ final class IntegrationRoutes(integ: IntegrationStore,
   private def postRepoPoll(req: Request[IO], id: UUID): IO[Response[IO]] =
     withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((_, r) =>
       respond(scm.poll(r))(n => Ok(Json.obj("linked" -> n.asJson)))
+    )
+
+  /** 過去の分（コミット・プルリクエスト・ブランチ）の取り込みを裏で始める. 進み具合はリポジトリの一覧の backfill で見る. */
+  private def postRepoBackfill(req: Request[IO], id: UUID): IO[Response[IO]] =
+    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) =>
+      body[RepoBackfillReq](req)(b =>
+        b.since.map(_.trim).filter(_.nonEmpty).traverse(d =>
+          scala.util.Try(java.time.LocalDate.parse(d)).toOption
+        ) match {
+          case None => err(ErrorCode.ScmBackfillSinceInvalid)
+          case Some(since) =>
+            respond(scm.startBackfill(r, since))(st =>
+              activity.auditBy(
+                s,
+                "repo.backfill",
+                r.projectId,
+                Json.obj("repo" -> r.id.asJson, "since" -> st.since.asJson)
+              ) *>
+                Accepted(st)
+            )
+        }
+      )
     )
 
   /** Webhook の署名の秘密を作り直す（新しい値は、この応答でだけ返す）. */
