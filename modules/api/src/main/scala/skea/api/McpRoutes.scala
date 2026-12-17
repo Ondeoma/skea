@@ -352,6 +352,34 @@ final class McpRoutes(api: HttpRoutes[IO],
         )
     },
     Tool(
+      "add_attachment",
+      "タスクにファイルを添付する（画面の画像・PDF など. 中身は base64 で渡す. 上限 10MB）。" +
+        "添付したファイルをコメントや説明で見せるときは、返ってきた Markdown（画像は ![名前](URL)）を本文に書く。",
+      schema(
+        List("key", "name", "data"),
+        "key" -> str("タスクID"),
+        "name" -> str("ファイル名（例: 修正後.png）"),
+        "data" -> str("ファイルの中身の base64（data:image/png;base64,… の形でもよい）"),
+        "contentType" -> str("ファイルの種類（例: image/png・application/pdf. 省略すると data: の種類、無ければ application/octet-stream）"),
+        "internal" -> bool("ヘルプデスクの内部メモに貼るもの（窓口の\"ユーザ\"には見せない）")
+      ),
+      readOnly = false
+    ) {
+      (call, a) =>
+        (need(a, "key"), need(a, "name"), need(a, "data")).tupled
+          .flatMap((k, n, d) => McpCaller.fileData(n, d, opt(a, "contentType")).map(f => (k, f)))
+          .withArgs { (k, f) =>
+            val internal = a.get[Boolean]("internal").contains(true)
+            val uri = path("api", "tasks", k, "attachments").withQueryParam("internal", internal.toString)
+            call.upload(uri, f).map(_.map { j =>
+              val (name, url) = (s(j, "fileName"), s(j, "url"))
+              val md = if s(j, "contentType").startsWith("image/") then s"![$name]($url)" else s"[$name]($url)"
+              s"添付しました: $name（${j.hcursor.get[Long]("size").getOrElse(0L)} バイト）\n" +
+                s"本文に書くときの Markdown: $md\nタスク: $base/tasks/$k"
+            })
+          }
+    },
+    Tool(
       "log_work",
       "作業時間を記録する。",
       schema(
@@ -606,7 +634,9 @@ final class McpRoutes(api: HttpRoutes[IO],
       batchTooLarge = n => s"バッチは${n}件までです",
       readOnlyDenied = "参照専用の APIキーでは変更できません",
       hideDenied = false,
-      oauth = oauth
+      oauth = oauth,
+      // add_attachment が base64 でファイル（10MB まで）を受け取るので、本文の上限を広げる
+      maxBodyBytes = Some(McpCaller.MaxBodyBytesWithFiles)
     )
     val tools = McpRoutes.this.tools
     def session(req: Request[IO], auth: Authorization) =

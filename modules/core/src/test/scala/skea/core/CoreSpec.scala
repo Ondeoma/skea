@@ -157,10 +157,15 @@ class CoreSpec extends munit.FunSuite {
       """<h1>見出し</h1><ul><li><p>a</p></li><li><p><strong>b</strong></p></li></ul><p>本文 <a href="https://example.com" target="_blank" rel="noopener noreferrer nofollow">リンク</a></p>"""
     )
     assert(RichText.isBlank(RichText.fromPlain("  ")))
+    // 表（TI-1 のコメントのように行末に「  」が付いていても）は表として描く
+    assertEquals(
+      RichText.toHtml(RichText.fromMarkdown("| 画面 | 修正前 |  \n|---|---|  \n| 一覧 | `x` |")),
+      "<table><tbody><tr><th><p>画面</p></th><th><p>修正前</p></th></tr><tr><td><p>一覧</p></td><td><p><code>x</code></p></td></tr></tbody></table>"
+    )
     // 見出しの形でない「#」で始まる行で止まらない（以前は同じ行を繰り返してメモリを使い果たした）
     assertEquals(
       RichText.toHtml(RichText.fromMarkdown("#123 の続き\n#!/bin/sh\n####### 7つ\n本文")),
-      "<p>#123 の続き</p><p>#!/bin/sh</p><p>####### 7つ</p><p>本文</p>"
+      "<p>#123 の続き<br>#!/bin/sh<br>####### 7つ<br>本文</p>"
     )
   }
 
