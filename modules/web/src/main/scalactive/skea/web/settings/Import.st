@@ -13,6 +13,7 @@ case class State(fileName: RV[String] = RV(""),
                  mapping: RV[Map[String, String]] = RV(Map.empty),
                  result: RV[Option[(Boolean, ImportResultDto)]] = RV(None),
                  keepKey: RV[Boolean] = RV(false),
+                 keepNumbers: RV[Boolean] = RV(false),
                  keyField: RV[String] = RV("Jira の課題キー"),
                  jiraSite: RV[String] = RV(""),
                  jiraEmail: RV[String] = RV(""),
@@ -160,7 +161,7 @@ def run(s: State, dryRun: Boolean): Unit = {
       JiraAuth(s.jiraSite.v.trim, Some(s.jiraEmail.v.trim).filter(_.nonEmpty), s.jiraToken.v.trim))
     val (made, people) = names(s).map(n => n -> personOf(s, n)).partition(_._2 == NewPerson)
     val req = ImportReq(rows, dryRun, Option.when(s.keepKey.v)(s.keyField.v.trim).filter(_.nonEmpty), jira, people.toMap, isJira(s).v,
-      made.map((n, _) => n -> newName(s, n)).toMap)
+      made.map((n, _) => n -> newName(s, n)).toMap, keepNumbers = s.keepNumbers.v)
     Toasts.report(s.act.run(Api.post[ImportResultDto](s"/api/projects/${Store.pid}/import", req.asJson))) { r =>
       s.result := Some((dryRun, r))
       if (!dryRun) { Toasts.show(s"${r.created} 件のタスクを取り込みました"); Store.reloadMeta(); Store.changed() }
@@ -211,6 +212,8 @@ def template(): Unit = {
   val ex2 = List("パスワードの再設定", "A-2", "A-1", "", "作業前", "", "", "", "", "2026-12-05", "").map(Csv.quote).mkString(",")
   Csv.download("skea-import-sample.csv", List(head, ex, ex2))
 }
+/** このプロジェクトのキー（番号をそろえる説明に出す）. */
+def projectKey = Store.meta.mapC(_.map(_.project.key).getOrElse(""))
 </script>
 
 <template>
@@ -259,6 +262,11 @@ def template(): Unit = {
         <label class="small"><input type="checkbox" v-model="s.keepKey"> 元の課題キーをカスタムフィールドに残す</label>
         <input v-if="s.keepKey" type="text" class="small" v-model="s.keyField" placeholder="フィールドの名前">
       </div>
+      <div class="row">
+        <label class="small"><input type="checkbox" v-model="s.keepNumbers"> 元の課題キーの番号をそのままタスクの番号にする（{{ projectKey }}-117 → {{ projectKey }}-117）</label>
+      </div>
+      <p v-if="s.keepNumbers" class="muted small">課題キーが「{{ projectKey }}-番号」の行を、その番号で作ります（欠番は空けたまま。次に作るタスクは、いちばん大きい番号の次）。
+        番号が読めない行・すでにあるタスクと番号がぶつかる行は取り込みません（「確認」で分かります）。削除したタスクの番号は使えます。</p>
       <p v-if="s.keepKey" class="muted small">この名前のテキストのフィールドに、課題キー（「課題キー」の列。なければ「元のID」が課題キーの形のとき）を入れます。フィールドがなければ作ります（プロジェクトの管理者だけ）。</p>
       <template v-if="hasAttach(s)">
         <h3>添付ファイル（Jira から取る）</h3>

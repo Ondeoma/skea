@@ -85,6 +85,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case AttachmentStorageNotConfigured extends ErrorCode("SKEA-2049", 503, "添付ファイルの保存先（S3）が設定されていません")
   case AttachmentNotFound extends ErrorCode("SKEA-2050", 404, "添付ファイルが見つかりません")
   case AttachmentContentMissing extends ErrorCode("SKEA-2052", 404, "ファイルの中身が見つかりません")
+  case TaskNumberTaken extends ErrorCode("SKEA-2053", 409, "その番号のタスクはすでにあります")
+  case TaskNumberInvalid extends ErrorCode("SKEA-2054", 400, "タスクの番号は 1 以上にしてください")
   case TaskBulkEmpty extends ErrorCode("SKEA-2051", 400, "タスクを選んでください")
   case NameTaken extends ErrorCode("SKEA-3001", 409, "同じ名前のものがあります")
   case ItemNotFound extends ErrorCode("SKEA-3002", 404, "見つかりません")

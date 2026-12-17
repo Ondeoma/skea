@@ -64,11 +64,12 @@ final class TaskService(tasks: TaskStore,
              notify: Boolean = true,
              need: Role = Role.Edit,
              imported: Set[UUID] = Set.empty,
-             inquiry: Boolean = false): Res[TaskDto] =
+             inquiry: Boolean = false,
+             number: Option[Long] = None): Res[TaskDto] =
     sbirds.observe.Telemetry.span(
       "task.create",
       "project.id" -> projectId.toString
-    )(createImpl(op, projectId, r, notify, need, imported, inquiry))
+    )(createImpl(op, projectId, r, notify, need, imported, inquiry, number))
       .flatTap(res => IO.whenA(res.isRight)(sbirds.observe.Metrics.count("skea.tasks.created", "via" -> op.via)))
 
   private def createImpl(op: Op,
@@ -77,7 +78,8 @@ final class TaskService(tasks: TaskStore,
                          notify: Boolean,
                          need: Role,
                          imported: Set[UUID],
-                         inquiry: Boolean): Res[TaskDto] =
+                         inquiry: Boolean,
+                         number: Option[Long]): Res[TaskDto] =
     (needWrite(op), Dates.parse(r.startDate, "開始日"), Dates.parse(r.dueDate, "期日")).tupled match {
       case Left(f) => IO.pure(Left(f))
       case Right(_) if r.title.trim.isEmpty => IO.pure(Left(AppError(ErrorCode.TaskTitleRequired)))
@@ -107,7 +109,8 @@ final class TaskService(tasks: TaskStore,
               Some(r.reporterId.getOrElse(op.userId)),
               start,
               due,
-              inquiry
+              inquiry,
+              number
             ).flatMap {
               case Left(f) => IO.pure(Left(f))
               case Right(t) =>

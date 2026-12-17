@@ -229,13 +229,14 @@ final class ImportService(projects: ProjectStore,
       newPeople(req),
       projects.fields(projectId),
       help.groups(projectId),
-      help.project(projectId).map(_.exists(_.helpdesk))
-    ).tupled.flatMap { (sts, sprints, aud, rq, imported, made, fieldDefs, groups, helpdesk) =>
+      help.project(projectId).map(_.exists(_.helpdesk)),
+      tasks.numbers(projectId)
+    ).tupled.flatMap { (sts, sprints, aud, rq, imported, made, fieldDefs, groups, helpdesk, used) =>
       users.namesAndEmails((aud ++ rq).map(_.id)).map(all =>
-        (sts, sprints, aud.map(_.id).toSet, rq.map(_.id).toSet, all, imported, made, fieldDefs, groups, helpdesk)
+        (sts, sprints, aud.map(_.id).toSet, rq.map(_.id).toSet, all, imported, made, fieldDefs, groups, helpdesk, used)
       )
     }.flatMap {
-      (sts, sprints, agents, requesterIds, all, imported, made, fieldDefs, groups, helpdesk) =>
+      (sts, sprints, agents, requesterIds, all, imported, made, fieldDefs, groups, helpdesk, used) =>
         // members は報告者・コメントの作成者にできる人（ヘルプデスクの"ユーザ"を含む）. 担当者は agents（閲覧以上）だけ
         val members = all.map(_._1).toSet
         val warnings = List.newBuilder[String]
@@ -390,7 +391,34 @@ final class ImportService(projects: ProjectStore,
         }
         val bad = prepared.filter(_._2.title.trim.isEmpty).map(_._1)
         bad.foreach(r => warnings += s"${r}行目: タイトルがないため取り込みません")
-        val good = prepared.filterNot(p => bad.contains(p._1))
+        val good0 = prepared.filterNot(p => bad.contains(p._1))
+        // 元の課題キーの番号をそろえる（keepNumbers）: 「<このプロジェクトのキー>-<番号>」の行をその番号で作る. 番号が読めない行・
+        // 削除していないタスクとぶつかる行・ほかの行と重なる行は作らない（連番で作ると、あとの行の番号とぶつかるため）
+        val (projectKey, usedNumbers) = used
+        val numberRe = ("(?i)^" + java.util.regex.Pattern.quote(projectKey) + "-([0-9]{1,9})$").r
+        val numbers = scala.collection.mutable.Map.empty[Int, Long]
+        val good =
+          if !req.keepNumbers then good0
+          else {
+            val taken = scala.collection.mutable.Map.empty[Long, Int]
+            good0.sortBy(_._1).filter { p =>
+              val row = p._1
+              keyOf(p._2).flatMap(k => numberRe.findFirstMatchIn(k.trim)).flatMap(_.group(1).toLongOption).filter(_ >
+                0) match {
+                case None =>
+                  warnings += s"${row}行目: 元の課題キー「${keyOf(p._2).getOrElse("")}」から $projectKey の番号を読めないため取り込みません"
+                  false
+                case Some(n) if usedNumbers.get(n).contains(false) =>
+                  warnings += s"${row}行目: $projectKey-$n はすでにあるため取り込みません"; false
+                case Some(n) if taken.contains(n) =>
+                  warnings += s"${row}行目: $projectKey-$n は ${taken(n)}行目と重なるため取り込みません"; false
+                case Some(n) =>
+                  if usedNumbers.get(n).contains(true) then
+                    warnings += s"${row}行目: 削除したタスクの $projectKey-$n の番号を使います"
+                  taken(n) = row; numbers(row) = n; true
+              }
+            }.sortBy(p => prepared.indexWhere(_._1 == p._1))
+          }
         // 添付ファイル・コメントを足す行（行番号・行・すでにあるタスク）
         val appends = appendRows.map((r, i) => (i + 1, r, existing(r).get))
         // 添付ファイルの URL と、コメントの日時を確かめる（作る行と足す行の両方）
@@ -490,7 +518,8 @@ final class ImportService(projects: ProjectStore,
                   notify = false,
                   imported = placeholders,
                   // 問い合わせの印: 書いてあればそのとおり. なければ、ヘルプデスクで報告者がエージェントでない（"ユーザ"・取り込みで作った人）とき
-                  inquiry = helpdesk && r.inquiry.getOrElse(rp.exists(id => !agents(id)))
+                  inquiry = helpdesk && r.inquiry.getOrElse(rp.exists(id => !agents(id))),
+                  number = numbers.get(row)
                 )
                 // 共有先（通知は出さない. 見えるようになった人はウォッチャーにする）
                 _ <- res.toOption.filter(_ => gs.nonEmpty || us.nonEmpty).traverse_(t =>

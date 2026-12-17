@@ -24,14 +24,18 @@ trait TaskWriteStore extends TxStore {
 
   // ---------------------------------------------------------------- 作成
 
-  /** タスクを作る。番号はプロジェクトの task_seq で採番する（行ロックで直列化）。 */
+  /**
+   * タスクを作る。番号はプロジェクトの task_seq で採番する（行ロックで直列化）。
+   * number を渡すと、その番号で作る（取り込みで元の課題キーの番号をそろえる. numbered を見る）。
+   */
   def create(projectId: UUID,
              r: CreateTaskReq,
              descText: String,
              reporter: Option[UUID],
              start: Option[LocalDate],
              due: Option[LocalDate],
-             inquiry: Boolean = false): IO[Either[AppError, TaskCore]] = tx {
+             inquiry: Boolean = false,
+             number: Option[Long] = None): IO[Either[AppError, TaskCore]] = tx {
     val id = UUID.randomUUID()
     for {
       statusOk <- r.statusId.traverse(s =>
@@ -58,46 +62,76 @@ trait TaskWriteStore extends TxStore {
           (r.statusId.orElse(defaultStatus)) match {
             case None => fail(AppError(ErrorCode.TaskNoStatus))
             case Some(status) =>
-              for {
-                seq <-
-                  sql"update project set task_seq = task_seq + 1 where id = $projectId returning task_seq, key".query[(
-                    Long,
-                    String
-                  )].unique
-                last <- sql"""select max(rank collate "C") from task where project_id = $projectId""".query[Option[
-                  String
-                ]].unique
-                cat <- sql"select category from status where id = $status".query[String].unique
-                _ <-
-                  sql"""insert into task (id, project_id, number, key, parent_id, title, description, description_text, status_id, sprint_id,
+              numbered(projectId, number).flatMap {
+                case Left(e) => fail[TaskCore](e)
+                case Right(seq) =>
+                  for {
+                    last <- sql"""select max(rank collate "C") from task where project_id = $projectId""".query[Option[
+                      String
+                    ]].unique
+                    cat <- sql"select category from status where id = $status".query[String].unique
+                    _ <-
+                      sql"""insert into task (id, project_id, number, key, parent_id, title, description, description_text, status_id, sprint_id,
                              assignee_id, reporter_id, start_date, due_date, rank, resolved_at, priority, type, inquiry)
                            values ($id, $projectId, ${seq._1}, ${seq._2 + "-" +
-                      seq._1}, ${r.parentId}, ${r.title.trim}, ${r.description},
+                          seq._1}, ${r.parentId}, ${r.title.trim}, ${r.description},
                              $descText, $status, ${r.sprintId}, ${r.assigneeId}, $reporter, $start, $due,
                              ${FractionalIndex.after(last)}, ${Option.when(cat == StatusCategory.Done)(Instant.now())},
                              ${r.priority.filter(Priority.all.contains).getOrElse(Priority.Medium)},
                              ${r.taskType.filter(
-                      TaskType.all.contains
-                    ).getOrElse(TaskType.Task)}, $inquiry)""".update.run
-                _ <- r.labelIds.distinct.traverse_(l =>
-                  sql"insert into task_label (task_id, label_id) select $id, id from label where id = $l and project_id = $projectId".update.run
-                )
-                _ <- (reporter.toList ++ r.assigneeId.toList).distinct.traverse_(u =>
-                  sql"insert into task_watcher (task_id, user_id) values ($id, $u) on conflict do nothing".update.run
-                )
-                fe <- setFieldsC(
-                  projectId,
-                  id,
-                  r.fields.toList.flatMap((k, v) => uuidOpt(k).map(_ -> Option(v).filterNot(_.isNull)))
-                )
-                res <- fe match {
-                  case Left(e) => fail[TaskCore](e)
-                  case Right(_) => coreC(id).map(_.toRight(AppError(ErrorCode.TaskNotFound)))
-                }
-              } yield res
+                          TaskType.all.contains
+                        ).getOrElse(TaskType.Task)}, $inquiry)""".update.run
+                    _ <- r.labelIds.distinct.traverse_(l =>
+                      sql"insert into task_label (task_id, label_id) select $id, id from label where id = $l and project_id = $projectId".update.run
+                    )
+                    _ <- (reporter.toList ++ r.assigneeId.toList).distinct.traverse_(u =>
+                      sql"insert into task_watcher (task_id, user_id) values ($id, $u) on conflict do nothing".update.run
+                    )
+                    fe <- setFieldsC(
+                      projectId,
+                      id,
+                      r.fields.toList.flatMap((k, v) => uuidOpt(k).map(_ -> Option(v).filterNot(_.isNull)))
+                    )
+                    res <- fe match {
+                      case Left(e) => fail[TaskCore](e)
+                      case Right(_) => coreC(id).map(_.toRight(AppError(ErrorCode.TaskNotFound)))
+                    }
+                  } yield res
+              }
           }
     } yield res
   }
+
+  /**
+   * 作るタスクの番号とプロジェクトのキー（project の行をロックして直列化する）。number が無ければ task_seq の次.
+   * number があれば、その番号（task_seq は大きいほうにする. 次の新しいタスクがその次の番号になるように）. 削除していないタスクが
+   * その番号なら誤り. 削除したタスク（論理削除）がその番号なら、そのタスクの番号を負の数に、キーを「キー~ID の先頭」に付け替えて空ける.
+   */
+  private def numbered(projectId: UUID, number: Option[Long]): ConnectionIO[Either[AppError, (Long, String)]] =
+    number match {
+      case None =>
+        sql"update project set task_seq = task_seq + 1 where id = $projectId returning task_seq, key".query[(
+          Long,
+          String
+        )]
+          .unique.map(Right(_))
+      case Some(n) if n < 1 =>
+        (Left(AppError(ErrorCode.TaskNumberInvalid)): Either[AppError, (Long, String)]).pure[ConnectionIO]
+      case Some(n) =>
+        for {
+          key <-
+            sql"update project set task_seq = greatest(task_seq, $n) where id = $projectId returning key".query[String]
+              .unique
+          live <-
+            sql"select exists(select 1 from task where project_id = $projectId and number = $n and deleted_at is null)"
+              .query[Boolean].unique
+          _ <- if live then ().pure[ConnectionIO]
+          else
+            sql"""update task set number = (select coalesce(min(number), 0) - 1 from task where project_id = $projectId and number < 0),
+                    key = key || '~' || left(id::text, 8)
+                  where project_id = $projectId and number = $n and deleted_at is not null""".update.run.void
+        } yield Either.cond(!live, (n, key), AppError(ErrorCode.TaskNumberTaken, s"$key-$n はすでにあります"))
+    }
 
   /** カスタムフィールドの値を検証して保存する（値が None なら削除）。 */
   private def setFieldsC(projectId: UUID,

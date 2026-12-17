@@ -36,6 +36,17 @@ trait TaskImportStore extends TxStore {
       tx(Update[(String, UUID)]("update task set import_ref = ? where id = ?").updateMany(refs.map(_.swap))).void
 
   /** プロジェクトの取り込んだタスク（元の課題キー → タスクのID・キー）。 */
+  /** プロジェクトのキーと、使っている番号（番号 → 削除したタスクか）. 取り込みで元の課題キーの番号をそろえるときに確かめる. */
+  def numbers(projectId: UUID): IO[(String, Map[Long, Boolean])] = tx(
+    for {
+      key <- sql"select key from project where id = $projectId".query[String].unique
+      ns <- sql"select number, deleted_at is not null from task where project_id = $projectId and number > 0".query[(
+        Long,
+        Boolean
+      )].to[List]
+    } yield (key, ns.toMap)
+  )
+
   def importRefs(projectId: UUID): IO[Map[String, (UUID, String)]] = tx(
     sql"""select import_ref, id, key from task
           where project_id = $projectId and import_ref is not null and deleted_at is null

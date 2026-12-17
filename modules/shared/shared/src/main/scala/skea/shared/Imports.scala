@@ -157,7 +157,8 @@ final case class ImportReq(rows: List[ImportRow],
                            jira: Option[JiraAuth] = None,
                            people: Map[String, String] = Map.empty,
                            jiraMarkup: Boolean = false,
-                           newPeople: Map[String, String] = Map.empty) derives Encoder.AsObject
+                           newPeople: Map[String, String] = Map.empty,
+                           keepNumbers: Boolean = false) derives Encoder.AsObject
 object ImportReq {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportReq] = ConfiguredDecoder.derived[ImportReq]

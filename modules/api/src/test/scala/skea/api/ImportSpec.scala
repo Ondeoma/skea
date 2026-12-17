@@ -488,4 +488,80 @@ class ImportSpec extends ApiDbSuite {
       }
     } yield ()
   }
+
+  withEnv("元の課題キーの番号をそのまま使う（keepNumbers）: 欠番を空け、ぶつかる行は作らず、削除したタスクの番号は使える") { env =>
+    val pkey = "N" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val site = "https://example.atlassian.net/browse"
+    def detail(t: String, key: String) = env.get(t, s"/api/tasks/$key").map(_._2.as[TaskDetailDto].toOption.get)
+    def keyOf(r: (Status, Json)) = r._2.hcursor.get[String]("key").toOption.get
+    for {
+      a <- env.user("番号 花子")
+      (adm, at) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      p <- env.post(at, "/api/projects", CreateProjectReq(pkey, "番号", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      // 先に 2 つ作り（-1・-2）、-1 を消す（論理削除でも番号は使える）
+      t1 <- env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq("消す").asJson).map(keyOf)
+      t2 <- env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq("残す").asJson).map(keyOf)
+      _ = assertEquals((t1, t2), (s"$pkey-1", s"$pkey-2"))
+      _ <- env.call(at, Method.DELETE, s"/api/tasks/$t1", None).map(r => assertEquals(r._1, Status.NoContent))
+      rows = List(
+        // 子を先に書いても、番号は元のキーで決まる
+        ImportRow(
+          "子",
+          ref = Some("10003"),
+          key = Some(s"$pkey-3"),
+          parentRef = Some("10005"),
+          description = Some(s"親は $site/$pkey-5")
+        ),
+        ImportRow(
+          "親",
+          ref = Some("10005"),
+          key = Some(s"$pkey-5"),
+          links = List(ImportLink(LinkKind.Relates, s"$pkey-3"))
+        ),
+        ImportRow("消したものと同じ番号", ref = Some("10001"), key = Some(s"$pkey-1")),
+        ImportRow("ぶつかる", ref = Some("10002"), key = Some(s"$pkey-2")),
+        ImportRow("ほかのキー", ref = Some("20009"), key = Some("X-9")),
+        ImportRow("重なる", ref = Some("10006"), key = Some(s"$pkey-5"))
+      )
+      dry <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = true, keepNumbers = true).asJson)
+        .map(_._2.as[ImportResultDto].toOption.get)
+      _ = assertEquals(
+        (dry.created, dry.warnings),
+        (
+          3,
+          List(
+            s"3行目: 削除したタスクの $pkey-1 の番号を使います",
+            s"4行目: $pkey-2 はすでにあるため取り込みません",
+            s"5行目: 元の課題キー「X-9」から $pkey の番号を読めないため取り込みません",
+            s"6行目: $pkey-5 は 2行目と重なるため取り込みません"
+          )
+        )
+      )
+      res <- env.post(at, s"/api/projects/$pid/import", ImportReq(rows, dryRun = false, keepNumbers = true).asJson)
+        .map(_._2.as[ImportResultDto].toOption.get)
+      _ = assertEquals(res.created, 3)
+      _ = assertEquals(
+        res.keys,
+        Map("10003" -> s"$pkey-3", "10005" -> s"$pkey-5", "10001" -> s"$pkey-1")
+      )
+      c <- detail(at, s"$pkey-3")
+      _ = assertEquals((c.task.title, c.task.parentId.isDefined), ("子", true))
+      // 課題リンクの差し替えは、同じ番号のキーにつながる
+      _ = assertEquals(links(c.description.get), List(s"$pkey-5" -> s"/tasks/$pkey-5"))
+      _ = assertEquals(res.links, 1)
+      _ <- detail(at, s"$pkey-1").map(d => assertEquals(d.task.title, "消したものと同じ番号"))
+      _ <- detail(at, s"$pkey-2").map(d => assertEquals(d.task.title, "残す"))
+      // 次の新しいタスクは、いちばん大きい番号の次（欠番の -4 は空けたまま）
+      next <- env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq("次").asJson).map(keyOf)
+      _ = assertEquals(next, s"$pkey-6")
+      _ <- env.get(at, s"/api/tasks/$pkey-4").map(r => assertEquals(r._1, Status.NotFound))
+      // 番号を指定しない取り込みは、今までどおり続きの番号
+      plain <- env.post(at, s"/api/projects/$pid/import", ImportReq(List(ImportRow("ふつう")), dryRun = false).asJson)
+        .map(_._2.as[ImportResultDto].toOption.get)
+      _ = assertEquals(plain.created, 1)
+      _ <- detail(at, s"$pkey-7").map(d => assertEquals(d.task.title, "ふつう"))
+    } yield ()
+  }
 }
