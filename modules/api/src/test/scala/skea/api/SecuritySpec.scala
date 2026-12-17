@@ -71,13 +71,15 @@ class SecuritySpec extends ApiDbSuite {
     for {
       h <- helpdesk(env)
       ((_, at), (_, rt), pid) = h
-      mail = s"${UUID.randomUUID().toString.take(8)}@example.com"
-      o <- env.user("名簿 三郎", Some(mail))
+      tag = UUID.randomUUID().toString.take(8)
+      mail = s"$tag@example.com"
+      // 名前は毎回変える（テスト用の DB に同じ名前が溜まると、一覧の件数の上限からこぼれる）
+      o <- env.user(s"名簿 三郎 $tag", Some(mail))
       e <- env.user("編集 四郎")
       (ed, et) = e
       _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(ed.id, Roles.Edit).asJson)
       _ <- env.get(rt, "/api/users?q=" + enc("名簿")).map(r => assertEquals(r._2, Json.arr(), "\"ユーザ\"には返さない"))
-      _ <- env.get(et, "/api/users?q=" + enc("名簿")).map(r =>
+      _ <- env.get(et, "/api/users?q=" + enc(s"名簿 三郎 $tag")).map(r =>
         assert(r._2.noSpaces.contains(o._1.id.toString), "エージェントは名前で引ける")
       )
       _ <- env.get(et, "/api/users?q=" + enc(mail)).map(r => assertEquals(r._2, Json.arr(), "編集者はメールアドレスでは引けない"))
