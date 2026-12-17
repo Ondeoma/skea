@@ -25,12 +25,14 @@ val routes: PathPatternRoutes = List(
   ("/settings", _ => MySettingsView()),
   ("/admin", _ => AdminView()),
   ("/help", _ => HelpHome()),
+  ("/help/search", _ => HelpSearchView()),
   ("/help/t/:key", r => HelpTask(taskKey = r.pathname.groups("key"))),
   ("/help/:key", r => HelpPortal(key = r.pathname.groups("key"))),
 )
 
 /** 窓口の案内（/help/KEY）はログインしていなくても見られる. */
-def isPortal(path: String): Boolean = path.matches("^/help/[^/]+/?$") && !path.startsWith("/help/t/")
+def isPortal(path: String): Boolean =
+  path.matches("^/help/[^/]+/?$") && !path.startsWith("/help/t/") && !path.matches("^/help/search/?$")
 
 /** ログインしている人の情報を読み、プロジェクトと窓口を読む. 問い合わせする"ユーザ"だけの人は窓口の画面にする. */
 def start(s: State, me: MeDto): Unit = {
@@ -72,6 +74,12 @@ def search(s: State): Unit = {
   Router.go("/search?q=" + Api.enc(q))
 }
 
+/** 問い合わせの検索（窓口をまたぐ）を開く. */
+def helpSearch(s: State): Unit = {
+  val q = s.q.v.trim
+  Router.go("/help/search" + (if (q.isEmpty) "" else "?q=" + Api.enc(q)))
+}
+
 def logout(): Unit = Api.logout().onComplete(r => dom.window.location.href = r.getOrElse("/"))
 
 /** 表示中のプロジェクトのキー. */
@@ -89,6 +97,8 @@ def loggedIn = Store.me.mapC(_.isDefined)
 /** エージェントとしての画面（プロジェクトの切り替え・検索）を出すか. */
 def agentUi = computed { Store.me.v.isDefined && !Store.helpOnly.v }
 def hasPortals = Store.helpProjects.mapC(_.nonEmpty)
+/** 問い合わせする"ユーザ"だけの人の画面（ヘッダに問い合わせの検索を出す）. */
+def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
 </script>
 
 <template>
@@ -104,6 +114,10 @@ def hasPortals = Store.helpProjects.mapC(_.nonEmpty)
       <input type="search" v-model="s.q" placeholder="タスクを検索（例: ログイン assignee:me）">
     </form>
     <RouterLink v-if="agentUi" to="/search"><span class="icon" title="検索の画面を開く（詳細条件・保存した検索条件）">🔍</span></RouterLink>
+    <form v-if="helpUi" class="search hide-sp" @submit.prevent="helpSearch(s)">
+      <input type="search" v-model="s.q" placeholder="問い合わせを検索（例: VPN is:open）">
+    </form>
+    <RouterLink v-if="helpUi" to="/help/search"><span class="icon" title="問い合わせの検索の画面を開く（窓口・詳細条件）">🔍</span></RouterLink>
     <RouterLink v-if="loggedIn" to="/notifications">
       <span class="icon bell" title="通知">🔔<span v-if="hasUnread" class="dot">{{ unreadLabel }}</span></span>
     </RouterLink>
@@ -112,6 +126,7 @@ def hasPortals = Store.helpProjects.mapC(_.nonEmpty)
       <div v-if="s.menu" class="menu-bg" @click="s.menu := false"></div>
       <div v-if="s.menu" class="menu" @click="s.menu := false">
         <RouterLink v-if="hasPortals" to="/help">問い合わせ窓口</RouterLink>
+        <RouterLink v-if="hasPortals" to="/help/search">問い合わせの検索</RouterLink>
         <RouterLink v-if="agentUi" to="/search">タスクの検索</RouterLink>
         <RouterLink v-if="agentUi" to="/worklogs">作業時間の一覧</RouterLink>
         <RouterLink to="/notifications">通知</RouterLink>

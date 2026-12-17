@@ -9,7 +9,7 @@ import scala.scalajs.js
 
 // ヘルプデスクの窓口の検索: 検索欄（キーワードと絞り込みの構文）、よく使う絞り込み、詳細条件（入力欄から構文を組み立てる）、結果.
 // 条件は URL（?q=）に入れるので、再読み込み・戻る・URL の共有で同じ結果になる. 探せるのは自分に見える問い合わせだけ.
-// projectId が無ければ、参加しているすべての窓口をまたいで探す（窓口のトップ /help. 結果に窓口の名前を出す）.
+// projectId が無ければ、参加しているすべての窓口をまたいで探す（問い合わせの検索 /help/search. 結果に窓口の名前を出す）.
 case class Props(projectId: Option[UUID] = None, projectKey: String = "")
 
 case class State(q: RV[String] = RV("is:open"),
@@ -58,7 +58,7 @@ def run(s: State, props: Props, more: Boolean = false): Unit = {
   val q = s.q.v.trim
   val offset = if (more) s.hits.v.size else 0
   s.loading := true
-  val base = props.projectId.fold("/help")(_ => s"/help/${props.projectKey}")
+  val base = props.projectId.fold("/help/search")(_ => s"/help/${props.projectKey}")
   val params = List(
     Option.when(q != "is:open")("q=" + js.URIUtils.encodeURIComponent(q)),
     Option.when(props.projectId.isEmpty && s.portals.v.nonEmpty)("p=" + s.portals.v.mkString(","))
