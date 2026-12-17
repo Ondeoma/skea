@@ -10,6 +10,7 @@ import java.util.UUID
  * ヘルプデスクの設定（プロジェクトの管理者）. guestDomains が空なら、どのメールアドレスでもゲスト登録できる.
  * ヘルプデスクのプロジェクトは、manualSprints でなければ、すべてのタスクを1つのアクティブスプリントに置く（自動で管理）.
  * manualSprints なら、ふつうのスプリント管理（バックログ・計画中のスプリント）を使う. ボードでは完了して doneHideDays 日を過ぎたタスクを出さない.
+ * mentionAgents なら、窓口のコメントで"ユーザ"がエージェントもメンションできる（でなければ、そのタスクを見られる"ユーザ"だけ）.
  */
 final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      guestSignup: Boolean,
@@ -17,12 +18,20 @@ final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      groups: List[RequesterGroupDto],
                                      requesters: List[UserBrief],
                                      doneHideDays: Int,
-                                     manualSprints: Boolean) derives Encoder.AsObject, Decoder
+                                     manualSprints: Boolean,
+                                     mentionAgents: Boolean = false) derives Encoder.AsObject, Decoder
 final case class HelpdeskSettingsReq(helpdesk: Boolean,
                                      guestSignup: Boolean,
                                      guestDomains: List[String],
                                      doneHideDays: Option[Int] = None,
-                                     manualSprints: Option[Boolean] = None)
+                                     manualSprints: Option[Boolean] = None,
+                                     mentionAgents: Option[Boolean] = None)
+  derives Encoder.AsObject, Decoder
+
+/**
+ * メンションの候補（窓口のコメント）. agent ならエージェント、でなければそのタスクを見られる"ユーザ".
+ */
+final case class MentionOptionDto(id: UUID, name: String, avatarUrl: Option[String], agent: Boolean)
   derives Encoder.AsObject, Decoder
 
 /**

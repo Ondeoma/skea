@@ -409,6 +409,7 @@ final class TaskService(tasks: TaskStore,
   /**
    * コメントを追加する。internal は内部コメント（ヘルプデスクのエージェントだけに見え、"ユーザ"には通知しない）。
    * 本文に貼った添付は、コメントに合わせて内部・公開にする。groupMentions が false なら、まとめてのメンションは無視する（窓口からの返信）。
+   * mentionable を渡すと、その人へのメンションだけを通知する（窓口の"ユーザ"がメンションできる人）。
    * as・at は作成者・日時の指定（移行. 管理者だけ）、notify が false なら出来事・通知・メンションを出さない。
    */
   def addComment(op: Op,
@@ -416,6 +417,7 @@ final class TaskService(tasks: TaskStore,
                  body: Json,
                  internal: Boolean = false,
                  groupMentions: Boolean = true,
+                 mentionable: Option[Set[UUID]] = None,
                  as: Option[UUID] = None,
                  at: Option[java.time.Instant] = None,
                  notify: Boolean = true): Res[CommentDto] = {
@@ -430,7 +432,7 @@ final class TaskService(tasks: TaskStore,
         )(tasks.addComment(task.id, Some(as.getOrElse(op.userId)), doc, RichText.toPlain(doc), op.via, internal, at))
         _ <- tasks.markAttachments(task.id, RichText.attachmentRefs(doc), internal)
         _ <- sbirds.observe.Metrics.count("skea.comments.added", "via" -> op.via, "internal" -> internal.toString)
-        _ <- IO.whenA(notify)(notifyComment(op, task, c, doc, internal, groupMentions))
+        _ <- IO.whenA(notify)(notifyComment(op, task, c, doc, internal, groupMentions, mentionable))
       } yield Right(c)
   }
 
@@ -440,7 +442,8 @@ final class TaskService(tasks: TaskStore,
                             c: CommentDto,
                             doc: Json,
                             internal: Boolean,
-                            groupMentions: Boolean): IO[Unit] =
+                            groupMentions: Boolean,
+                            mentionable: Option[Set[UUID]]): IO[Unit] =
     for {
       _ <- hub.emit(
         op,
@@ -455,7 +458,7 @@ final class TaskService(tasks: TaskStore,
       )
       _ <- tasks.watch(task.id, op.userId).whenA(op.s.isSession)
       watchers <- tasks.watchers(task.id)
-      ms <- mentioned(task.projectId, doc, groupMentions)
+      ms <- mentioned(task.projectId, doc, groupMentions).map(m => mentionable.fold(m)(m.intersect))
       _ <- mention(op, task, Some(c.id), ms, if internal then "内部コメント" else "コメント", internal)
       _ <- notifier.send(
         NotificationKind.Comment,

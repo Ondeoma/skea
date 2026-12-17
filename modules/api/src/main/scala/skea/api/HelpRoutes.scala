@@ -54,6 +54,7 @@ final class HelpRoutes(help: HelpStore,
     case req @ POST -> Root / "api" / "help" / "projects" / UuidVar(pid) / "tasks" => postHelpProjectTasks(req, pid)
     case req @ GET -> Root / "api" / "help" / "tasks" / id => getHelpTask(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "comments" => postHelpTaskComments(req, id)
+    case req @ GET -> Root / "api" / "help" / "tasks" / id / "mention-options" => getHelpTaskMentionOptions(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "attachments" => postHelpTaskAttachments(req, id)
     case req @ GET -> Root / "api" / "help" / "attachments" / UuidVar(aid) => getHelpAttachment(req, aid)
     case req @ GET -> Root / "api" / "help" / "tasks" / id / "shares" => getHelpTaskShares(req, id)
@@ -74,6 +75,7 @@ final class HelpRoutes(help: HelpStore,
         Root / "api" / "projects" / UuidVar(pid) / "requester-groups" / UuidVar(gid) / "members" / UuidVar(uid) =>
       deleteProjectRequesterGroupMember(req, pid, gid, uid)
     case req @ GET -> Root / "api" / "tasks" / id / "shares" => getTaskShares(req, id)
+    case req @ GET -> Root / "api" / "tasks" / id / "viewers" => getTaskViewers(req, id)
     case req @ PUT -> Root / "api" / "tasks" / id / "shares" => putTaskShares(req, id)
   }
 
@@ -529,12 +531,38 @@ final class HelpRoutes(help: HelpStore,
   private def getHelpTask(req: Request[IO], id: String): IO[Response[IO]] =
     withHelpTask(req, id)(detail)
 
+  /**
+   * 窓口のコメントでメンションできる人: そのタスクを見られる人（自分を除く）と、エージェント（エージェント本人か、
+   * プロジェクトの設定 mentionAgents で許されているとき）。同じ人はエージェントとして出す。q は名前・メールアドレスの絞り込み。
+   */
+  private def mentionOptions(s: AuthSession,
+                             t: TaskCore,
+                             r: Role,
+                             q: Option[String] = None): IO[List[MentionOptionDto]] =
+    (help.viewers(t.id, q), help.project(t.projectId)).tupled.flatMap { (vs, p) =>
+      val agents =
+        if r.isAgent || p.exists(_.mentionAgents) then projects.audience(t.projectId, cfg.adminGroups, q)
+        else IO.pure(Nil)
+      agents.map { as =>
+        val agentIds = as.map(_.id).toSet
+        (vs.filterNot(u => agentIds(u.id)).map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = false)) ++
+          as.map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = true))).filterNot(_.id == s.user.id)
+      }
+    }
+
+  private def getHelpTaskMentionOptions(req: Request[IO], id: String): IO[Response[IO]] =
+    withHelpTask(req, id)((s, t, r) => mentionOptions(s, t, r, param(req, "q")).flatMap(Ok(_)))
+
+  /** 窓口からのコメント。"ユーザ"のメンションは、mentionOptions の人だけに通知する。 */
   private def postHelpTaskComments(req: Request[IO], id: String): IO[Response[IO]] =
     withHelpTask(req, id)((s, t, r) =>
       body[CommentReq](req)(c =>
-        respond(svc.addComment(Op(s), t, c.body, internal = false, groupMentions = r.isAgent))(dto =>
-          Metrics.count("skea.helpdesk.replies", "from" -> (if r.isAgent then "agent" else "requester")) *>
-            Created(dto.copy(html = helpHtml(dto.html)))
+        (if r.isAgent then IO.pure(None) else mentionOptions(s, t, r).map(o => Some(o.map(_.id).toSet))).flatMap(ok =>
+          respond(svc.addComment(Op(s), t, c.body, internal = false, groupMentions = r.isAgent, mentionable = ok))(
+            dto =>
+              Metrics.count("skea.helpdesk.replies", "from" -> (if r.isAgent then "agent" else "requester")) *>
+                Created(dto.copy(html = helpHtml(dto.html)))
+          )
         )
       )
     )
@@ -642,6 +670,15 @@ final class HelpRoutes(help: HelpStore,
 
   private def getTaskShares(req: Request[IO], id: String): IO[Response[IO]] =
     withTask(req, id, Role.View)((_, t, _) => help.shares(t.id, t.projectId).flatMap(Ok(_)))
+
+  /** エージェントがメンションできる"ユーザ"（そのタスクを窓口で見られる人. ヘルプデスクでなければ空）。 */
+  private def getTaskViewers(req: Request[IO], id: String): IO[Response[IO]] =
+    withTask(req, id, Role.View)((_, t, _) =>
+      help.project(t.projectId).flatMap {
+        case Some(p) if p.helpdesk => help.viewers(t.id, param(req, "q")).flatMap(Ok(_))
+        case _ => Ok(List.empty[UserBrief])
+      }
+    )
 
   private def putTaskShares(req: Request[IO], id: String): IO[Response[IO]] =
     withTask(req, id, Role.Edit)((s, t, _) =>

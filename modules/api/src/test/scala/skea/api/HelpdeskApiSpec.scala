@@ -1025,4 +1025,85 @@ class HelpdeskApiSpec extends ApiDbSuite {
       _ <- find("-is:inquiry").map(assertEquals(_, Set(ownKey)))
     } yield ()
   }
+  withEnv("メンション: \"ユーザ\"は問い合わせを見られる人だけ（設定でエージェントも）、エージェントは見られる\"ユーザ\"をメンションできる") { env =>
+    def mentionDoc(ids: UUID*): Json = Json.obj(
+      "type" -> "doc".asJson,
+      "content" -> Json.arr(Json.obj(
+        "type" -> "paragraph".asJson,
+        "content" -> Json.arr(ids.map(id =>
+          Json.obj("type" -> "mention".asJson, "attrs" -> Json.obj("id" -> id.toString.asJson, "label" -> "x".asJson))
+        )*)
+      ))
+    )
+    def mentions(u: UUID, pid: UUID) =
+      env.activity.list(u, Nil, unreadOnly = false, List(pid), None, 50).map(_.items.count(_.kind ==
+        NotificationKind.Mention))
+    def options(t: String, key: String, q: String = "") =
+      env.get(t, s"/api/help/tasks/$key/mention-options${if q.isEmpty then "" else s"?q=$q"}")
+        .map(_._2.as[List[MentionOptionDto]].toOption.get)
+    val tag = UUID.randomUUID().toString.filter(_.isLetterOrDigit).take(8)
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r1 <- env.user("一郎")
+      (u1, t1) = r1
+      r2 <- env.user("二郎", Some(s"jiro.$tag@example.com"))
+      (u2, t2) = r2
+      r3 <- env.user("三郎", Some(s"saburo.$tag@example.com"))
+      (u3, _) = r3
+      key = "M" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      pid <- env.projects.create(key, "メンション", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- List(u1, u2, u3).traverse_(u =>
+        env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      )
+      g <- env.post(at, s"/api/projects/$pid/requester-groups", RequesterGroupReq("総務", None).asJson)
+        .map(_._2.hcursor.get[UUID]("id").toOption.get)
+      _ <- List(u1, u2, u3).traverse_(u =>
+        env.put(at, s"/api/projects/$pid/requester-groups/$g/members", GroupMemberReq(u.id).asJson)
+      )
+      cr <-
+        env.post(t1, s"/api/help/projects/$pid/tasks", HelpRequestReq("二郎にも", None, userIds = Some(List(u2.id))).asJson)
+      ck = cr._2.hcursor.get[String]("key").toOption.get
+      // "ユーザ"の候補: 見られる人だけ（自分と、見られない三郎・エージェントは出さない）
+      _ <- options(t1, ck).map(o => assertEquals(o.map(x => x.id -> x.agent), List(u2.id -> false)))
+      _ <- options(t2, ck).map(o => assertEquals(o.map(_.id), List(u1.id)))
+      // 名前だけでなく、メールアドレスの一部でも絞れる（見られない三郎は、メールアドレスが合っても出さない）
+      _ <- options(t1, ck, s"jiro.$tag").map(o => assertEquals(o.map(_.id), List(u2.id)))
+      _ <- options(t1, ck, s"saburo.$tag").map(o => assertEquals(o, Nil))
+      _ <- options(t1, ck, "%25").map(o => assertEquals(o, Nil, "% は文字として扱う"))
+      c1 <- env.post(t1, s"/api/help/tasks/$ck/comments", CommentReq(mentionDoc(u2.id, u3.id, agent.id)).asJson)
+      _ = assertEquals(c1._1, Status.Created)
+      _ <- mentions(u2.id, pid).map(assertEquals(_, 1))
+      _ <- mentions(u3.id, pid).map(assertEquals(_, 0, "見られない人には届かない"))
+      _ <- mentions(agent.id, pid).map(assertEquals(_, 0, "許していなければエージェントには届かない"))
+      // 設定でエージェントも許す
+      _ <- env.put(
+        at,
+        s"/api/projects/$pid/helpdesk",
+        HelpdeskSettingsReq(true, false, Nil, mentionAgents = Some(true)).asJson
+      )
+      _ <- env.get(at, s"/api/projects/$pid/helpdesk").map(r =>
+        assertEquals(r._2.hcursor.get[Boolean]("mentionAgents").toOption, Some(true))
+      )
+      _ <- options(t1, ck).map(o => assert(o.exists(x => x.id == agent.id && x.agent), o))
+      _ <- env.post(t1, s"/api/help/tasks/$ck/comments", CommentReq(mentionDoc(agent.id)).asJson)
+      _ <- mentions(agent.id, pid).map(assertEquals(_, 1))
+      // エージェントの画面: そのタスクを見られる"ユーザ"を候補にでき、メンションが届く
+      vs <- env.get(at, s"/api/tasks/$ck/viewers").map(_._2.as[List[UserBrief]].toOption.get)
+      _ = assertEquals(vs.map(_.id).toSet, Set(u1.id, u2.id))
+      _ <- env.get(at, s"/api/tasks/$ck/viewers?q=JIRO.$tag").map(r =>
+        assertEquals(r._2.as[List[UserBrief]].toOption.get.map(_.id), List(u2.id), "大文字・小文字を問わない")
+      )
+      _ <- env.get(at, s"/api/projects/$pid/audience?q=${agent.email.getOrElse("").takeWhile(_ != '@')}").map(r =>
+        assertEquals(r._2.as[List[UserBrief]].toOption.get.map(_.id), List(agent.id))
+      )
+      _ <- env.post(at, s"/api/tasks/$ck/comments", CommentReq(mentionDoc(u2.id, u3.id)).asJson).map(r =>
+        assertEquals(r._1, Status.Created)
+      )
+      _ <- mentions(u2.id, pid).map(assertEquals(_, 2))
+      _ <- mentions(u3.id, pid).map(assertEquals(_, 0))
+      _ <- env.get(t1, s"/api/tasks/$ck/viewers").map(r => assertNotEquals(r._1, Status.Ok, "\"ユーザ\"は使えない"))
+    } yield ()
+  }
 }

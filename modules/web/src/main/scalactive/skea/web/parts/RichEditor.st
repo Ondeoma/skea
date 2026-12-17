@@ -12,6 +12,7 @@ case class Props(content: Option[Json] = None,
                  taskId: Option[UUID] = None,
                  autofocus: Boolean = false,
                  uploadUrl: Option[String] = None,
+                 mentionUrl: Option[String] = None,
                  onReady: EditorHandle => Unit = _ => (),
                  onSubmit: Unit => Unit = _ => (),
                  onChange: Json => Unit = _ => ())
@@ -24,7 +25,7 @@ def initState() = State()
 def mounted(s: State, props: Props): Unit =
   s.el.foreach { el =>
     val h = Editor.create(el, props.content, props.placeholder, props.projectId, props.taskId, () => props.onSubmit(()), props.autofocus, props.onChange,
-      props.uploadUrl)
+      props.uploadUrl, props.mentionUrl)
     s.handle := Some(h)
     props.onReady(h)
   }

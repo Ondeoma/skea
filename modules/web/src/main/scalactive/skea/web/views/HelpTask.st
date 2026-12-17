@@ -146,7 +146,8 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
       </div>
 
       <div class="reply">
-        <RichEditor placeholder="返信を書く（画像は貼り付けで添付、Ctrl+Enter で送信）" :taskId="Some(d.task.id)" :uploadUrl='Some("/api/help/tasks/" + d.task.id + "/attachments")'
+        <RichEditor placeholder="返信を書く（@でメンション、画像は貼り付けで添付、Ctrl+Enter で送信）" :taskId="Some(d.task.id)" :uploadUrl='Some("/api/help/tasks/" + d.task.id + "/attachments")'
+          :mentionUrl='Some("/api/help/tasks/" + d.task.id + "/mention-options")'
           :onReady="h => s.editor := Some(h)" :onSubmit="_ => reply(s, props)" />
         <div class="row actions">
           <label class="btn small">📎 ファイルを添付<input type="file" multiple class="hidden" @change="upload(s, props, event)"></label>

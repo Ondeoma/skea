@@ -30,7 +30,8 @@ final case class HelpdeskProject(id: UUID,
                                  guestSignup: Boolean,
                                  guestDomains: List[String],
                                  doneHideDays: Int,
-                                 manualSprints: Boolean) {
+                                 manualSprints: Boolean,
+                                 mentionAgents: Boolean) {
 
   /** このメールアドレスでゲスト登録できるか（ドメインの指定がなければ誰でもよい）。 */
   def domainAllowed(email: Option[String]): Boolean =
@@ -255,7 +256,7 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- 設定
 
   private val projSelect =
-    fr"select id, key, name, description, archived, helpdesk, guest_signup, guest_domains, done_hide_days, helpdesk_manual_sprints from project"
+    fr"select id, key, name, description, archived, helpdesk, guest_signup, guest_domains, done_hide_days, helpdesk_manual_sprints, help_mention_agents from project"
 
   def project(id: UUID): IO[Option[HelpdeskProject]] =
     tx((projSelect ++ fr"where id = $id").query[HelpdeskProject].option)
@@ -281,7 +282,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
         _.trim.toLowerCase.stripPrefix("@")
       ).filter(_.nonEmpty).distinct.toArray},
           done_hide_days = coalesce(${r.doneHideDays}, done_hide_days),
-          helpdesk_manual_sprints = coalesce(${r.manualSprints}, helpdesk_manual_sprints)
+          helpdesk_manual_sprints = coalesce(${r.manualSprints}, helpdesk_manual_sprints),
+          help_mention_agents = coalesce(${r.mentionAgents}, help_mention_agents)
           where id = $projectId""".update.run *>
       // スプリントを自動で管理するなら、タスクがなくてもアクティブスプリントを用意しておく（新しい問い合わせの入れ先）.
       // ふつうのスプリント管理では、計画中のスプリントを勝手に始めないよう、何もしない
@@ -310,7 +312,16 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   def settings(projectId: UUID): IO[Option[HelpdeskSettingsDto]] =
     (project(projectId), groups(projectId), requesters(projectId)).mapN((p, gs, rs) =>
       p.map(x =>
-        HelpdeskSettingsDto(x.helpdesk, x.guestSignup, x.guestDomains, gs, rs, x.doneHideDays, x.manualSprints)
+        HelpdeskSettingsDto(
+          x.helpdesk,
+          x.guestSignup,
+          x.guestDomains,
+          gs,
+          rs,
+          x.doneHideDays,
+          x.manualSprints,
+          x.mentionAgents
+        )
       )
     )
 
@@ -433,6 +444,18 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
            union select user_id from task_share where task_id = $taskId and user_id is not null""".query[
       UUID
     ].to[List].map(_.toSet)
+
+  /** そのタスクを窓口で見られる有効な人（報告者と、共有で見える人. エージェントかどうかは問わない）。q は名前・メールアドレスの絞り込み. */
+  def viewers(taskId: UUID, q: Option[String] = None): IO[List[UserBrief]] = tx(
+    for {
+      shared <- shareAudienceC(taskId)
+      reporter <- sql"select reporter_id from task where id = $taskId".query[Option[UUID]].option.map(_.flatten)
+      ids = (shared ++ reporter).toArray
+      us <-
+      (fr"""select id, name, avatar_url from app_user where id = any($ids) and not disabled and idp_revoked_at is null""" ++
+        UserSql.matching("app_user", q) ++ fr"order by name").query[UserBrief].to[List]
+    } yield us
+  )
 
   /** 個人の共有と、共有した人（窓口で"ユーザ"が自分の共有だけを外せるようにする）。 */
   def userShares(taskId: UUID): IO[List[(UserBrief, Option[UUID])]] =

@@ -256,7 +256,9 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
     }
 
   /** プロジェクトを閲覧できる有効なユーザー（メンションの候補・通知の宛先の確認）。ヘルプデスクの"ユーザ"は含めない。 */
-  def audience(projectId: UUID, adminGroups: Set[String]): IO[List[UserBrief]] = tx(audienceC(projectId, adminGroups))
+  /** q を渡すと、名前かメールアドレスに q を含む人だけ（メンションの候補. メールアドレスは返さない）。 */
+  def audience(projectId: UUID, adminGroups: Set[String], q: Option[String] = None): IO[List[UserBrief]] =
+    tx(audienceC(projectId, adminGroups, q = q))
 
   /** ヘルプデスクの"ユーザ"としてだけ参加している有効なユーザー（閲覧以上の人は含めない. 報告者・コメントの作成者の候補）。 */
   def requesters(projectId: UUID, adminGroups: Set[String]): IO[List[UserBrief]] = tx(
@@ -283,7 +285,8 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
   /** withRequesters なら、ヘルプデスクの"ユーザ"も含める。 */
   def audienceC(projectId: UUID,
                 adminGroups: Set[String],
-                withRequesters: Boolean = false): ConnectionIO[List[UserBrief]] = {
+                withRequesters: Boolean = false,
+                q: Option[String] = None): ConnectionIO[List[UserBrief]] = {
     val role = if withRequesters then fr"true" else fr"m.role <> 'requester'"
     val groupRole = if withRequesters then fr"true" else fr"pg.role <> 'requester'"
     (fr"""select distinct u.id, u.name, u.avatar_url from app_user u
@@ -295,8 +298,8 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
             or exists(select 1 from project_group_member pg join group_member gm on gm.group_id = pg.group_id
                       where pg.project_id = $projectId and gm.user_id = u.id and""" ++ groupRole ++ fr""")
             or exists(select 1 from group_member gm join user_group g on g.id = gm.group_id
-                      where gm.user_id = u.id and g.name = any(${adminGroups.toArray})))
-          order by u.name""").query[UserBrief].to[List]
+                      where gm.user_id = u.id and g.name = any(${adminGroups.toArray})))""" ++
+      UserSql.matching("u", q) ++ fr"order by u.name").query[UserBrief].to[List]
   }
 
   // ---------------------------------------------------------------- ステータス

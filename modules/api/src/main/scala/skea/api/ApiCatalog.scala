@@ -24,6 +24,7 @@ object ApiCatalog {
     Endpoint("GET", "/api/help/projects/{projectId}/tasks", "窓口で見える問い合わせの一覧（自分のものと共有されたもの）"),
     Endpoint("GET", "/api/help/tasks/{key}", "問い合わせの詳細（窓口で見える範囲）"),
     Endpoint("POST", "/api/help/tasks/{key}/comments", "問い合わせにコメントする {body}"),
+    Endpoint("GET", "/api/help/tasks/{key}/mention-options", "問い合わせのコメントでメンションできる人"),
     Endpoint("PUT", "/api/help/tasks/{key}/shares", "自分の問い合わせの共有先を置き換える {groupIds, userIds?}"),
     Endpoint("POST", "/api/projects", "プロジェクトを作る（管理者） {key, name, description?}"),
     Endpoint("GET", "/api/projects/by-key/{key}", "キーでプロジェクトを取得"),

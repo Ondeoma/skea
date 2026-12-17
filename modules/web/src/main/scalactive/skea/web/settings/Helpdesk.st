@@ -15,6 +15,7 @@ case class State(data: RV[Option[HelpdeskSettingsDto]] = RV(None),
                  domains: RV[String] = RV(""),
                  doneDays: RV[String] = RV("7"),
                  manualSprints: RV[Boolean] = RV(false),
+                 mentionAgents: RV[Boolean] = RV(false),
                  newName: RV[String] = RV(""),
                  newParent: RV[String] = RV(""),
                  newDomain: RV[String] = RV(""),
@@ -37,13 +38,14 @@ def load(s: State): Unit =
     s.domains := d.guestDomains.mkString(", ")
     s.doneDays := d.doneHideDays.toString
     s.manualSprints := d.manualSprints
+    s.mentionAgents := d.mentionAgents
   }
 
 def mounted(s: State): Unit = load(s)
 
 def save(s: State): Unit = {
   val ds = s.domains.v.split("[,\\s]+").map(_.trim).filter(_.nonEmpty).toList
-  Toasts.report(Api.putUnit(s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(s.helpdesk.v, s.guest.v, ds, s.doneDays.v.trim.toIntOption, Some(s.manualSprints.v)).asJson)) { _ =>
+  Toasts.report(Api.putUnit(s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(s.helpdesk.v, s.guest.v, ds, s.doneDays.v.trim.toIntOption, Some(s.manualSprints.v), Some(s.mentionAgents.v)).asJson)) { _ =>
     Toasts.show("保存しました")
     Store.reloadMeta()
     load(s)
@@ -115,6 +117,7 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
       ユーザには自分の問い合わせと共有されたタスクだけが簡素な画面で見え、エージェントはユーザに見えない内部メモを書けます。</p>
     <label class="check"><input type="checkbox" :checked="s.helpdesk.v" :disabled="!Store.isProjectAdmin.v" @change="s.helpdesk := Dom.checked(event)"> ヘルプデスクとして使う</label>
     <label class="check"><input type="checkbox" :checked="s.guest.v" :disabled="!Store.isProjectAdmin.v" @change="s.guest := Dom.checked(event)"> ゲスト登録を許可する（窓口から OIDC でログインした人が、自分でユーザとして参加できる）</label>
+    <label class="check"><input type="checkbox" :checked="s.mentionAgents.v" :disabled="!Store.isProjectAdmin.v" @change="s.mentionAgents := Dom.checked(event)"> ユーザがコメントでエージェントをメンションできるようにする（しなければ、その問い合わせを見られるユーザだけ）</label>
     <label class="field"><span>ゲスト登録できるメールアドレスのドメイン（カンマ区切り。空ならだれでも）</span>
       <input type="text" v-model="s.domains" placeholder="example.com, example.co.jp" :disabled="!Store.isProjectAdmin.v"></label>
     <div class="field"><span>スプリントの管理</span>

@@ -27,6 +27,9 @@ def opened(p: ProjectDto): Unit = Router.go(s"/p/${p.key}/board")
 
 def hello = Store.me.mapC(_.map(m => s"${m.name} さん、こんにちは").getOrElse(""))
 def noProjects = Store.projects.mapC(_.isEmpty)
+/** "ユーザ"（問い合わせする側）として参加している窓口. */
+def portals = Store.helpProjects.mapC(_.filter(_.role.contains(Roles.Requester)))
+def hasPortals = portals.mapC(_.nonEmpty)
 def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefined)
 </script>
 
@@ -63,6 +66,17 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
         </div>
       </section>
       <section>
+        <template v-if="hasPortals">
+          <div class="row"><h2>問い合わせ窓口</h2><span class="grow"></span>
+            <RouterLink to="/help" class="small">窓口のトップへ →</RouterLink></div>
+          <div class="projects">
+            <RouterLink v-for="p in portals" :key="p.projectId" :to='"/help/" + p.key' class="pcard">
+              <div class="key">{{ p.key }}</div>
+              <div class="pname">{{ p.name }}</div>
+              <div class="muted small">問い合わせ</div>
+            </RouterLink>
+          </div>
+        </template>
         <div class="row"><h2>プロジェクト</h2><span class="grow"></span>
           <button v-if="Store.isAdmin" class="small" @click="s.creating := true">＋ プロジェクトを作成</button></div>
         <div class="projects">

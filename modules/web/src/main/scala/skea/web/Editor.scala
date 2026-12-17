@@ -347,6 +347,7 @@ object Editor {
   /**
    * エディタを作る. projectId を渡すと @メンションの候補をそのプロジェクトのメンバーから出す.
    * 画像・ファイルの貼り付け・ドロップは uploadUrl に送る（省略時は taskId のタスクの添付. ヘルプデスクの窓口では窓口の API の URL を渡す）.
+   * mentionUrl を渡すと、メンションの候補はその URL が返す人（MentionOptionDto）だけにする（ヘルプデスクの窓口）.
    */
   def create(el: dom.Element,
              content: Option[Json],
@@ -356,7 +357,8 @@ object Editor {
              onSubmit: () => Unit,
              autofocus: Boolean = false,
              onChange: Json => Unit = _ => (),
-             uploadUrl: Option[String] = None): EditorHandle = {
+             uploadUrl: Option[String] = None,
+             mentionUrl: Option[String] = None): EditorHandle = {
     el.classList.add("sk-editor")
     def div(cls: String) = dom.document.createElement("div").asInstanceOf[dom.HTMLElement].tap(_.className = cls)
     val toolbar = div("sk-toolbar")
@@ -372,17 +374,37 @@ object Editor {
     fileInput.style.display = "none"
     val pickFile = () => fileInput.click()
 
-    // メンションの候補: 人と、まとめて届くグループ・役割（「グループ・3人」のように出す）
-    val mentions: js.Function1[String, js.Promise[js.Array[js.Object]]] = (q: String) => {
+    // メンションの候補: 人と、まとめて届くグループ・役割（「グループ・3人」のように出す）.
+    // 人は、打った文字で名前かメールアドレスを部分一致で絞る（メールアドレスは画面に渡さず、サーバーで絞る）.
+    // mentionUrl があれば（ヘルプデスクの窓口）、そこが返す人だけ. タスクの画面では、そのタスクを窓口で見られる"ユーザ"も出す
+    def withQ(url: String, q: String): String =
+      if (q.isEmpty) url else s"$url?q=${js.URIUtils.encodeURIComponent(q)}"
+    def extra(q: String): Future[List[MentionOptionDto]] = mentionUrl match {
+      case Some(url) => Api.get[List[MentionOptionDto]](withQ(url, q)).recover(_ => Nil)
+      case None => taskId.filter(_ => projectId.isDefined).fold(Future.successful(List.empty[MentionOptionDto]))(tid =>
+          Api.get[List[UserBrief]](withQ(s"/api/tasks/$tid/viewers", q)).map(_.map(u =>
+            MentionOptionDto(u.id, u.name, u.avatarUrl, agent = false)
+          )).recover(_ => Nil)
+        )
+    }
+    val mentions: js.Function1[String, js.Promise[js.Array[js.Object]]] = (q0: String) => {
+      val q = q0.trim
       val ql = q.toLowerCase
-      val people = projectId.fold(Future.successful(List.empty[UserBrief]))(Store.audience)
+      val people = projectId.filter(_ => mentionUrl.isEmpty).fold(Future.successful(List.empty[UserBrief]))(p =>
+        if (q.isEmpty) Store.audience(p)
+        else Api.get[List[UserBrief]](withQ(s"/api/projects/$p/audience", q)).recover(_ => Nil)
+      )
       val groups =
-        projectId.fold(Future.successful(List.empty[MentionGroupDto]))(p => Store.mentionGroups(p).recover(_ => Nil))
-      people.zip(groups).map {
-        (us, gs) =>
-          (us.filter(u => ql.isEmpty || u.name.toLowerCase.contains(ql)).map(u =>
-            js.Dynamic.literal(id = u.id.toString, label = u.name)
-          ) ++
+        if (mentionUrl.isDefined) Future.successful(List.empty[MentionGroupDto])
+        else
+          projectId.fold(Future.successful(List.empty[MentionGroupDto]))(p => Store.mentionGroups(p).recover(_ => Nil))
+      people.zip(groups).zip(extra(q)).map {
+        case ((us, gs), xs) =>
+          val ids = us.map(_.id).toSet
+          (us.map(u => js.Dynamic.literal(id = u.id.toString, label = u.name)) ++
+            xs.filterNot(x => ids(x.id)).map(x =>
+              js.Dynamic.literal(id = x.id.toString, label = x.name, hint = if (x.agent) "エージェント" else "ユーザ")
+            ) ++
             gs.filter(g => ql.isEmpty || g.name.toLowerCase.contains(ql)).map(g =>
               js.Dynamic.literal(
                 id = g.id,

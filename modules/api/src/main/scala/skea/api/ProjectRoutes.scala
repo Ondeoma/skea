@@ -260,7 +260,7 @@ final class ProjectRoutes(projects: ProjectStore,
     withProject(req, pid, Role.View)((_, _) => projects.mentionGroups(pid, cfg.adminGroups).flatMap(Ok(_)))
 
   private def getProjectAudience(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.View)((_, _) => projects.audience(pid, cfg.adminGroups).flatMap(Ok(_)))
+    withProject(req, pid, Role.View)((_, _) => projects.audience(pid, cfg.adminGroups, param(req, "q")).flatMap(Ok(_)))
 
   /** ヘルプデスクの"ユーザ"だけの人（取り込みの人の対応で、報告者・コメントの作成者にする）. 管理者だけ. */
   private def getProjectRequesters(req: Request[IO], pid: UUID): IO[Response[IO]] =
