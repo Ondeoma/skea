@@ -103,7 +103,7 @@ def hasPortals = Store.helpProjects.mapC(_.nonEmpty)
     <form v-if="agentUi" class="search hide-sp" @submit.prevent="search(s)">
       <input type="search" v-model="s.q" placeholder="タスクを検索（例: ログイン assignee:me）">
     </form>
-    <RouterLink v-if="agentUi" to="/search" class="only-sp"><span class="icon">🔍</span></RouterLink>
+    <RouterLink v-if="agentUi" to="/search"><span class="icon" title="検索の画面を開く（詳細条件・保存した検索条件）">🔍</span></RouterLink>
     <RouterLink v-if="loggedIn" to="/notifications">
       <span class="icon bell" title="通知">🔔<span v-if="hasUnread" class="dot">{{ unreadLabel }}</span></span>
     </RouterLink>
@@ -112,6 +112,7 @@ def hasPortals = Store.helpProjects.mapC(_.nonEmpty)
       <div v-if="s.menu" class="menu-bg" @click="s.menu := false"></div>
       <div v-if="s.menu" class="menu" @click="s.menu := false">
         <RouterLink v-if="hasPortals" to="/help">問い合わせ窓口</RouterLink>
+        <RouterLink v-if="agentUi" to="/search">タスクの検索</RouterLink>
         <RouterLink v-if="agentUi" to="/worklogs">作業時間の一覧</RouterLink>
         <RouterLink to="/notifications">通知</RouterLink>
         <RouterLink to="/settings">個人設定・APIキー</RouterLink>

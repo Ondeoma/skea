@@ -41,6 +41,7 @@ final class HelpRoutes(help: HelpStore,
     case req @ POST -> Root / "api" / "help" / "portal" / key / "join" => postHelpPortalJoin(req, key)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "tasks" => getHelpProjectTasks(req, pid)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "search" => getHelpProjectSearch(req, pid)
+    case req @ GET -> Root / "api" / "help" / "search" => getHelpSearch(req)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "statuses" => getHelpProjectStatuses(req, pid)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "form" => getHelpProjectForm(req, pid)
     case req @ GET -> Root / "api" / "help" / "projects" / UuidVar(pid) / "form-layout" =>
@@ -150,6 +151,33 @@ final class HelpRoutes(help: HelpStore,
             Metrics.count("skea.helpdesk.searches", "ok" -> res.isRight.toString) *>
               Ok(res.fold(e => HelpSearchResultDto(Nil, 0, Some(e)), identity))
           }
+      }
+    )
+
+  /** 参加しているすべての窓口をまたいで探す（エージェントの窓口はすべて、"ユーザ"の窓口は自分に見えるものだけ）。 */
+  private def getHelpSearch(req: Request[IO]): IO[Response[IO]] =
+    authed(req)(s =>
+      SearchQuery.parse(param(req, "q").getOrElse("")) match {
+        case Left(e) => Ok(HelpSearchResultDto(Nil, 0, Some(e)))
+        case Right(q) =>
+          projects.memberships(s).flatMap(ms =>
+            help.helpdeskProjects(ms.keys.toList).flatMap { ps =>
+              Telemetry.span("helpdesk.search", "scope" -> "all") {
+                help.searchIn(
+                  ps.map(p => p.id -> ms.get(p.id).exists(_.isAgent)),
+                  s.user.id,
+                  q,
+                  Op(s).today,
+                  Op.zone(s.user.timezone).getId,
+                  intParam(req, "limit", 50, 200),
+                  param(req, "offset").flatMap(_.toIntOption).map(math.max(0, _)).getOrElse(0)
+                )
+              }.flatMap(res =>
+                Metrics.count("skea.helpdesk.searches", "ok" -> res.isRight.toString, "scope" -> "all") *>
+                  Ok(res.fold(e => HelpSearchResultDto(Nil, 0, Some(e)), identity))
+              )
+            }
+          )
       }
     )
 

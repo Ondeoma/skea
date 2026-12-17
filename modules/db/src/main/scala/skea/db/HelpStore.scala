@@ -214,7 +214,20 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
              today: LocalDate,
              zone: String,
              limit: Int,
-             offset: Int)
+             offset: Int): IO[Either[String, HelpSearchResultDto]] =
+    searchIn(List(projectId -> agent), userId, q, today, zone, limit, offset)
+
+  /**
+   * 窓口をまたぐ検索。scope は（窓口のプロジェクト, そこでエージェントか）。エージェントの窓口はすべてのタスク、
+   * "ユーザ"の窓口は userId に見えるタスクだけを探す。
+   */
+  def searchIn(scope: List[(UUID, Boolean)],
+               userId: UUID,
+               q: SearchQuery.Query,
+               today: LocalDate,
+               zone: String,
+               limit: Int,
+               offset: Int)
     : IO[Either[String, HelpSearchResultDto]] = {
     val badOrder = q.order.map(_._1).find(k => !orderKeys(k))
     (q.filters.traverse(filterSql(_, userId, today, zone)), badOrder) match {
@@ -223,6 +236,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       case (Right(fs), None) =>
         val text = q.text.map(SearchQuery.phrase).mkString(" ")
         val hasText = q.text.nonEmpty
+        val agentPs = scope.filter(_._2).map(_._1).distinct.toArray
+        val requesterPs = scope.filterNot(_._2).map(_._1).distinct.toArray
         // 除外する語は、件名・説明と公開の返信のどれにも含まないもの
         val negs = q.negText.map { w =>
           val ph = SearchQuery.phrase(w)
@@ -233,8 +248,10 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
         val prog = SearchSql.exactThenFuzzy[(TaskRow, Option[String], Long)](hasText, limit, offset)(_._1._1, _._3) {
           (fuzzy, exclude, lim, off) =>
             val where = List(
-              Some(fr"t.project_id = $projectId and t.deleted_at is null"),
-              Option.when(!agent)(visibleTo(userId)),
+              Some(
+                fr"t.deleted_at is null and (t.project_id = any($agentPs) or (t.project_id = any($requesterPs) and" ++
+                  visibleTo(userId) ++ fr"))"
+              ),
               Option.when(hasText)(SearchSql.textCond(text, fuzzy, publicOnly = true)),
               Option.when(exclude.nonEmpty)(fr"t.id <> all(${exclude.toArray})")
             ).flatten ++ fs ++ negs

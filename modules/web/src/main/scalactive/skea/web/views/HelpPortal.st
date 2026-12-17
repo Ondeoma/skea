@@ -202,7 +202,7 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
         </div>
         <template v-for="p in s.portal.mapC(_.toList)">
           <HelpBoard v-if="isBoard(s)" :projectId="p.projectId" />
-          <HelpSearchPanel v-else :projectId="p.projectId" :projectKey="p.key" />
+          <HelpSearchPanel v-else :projectId="Some(p.projectId)" :projectKey="p.key" />
         </template>
       </template>
     </template>

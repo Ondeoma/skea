@@ -23,6 +23,8 @@ object ApiCatalog {
     ),
     Endpoint("GET", "/api/help/projects/{projectId}/tasks", "窓口で見える問い合わせの一覧（自分のものと共有されたもの）"),
     Endpoint("GET", "/api/help/tasks/{key}", "問い合わせの詳細（窓口で見える範囲）"),
+    Endpoint("GET", "/api/help/projects/{projectId}/search?q=&limit=&offset=", "窓口の中で問い合わせを探す（自分に見えるもの。エージェントはすべて）"),
+    Endpoint("GET", "/api/help/search?q=&limit=&offset=", "参加しているすべての窓口をまたいで問い合わせを探す（エージェントの窓口はすべて、ユーザの窓口は自分に見えるもの）"),
     Endpoint("POST", "/api/help/tasks/{key}/comments", "問い合わせにコメントする {body}"),
     Endpoint("GET", "/api/help/tasks/{key}/mention-options", "問い合わせのコメントでメンションできる人"),
     Endpoint(

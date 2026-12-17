@@ -9,7 +9,8 @@ import scala.scalajs.js
 
 // ヘルプデスクの窓口の検索: 検索欄（キーワードと絞り込みの構文）、よく使う絞り込み、詳細条件（入力欄から構文を組み立てる）、結果.
 // 条件は URL（?q=）に入れるので、再読み込み・戻る・URL の共有で同じ結果になる. 探せるのは自分に見える問い合わせだけ.
-case class Props(projectId: UUID, projectKey: String)
+// projectId が無ければ、参加しているすべての窓口をまたいで探す（窓口のトップ /help. 結果に窓口の名前を出す）.
+case class Props(projectId: Option[UUID] = None, projectKey: String = "")
 
 case class State(q: RV[String] = RV("is:open"),
                  hits: RV[List[HelpHitDto]] = RV(Nil),
@@ -42,8 +43,11 @@ def initState() = State(q = RV(Router.queryParam("q").v.getOrElse("is:open")))
 
 def mounted(s: State, props: Props): Unit = {
   run(s, props)
-  Api.get[List[StatusDto]](s"/api/help/projects/${props.projectId}/statuses").foreach(s.statuses := _)
-  Api.get[List[CustomFieldDto]](s"/api/help/projects/${props.projectId}/form").foreach(s.form := _)
+  // 詳細条件の候補（ステータス・フォームの項目）は窓口ごとに違うので、窓口をまたぐときは読まない（区分では絞れる）
+  props.projectId.foreach { p =>
+    Api.get[List[StatusDto]](s"/api/help/projects/$p/statuses").foreach(s.statuses := _)
+    Api.get[List[CustomFieldDto]](s"/api/help/projects/$p/form").foreach(s.form := _)
+  }
   // 自分への通知が届いたら（返信・ステータスの変更など）結果を取り直す
   watch(Store.helpTick, false)((_, _) => run(s, props))
 }
@@ -53,8 +57,9 @@ def run(s: State, props: Props, more: Boolean = false): Unit = {
   val q = s.q.v.trim
   val offset = if (more) s.hits.v.size else 0
   s.loading := true
-  dom.window.history.replaceState(null, "", s"/help/${props.projectKey}" + (if (q == "is:open") "" else "?q=" + js.URIUtils.encodeURIComponent(q)))
-  Api.get[HelpSearchResultDto](s"/api/help/projects/${props.projectId}/search" + Api.query("q" -> Some(q), "limit" -> Some(PageSize.toString),
+  val base = props.projectId.fold("/help")(_ => s"/help/${props.projectKey}")
+  dom.window.history.replaceState(null, "", base + (if (q == "is:open") "" else "?q=" + js.URIUtils.encodeURIComponent(q)))
+  Api.get[HelpSearchResultDto](props.projectId.fold("/api/help/search")(p => s"/api/help/projects/$p/search") + Api.query("q" -> Some(q), "limit" -> Some(PageSize.toString),
     "offset" -> Some(offset.toString))).onComplete { r =>
     s.loading := false
     r.fold(Toasts.error, res => {
@@ -64,6 +69,10 @@ def run(s: State, props: Props, more: Boolean = false): Unit = {
     })
   }
 }
+
+/** 窓口をまたぐときに結果に出す窓口の名前. */
+def portalName(props: Props, pid: UUID): String =
+  if (props.projectId.isDefined) "" else Store.helpProjects.v.find(_.projectId == pid).map(_.name + " ・ ").getOrElse("")
 
 def preset(s: State, props: Props, q: String): Unit = { s.q := q; run(s, props) }
 
@@ -173,7 +182,7 @@ def hasMore(s: State) = computed { !s.loading.v && s.hits.v.count(!_.fuzzy) < s.
         <span class="grow">
           <span class="ttl">{{ h.task.title }}</span>
           <span v-if="h.snippet.isDefined" class="snippet small" v-html='h.snippet.getOrElse("")'></span>
-          <span class="muted small">{{ h.task.key }} ・ {{ if (h.task.mine) "自分の問い合わせ" else "共有されたもの" }}
+          <span class="muted small">{{ portalName(props, h.task.projectId) }}{{ h.task.key }} ・ {{ if (h.task.mine) "自分の問い合わせ" else "共有されたもの" }}
             <template v-if="h.task.assignee.isDefined"> ・ 担当 {{ h.task.assignee.map(_.name).getOrElse("") }}</template>
             ・ 更新 {{ Fmt.ago(h.task.updatedAt) }}<template v-if="h.fuzzy"> ・ 似た語の一致</template></span>
         </span>

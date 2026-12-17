@@ -1167,4 +1167,43 @@ class HelpdeskApiSpec extends ApiDbSuite {
       _ <- mentions(agent.id, pid).map(assertEquals(_, 1))
     } yield ()
   }
+
+  withEnv("窓口をまたぐ検索: \"ユーザ\"は参加しているすべての窓口の自分に見えるもの、エージェントの窓口はすべて") { env =>
+    def keys(t: String, q: String) =
+      env.get(t, s"/api/help/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}")
+        .map(_._2.as[HelpSearchResultDto].toOption.get.hits.map(_.task.key).toSet)
+    def keyOf(r: (Status, Json)) = r._2.hcursor.get[String]("key").toOption.get
+    val word = "横断" + UUID.randomUUID().toString.filter(_.isLetter).take(6)
+    for {
+      a <- env.user("窓口1 の担当")
+      (a1, at1) = a
+      b <- env.user("窓口2 の担当")
+      (a2, at2) = b
+      r1 <- env.user("一郎")
+      (u1, t1) = r1
+      r2 <- env.user("二郎")
+      (u2, t2) = r2
+      k1 = "X" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      k2 = "Y" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
+      p1 <- env.projects.create(k1, "窓口1", "", a1.id).map(_.toOption.get)
+      p2 <- env.projects.create(k2, "窓口2", "", a2.id).map(_.toOption.get)
+      _ <- env.put(at1, s"/api/projects/$p1/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.put(at2, s"/api/projects/$p2/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- List(u1, u2).traverse_(u =>
+        env.put(at1, s"/api/projects/$p1/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      )
+      _ <- List(u1, a1).traverse_(u =>
+        env.put(at2, s"/api/projects/$p2/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      )
+      x1 <- env.post(t1, s"/api/help/projects/$p1/tasks", HelpRequestReq(s"$word 一郎の1", None).asJson).map(keyOf)
+      x2 <- env.post(t1, s"/api/help/projects/$p2/tasks", HelpRequestReq(s"$word 一郎の2", None).asJson).map(keyOf)
+      y1 <- env.post(t2, s"/api/help/projects/$p1/tasks", HelpRequestReq(s"$word 二郎の", None).asJson).map(keyOf)
+      // 一郎: 2 つの窓口の自分のものだけ（二郎のものは見えない）
+      _ <- keys(t1, word).map(assertEquals(_, Set(x1, x2)))
+      // 窓口1 の担当: エージェントの窓口1 はすべて、"ユーザ"として入っている窓口2 は自分に見えるもの（無い）だけ
+      _ <- keys(at1, word).map(assertEquals(_, Set(x1, y1)))
+      // 二郎: 自分のものだけ
+      _ <- keys(t2, word).map(assertEquals(_, Set(y1)))
+    } yield ()
+  }
 }
