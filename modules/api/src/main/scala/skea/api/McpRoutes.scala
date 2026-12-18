@@ -8,7 +8,7 @@ import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
 import org.http4s.headers.Authorization
-import sbirds.mcp.{McpCaller, McpServer, McpTool}
+import sbirds.mcp.{McpCaller, McpContent, McpServer, McpTool}
 import sbirds.mcp.McpSchema.*
 import skea.core.*
 import skea.shared.*
@@ -233,7 +233,8 @@ final class McpRoutes(api: HttpRoutes[IO],
     },
     Tool(
       "get_task",
-      "タスクの詳細（説明・サブタスク・リンク・カスタムフィールド・コメント・作業時間・リンクしたコミット・プルリクエスト・ブランチ）。説明とコメントは Markdown。",
+      "タスクの詳細（説明・サブタスク・リンク・カスタムフィールド・コメント・作業時間・リンクしたコミット・プルリクエスト・ブランチ・添付）。説明とコメントは Markdown。" +
+        "添付や本文の画像（/api/attachments/… の URL）の中身は get_attachment で読む。",
       schema(List("key"), "key" -> str("タスクID（SKEA-12）")),
       readOnly = true
     ) {
@@ -245,9 +246,10 @@ final class McpRoutes(api: HttpRoutes[IO],
               val id = d.hcursor.downField("task").get[String]("id").getOrElse(k)
               (
                 call(Method.GET, path("api", "tasks", id, "comments")),
-                call(Method.GET, path("api", "tasks", id, "worklogs"))
+                call(Method.GET, path("api", "tasks", id, "worklogs")),
+                call(Method.GET, path("api", "tasks", id, "attachments"))
               ).tupled.map {
-                (cs, ws) =>
+                (cs, ws, as) =>
                   Right(Json.obj(
                     "task" -> d.hcursor.downField("task").focus.getOrElse(Json.Null),
                     "description" -> RichText.toMarkdown(
@@ -270,6 +272,14 @@ final class McpRoutes(api: HttpRoutes[IO],
                       )
                     ).asJson,
                     "worklogs" -> ws.getOrElse(Json.arr()),
+                    "attachments" -> as.toOption.flatMap(_.asArray).toList.flatten.map(f =>
+                      Json.obj(
+                        "id" -> s(f, "id").asJson,
+                        "fileName" -> s(f, "fileName").asJson,
+                        "contentType" -> s(f, "contentType").asJson,
+                        "size" -> f.hcursor.get[Long]("size").getOrElse(0L).asJson
+                      )
+                    ).asJson,
                     "url" -> s"$base/tasks/$k".asJson
                   ).spaces2)
               }
@@ -380,6 +390,25 @@ final class McpRoutes(api: HttpRoutes[IO],
                 s"本文に書くときの Markdown: $md\nタスク: $base/tasks/$k"
             })
           }
+    },
+    McpTool.contents[Caller](
+      "get_attachment",
+      "添付ファイルの中身を読む（タスク・問い合わせの添付や、説明・コメントに貼った画像）。画像は見られる形で、文字のファイルは本文で、" +
+        "PDF などはファイルとして返す。大きな画像は縮める。id には添付の ID か、本文の URL（/api/attachments/…・/api/help/attachments/…）を渡す。",
+      schema(List("id"), "id" -> str("添付の ID か、本文に書かれた URL"))
+    ) {
+      (call, a) =>
+        need(a, "id").flatMap(v => McpContent.uuidIn(v).map((v, _)).toRight("添付の ID か URL を指定してください")) match {
+          case Left(e) => IO.pure(Left(e))
+          case Right((v, id)) =>
+            // 窓口の"ユーザ"は窓口の添付の URL で読む（エージェントの URL で読めなければ、窓口の URL でも試す）
+            val (agent, help) = (path("api", "attachments", id), path("api", "help", "attachments", id))
+            val (first, second) = if v.contains("/help/") then (help, agent) else (agent, help)
+            call.download(first).flatMap {
+              case Left(e) if e.startsWith("403") || e.startsWith("404") => call.download(second)
+              case r => IO.pure(r)
+            }.map(_.map(f => McpContent.file(f, s"$base${first.renderString}")))
+        }
     },
     Tool(
       "log_work",
@@ -654,6 +683,7 @@ final class McpRoutes(api: HttpRoutes[IO],
     def instructions(s: AuthSession) =
       "skea（チームのタスク管理）のプロジェクト・タスク・スプリント・コメント・作業時間を読み書きするツールです。" +
         "タスクは search_tasks（絞り込み構文が使える）で探し、get_task で詳細を読みます。タスクIDは SKEA-12 の形です。" +
+        "添付や本文の画像の中身は get_attachment で読みます（URL をそのまま開いても、ログインが要るので読めません）。" +
         "窓口（ヘルプデスク）への問い合わせは、list_help_projects で窓口を探し、create_help_request で作ります。" +
         "専用のツールがない操作は list_api_endpoints で REST API を調べ、call_api で行えます。権限はこの APIキーの持ち主と同じです。"
   }

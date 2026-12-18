@@ -31,6 +31,19 @@ class McpAttachmentSpec extends ApiDbSuite {
           c.downField("content").downArray.get[String]("text").getOrElse(r._2.noSpaces)
         )
       }
+    def contents(key: String, args: Json): cats.effect.IO[List[Json]] =
+      env.callKey(
+        key,
+        Method.POST,
+        "/mcp",
+        Some(Json.obj(
+          "jsonrpc" -> "2.0".asJson,
+          "id" -> 1.asJson,
+          "method" -> "tools/call".asJson,
+          "params" -> Json.obj("name" -> "get_attachment".asJson, "arguments" -> args)
+        ))
+      ).map(_._2.hcursor.downField("result").get[List[Json]]("content").getOrElse(Nil))
+    def s(j: Json, k: String) = j.hcursor.get[String](k).getOrElse("")
     for {
       a <- env.user("担当")
       (u, at) = a
@@ -65,6 +78,29 @@ class McpAttachmentSpec extends ApiDbSuite {
         det._2.noSpaces.contains(s"""<img src=\\"/api/attachments/${list.head.id}"""),
         det._2.noSpaces.take(2000)
       )
+      // get_attachment: 本文の URL でも ID でも、中身を読める（画像は image、文字は text）. get_task に添付の一覧が出る
+      img <- contents(k, Json.obj("id" -> md.dropWhile(_ != '(').drop(1).takeWhile(_ != ')').asJson))
+      _ = assertEquals(img.map(c => s(c, "type")), List("text", "image"))
+      _ = assertEquals(img(1).hcursor.get[String]("data").toOption, Some(Base64.getEncoder.encodeToString(png)))
+      memo <- tool(
+        k,
+        "add_attachment",
+        Json.obj(
+          "key" -> t.key.asJson,
+          "name" -> "メモ.txt".asJson,
+          "data" -> Base64.getEncoder.encodeToString("手順のメモ".getBytes("UTF-8")).asJson,
+          "contentType" -> "text/plain".asJson
+        )
+      )
+      _ = assert(!memo._1, memo._2)
+      task <- tool(k, "get_task", Json.obj("key" -> t.key.asJson))
+      memoId = io.circe.parser.parse(task._2).toOption.get.hcursor.downField("attachments").as[List[Json]].toOption.get
+        .find(f => s(f, "fileName") == "メモ.txt").map(f => s(f, "id")).get
+      txt <- contents(k, Json.obj("id" -> memoId.asJson))
+      _ = assertEquals(txt.map(c => s(c, "type")), List("text", "text"))
+      _ = assertEquals(txt(1).hcursor.get[String]("text").toOption, Some("手順のメモ"))
+      missing <- tool(k, "get_attachment", Json.obj("id" -> UUID.randomUUID().toString.asJson))
+      _ = assert(missing._1, missing._2)
       // 読めない中身・大きすぎる中身は、添付せずに断る
       bad <-
         tool(k, "add_attachment", Json.obj("key" -> t.key.asJson, "name" -> "x.png".asJson, "data" -> "***".asJson))
@@ -74,7 +110,7 @@ class McpAttachmentSpec extends ApiDbSuite {
         tool(k, "add_attachment", Json.obj("key" -> t.key.asJson, "name" -> "x.bin".asJson, "data" -> big.asJson))
       _ = assert(tooBig._1 && tooBig._2.contains("大きすぎます"), tooBig._2.take(200))
       after <- env.get(at, s"/api/tasks/${t.key}/attachments").map(_._2.as[List[AttachmentDto]].toOption.get)
-      _ = assertEquals(after.size, 1)
+      _ = assertEquals(after.size, 2)
     } yield ()
   }
 }
