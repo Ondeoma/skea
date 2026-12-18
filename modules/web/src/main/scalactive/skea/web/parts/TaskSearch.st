@@ -11,7 +11,8 @@ import scala.util.{Failure, Success}
 
 // タスクの検索（絞り込み構文・条件の欄・保存した条件・一括変更・CSV）. projectKey があればそのプロジェクトに絞る.
 // 条件の欄（担当者・ステータス・日付など）は検索欄の絞り込み構文を書き換える（検索欄に直接書いた条件も欄に反映する）.
-case class Props(projectKey: Option[String] = None, initial: String = "")
+// onRun は検索するたびに、検索欄の文字で呼ぶ（全体の検索で、窓口の問い合わせも同じ文字で探すため）.
+case class Props(projectKey: Option[String] = None, initial: String = "", onRun: String => Unit = _ => ())
 
 case class State(q: RV[String] = RV(""),
                  result: RV[Option[SearchResultDto]] = RV(None),
@@ -40,6 +41,7 @@ def fullQuery(s: State, props: Props): String =
 
 def run(s: State, props: Props): Unit = {
   s.loading := true
+  props.onRun(s.q.v.trim)
   Api.search(fullQuery(s, props), None, s.limit.v).onComplete {
     case Success(r) => s.result := Some(r); s.loading := false; s.selected := Set.empty; loadStatuses(s); syncMeta(s, props)
     case Failure(e) => Toasts.error(e); s.loading := false
