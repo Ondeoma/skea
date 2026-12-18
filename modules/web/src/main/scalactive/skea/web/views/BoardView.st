@@ -50,8 +50,7 @@ def members = Store.meta.mapC(_.map(_.members.map(_.user)).getOrElse(Nil))
 def labels = Store.meta.mapC(_.map(_.labels).getOrElse(Nil))
 
 private def visible(s: State, t: TaskDto): Boolean = {
-  val q = s.q.v.trim.toLowerCase
-  (q.isEmpty || t.title.toLowerCase.contains(q) || t.key.toLowerCase.contains(q)) &&
+  Fmt.taskMatches(t, s.q.v) &&
   (s.who.v match {
     case ""     => true
     case "none" => t.assignee.isEmpty

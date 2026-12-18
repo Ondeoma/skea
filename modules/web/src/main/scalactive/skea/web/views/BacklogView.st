@@ -37,9 +37,8 @@ def mounted(s: State): Unit = {
 
 /** 区分（スプリント、None はバックログ）ごとのタスク. */
 def tasksOf(s: State, sprint: Option[UUID]) = computed {
-  val q = s.q.v.trim.toLowerCase
   s.data.v.toList.flatMap(_.tasks).filter(t =>
-    t.sprintId == sprint && (q.isEmpty || t.title.toLowerCase.contains(q) || t.key.toLowerCase.contains(q)) && BoardCond.originOk(s.origin.v, t.inquiry))
+    t.sprintId == sprint && Fmt.taskMatches(t, s.q.v) && BoardCond.originOk(s.origin.v, t.inquiry))
 }
 /** 件数（ヘルプデスクでは、うち問い合わせの数も）. */
 def summary(s: State, sprint: Option[UUID]) = computed {

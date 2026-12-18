@@ -12,7 +12,9 @@ case class State(editing: RV[Option[Option[CustomFieldDto]]] = RV(None),
                  options: RV[String] = RV(""),
                  required: RV[Boolean] = RV(false),
                  helpForm: RV[Boolean] = RV(false),
-                 helpHint: RV[String] = RV(""))
+                 helpHint: RV[String] = RV(""),
+                 // 選択肢をすべて出しているフィールド
+                 expanded: RV[Set[java.util.UUID]] = RV(Set.empty))
 
 def initState() = State()
 
@@ -44,6 +46,14 @@ def remove(f: CustomFieldDto): Unit =
   }
 
 def hasOptions(s: State) = s.kind.mapC(FieldKind.hasOptions)
+
+/** 一覧に出す選択肢の数（多いと表が崩れるため、先頭だけを出す）. */
+val ShownOptions = 5
+def shownOptions(s: State, f: CustomFieldDto) = s.expanded.mapC(e => if (e(f.id)) f.options else f.options.take(ShownOptions))
+def hiddenCount(f: CustomFieldDto): Int = math.max(0, f.options.size - ShownOptions)
+def toggleOptions(s: State, f: CustomFieldDto): Unit =
+  s.expanded := (if (s.expanded.v(f.id)) s.expanded.v - f.id else s.expanded.v + f.id)
+def toggleLabel(s: State, f: CustomFieldDto) = s.expanded.mapC(e => if (e(f.id)) "閉じる" else s"ほか ${hiddenCount(f)} 件を表示")
 </script>
 
 <template>
@@ -51,11 +61,14 @@ def hasOptions(s: State) = s.kind.mapC(FieldKind.hasOptions)
     <div class="row"><h2>カスタムフィールド</h2><span class="grow"></span><button v-if="Store.isProjectAdmin" class="small" @click="edit(s, None)">＋ 追加</button></div>
     <div class="table-wrap">
       <table class="list">
-        <thead><tr><th>名前</th><th>種類</th><th>選択肢</th><th v-if="Store.helpdesk">窓口</th><th></th></tr></thead>
+        <thead><tr><th>名前</th><th>種類</th><th>選択肢</th><th v-if="Store.helpdesk" class="nowrap">窓口</th><th></th></tr></thead>
         <tbody>
           <tr v-for="f in fields" :key="f.id">
-            <td>{{ f.name }}{{ if (f.required) " *" else "" }}</td><td>{{ FieldKind.label(f.kind) }}</td><td class="small muted">{{ f.options.mkString(", ") }}</td>
-            <td v-if="Store.helpdesk" class="small">{{ if (f.helpForm) "フォームに出す" else "" }}</td>
+            <td class="nowrap">{{ f.name }}{{ if (f.required) " *" else "" }}</td><td class="nowrap">{{ FieldKind.label(f.kind) }}</td><td class="small muted opts">
+              <div v-for="o in shownOptions(s, f)" :key="o" class="opt">{{ o }}</div>
+              <button v-if="hiddenCount(f) > 0" type="button" class="more" @click="toggleOptions(s, f)">{{ toggleLabel(s, f) }}</button>
+            </td>
+            <td v-if="Store.helpdesk" class="small nowrap">{{ if (f.helpForm) "フォームに出す" else "" }}</td>
             <td class="nowrap"><button v-if="Store.isProjectAdmin" class="ghost small" @click="edit(s, Some(f))">編集</button><button v-if="Store.isProjectAdmin" class="ghost small" @click="remove(f)">削除</button></td>
           </tr>
           <tr v-if="fields.mapC(_.isEmpty)"><td colspan="4" class="muted">カスタムフィールドはありません</td></tr>
@@ -85,4 +98,8 @@ def hasOptions(s: State) = s.kind.mapC(FieldKind.hasOptions)
 
 <style scoped>
 .block { display: block; margin-top: .4rem; }
+.opts { width: 100%; }
+.opt { line-height: 1.5; word-break: break-word; }
+.more { background: none; border: none; padding: .15rem 0 0; color: var(--accent); cursor: pointer; font-size: .8rem; }
+.more:hover { text-decoration: underline; }
 </style>

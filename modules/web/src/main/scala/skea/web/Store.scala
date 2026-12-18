@@ -252,6 +252,10 @@ object Fmt {
 
   def isOverdue(due: Option[String], done: Boolean): Boolean = !done && due.exists(_ < today())
 
+  /** ボード・バックログの絞り込み: 件名か課題番号が q を含むか（全角・半角、英字の大小、カタカナ・ひらがなは問わない）. */
+  def taskMatches(t: TaskDto, q: String): Boolean =
+    sbirds.shared.TextFold.contains(t.title, q) || sbirds.shared.TextFold.contains(t.key, q)
+
   /** ヘルプデスクの問い合わせの印を出すか（ヘルプデスクのプロジェクトで、窓口から作られたタスク）. */
   def isInquiry(m: Option[ProjectMetaDto], t: TaskDto): Boolean = t.inquiry && m.exists(_.project.helpdesk)
 

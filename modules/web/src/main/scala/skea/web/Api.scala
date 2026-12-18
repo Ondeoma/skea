@@ -100,6 +100,16 @@ object Api extends sbirds.web.ApiBase {
     }
   def joinPortal(key: String): Future[HelpPortalDto] = post[HelpPortalDto](s"/api/help/portal/${enc(key)}/join")
 
+  // ---------------------------------------------------------------- プロジェクトをまたぐボード
+
+  def crossBoard(): Future[CrossBoardDto] = get[CrossBoardDto]("/api/cross-board")
+  def crossMove(r: CrossMoveReq): Future[Unit] = postUnit("/api/cross-board/move", r.asJson.dropNullValues)
+
+  /** 自分が起票した問い合わせ（keys の窓口. 新しく更新された順）. */
+  def myRequests(keys: List[String], limit: Int): Future[HelpSearchResultDto] =
+    get[HelpSearchResultDto]("/api/help/search" +
+      query("q" -> Some(s"is:mine project:${keys.mkString(",")} order:-updated"), "limit" -> Some(limit.toString)))
+
   // ---------------------------------------------------------------- 検索・通知・作業時間
 
   def search(q: String, projectId: Option[UUID], limit: Int = 100, offset: Int = 0): Future[SearchResultDto] =

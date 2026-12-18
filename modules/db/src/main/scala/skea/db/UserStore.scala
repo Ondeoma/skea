@@ -102,12 +102,12 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
           on conflict (name) do update set name = excluded.name returning id""".query[UUID].unique
   )
 
-  /** 一覧（管理画面・メンションの候補）。q で名前を絞る（byEmail なら、メールアドレスが同じ人も出す）。 */
+  /** 一覧（管理画面・メンションの候補）。q で名前を絞る（表記ブレは問わない。byEmail なら、メールアドレスが同じ人も出す）。 */
   def list(q: Option[String], includeDisabled: Boolean, limit: Int = 500, byEmail: Boolean = true): IO[List[UserDto]] =
     tx {
       val where = List(
         q.filter(_.trim.nonEmpty).map(s =>
-          fr"(u.name &@~ ${SearchQuery.phrase(s.trim)} or u.name ilike ${"%" + s.trim + "%"}" ++
+          fr"(u.name &@~ ${SearchQuery.phrase(s.trim)} or" ++ Sql.foldedLike(fr"u.name", s) ++
             (if byEmail then fr"or lower(u.email) = ${s.trim.toLowerCase})" else fr")")
         ),
         Option.when(!includeDisabled)(usable)

@@ -20,6 +20,7 @@ val routes: PathPatternRoutes = List(
   ("/p/:key/*", r => ProjectLayout(key = r.pathname.groups("key"))),
   ("/tasks/:key", r => TaskView(taskKey = r.pathname.groups("key"))),
   ("/search", _ => SearchView()),
+  ("/board", _ => CrossBoardView()),
   ("/worklogs", _ => WorklogView()),
   ("/notifications", _ => NotificationView()),
   ("/settings", _ => MySettingsView()),
@@ -125,6 +126,7 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
       <button class="ghost me-btn" @click="s.menu := !s.menu.v"><Avatar :user="meBrief.v" :size="24" /><span class="hide-sp">{{ userName }}</span> ▾</button>
       <div v-if="s.menu" class="menu-bg" @click="s.menu := false"></div>
       <div v-if="s.menu" class="menu" @click="s.menu := false">
+        <RouterLink to="/board">横断ボード</RouterLink>
         <RouterLink v-if="hasPortals" to="/help">問い合わせ窓口</RouterLink>
         <RouterLink v-if="hasPortals" to="/help/search">問い合わせの検索</RouterLink>
         <RouterLink v-if="agentUi" to="/search">タスクの検索</RouterLink>

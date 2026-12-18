@@ -51,6 +51,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
             </tbody>
           </table>
         </div>
+        <MyRequests />
         <h2>最近のメンション</h2>
         <div class="table-wrap">
           <table class="list">
@@ -87,7 +88,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
           </RouterLink>
         </div>
         <p v-if="noProjects" class="muted">参加しているプロジェクトはありません。管理者にメンバーへの追加を依頼してください。</p>
-        <p class="small"><RouterLink to="/worklogs">作業時間の一覧 →</RouterLink></p>
+        <p class="small"><RouterLink to="/board">横断ボード →</RouterLink>　<RouterLink to="/worklogs">作業時間の一覧 →</RouterLink></p>
       </section>
     </div>
     <CreateProjectDialog v-if="s.creating" :onClose="_ => s.creating := false" :onCreated="p => opened(p)" />

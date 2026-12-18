@@ -58,7 +58,7 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
          ) select id from mine"""
 
   /** タスク t（別名）が userId に"ユーザ"として見える条件。 */
-  private def visibleTo(userId: UUID): Fragment =
+  private[db] def visibleTo(userId: UUID): Fragment =
     fr"""(t.reporter_id = $userId or exists(select 1 from task_share ts where ts.task_id = t.id
            and (ts.user_id = $userId or ts.group_id in (""" ++ myGroups(userId) ++ fr"))))"
 

@@ -269,7 +269,9 @@ object Editor {
       onKeyDown = (
         (p: js.Dynamic) => {
           val n = math.max(items.length, 1)
-          p.event.asInstanceOf[dom.KeyboardEvent].key match {
+          // 変換を確定する Enter などは、候補を選ぶ操作にしない
+          if (sbirds.web.Dom.composing(p.event.asInstanceOf[dom.Event])) false
+          else p.event.asInstanceOf[dom.KeyboardEvent].key match {
             case "ArrowDown" => selected = (selected + 1) % n; draw(); true
             case "ArrowUp" => selected = (selected + items.length - 1) % n; draw(); true
             case "Enter" | "Tab" if selected < items.length => command(items(selected)); true
@@ -393,7 +395,6 @@ object Editor {
     }
     val mentions: js.Function1[String, js.Promise[js.Array[js.Object]]] = (q0: String) => {
       val q = q0.trim
-      val ql = q.toLowerCase
       val people = projectId.filter(_ => mentionUrl.isEmpty).fold(Future.successful(List.empty[UserBrief]))(p =>
         if (q.isEmpty) Store.audience(p)
         else Api.get[List[UserBrief]](withQ(s"/api/projects/$p/audience", q)).recover(_ => Nil)
@@ -409,7 +410,7 @@ object Editor {
             xs.filterNot(x => ids(x.id)).map(x =>
               js.Dynamic.literal(id = x.id.toString, label = x.name, hint = if (x.agent) "エージェント" else "ユーザ")
             ) ++
-            gs.filter(g => ql.isEmpty || g.name.toLowerCase.contains(ql)).map(g =>
+            gs.filter(g => sbirds.shared.TextFold.contains(g.name, q)).map(g =>
               js.Dynamic.literal(
                 id = g.id,
                 label = g.name,
@@ -437,15 +438,16 @@ object Editor {
     var handle: TiptapHandle = null
     val slash = slashItems(uploadTo.isDefined, pickFile)
     val slashFn: js.Function1[String, js.Array[js.Object]] = (query: String) => {
-      val q = query.toLowerCase
-      slash.filter(i => q.isEmpty || i.label.toLowerCase.contains(q) || i.keys.contains(q)).take(12).map { i =>
-        js.Dynamic.literal(
-          icon = i.icon,
-          label = i.label,
-          hint = i.hint,
-          iconClass = i.iconClass,
-          run = ((range: js.Any) => i.run(handle, range)): js.Function1[js.Any, Unit]
-        ).asInstanceOf[js.Object]
+      val q = sbirds.shared.TextFold(query.trim)
+      slash.filter(i => q.isEmpty || sbirds.shared.TextFold(i.label).contains(q) || i.keys.contains(q)).take(12).map {
+        i =>
+          js.Dynamic.literal(
+            icon = i.icon,
+            label = i.label,
+            hint = i.hint,
+            iconClass = i.iconClass,
+            run = ((range: js.Any) => i.run(handle, range)): js.Function1[js.Any, Unit]
+          ).asInstanceOf[js.Object]
       }.toJSArray
     }
     val o = js.Dynamic.literal(

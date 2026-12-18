@@ -125,6 +125,20 @@ class StoreSpec extends sbirds.testkit.DbSuite("skea") {
       } yield ()
   }
 
+  withStores("利用者の候補: 全角・半角、英字の大小、カタカナ・ひらがなの違いを問わずに絞り込める") {
+    (users, _, _, _) =>
+      val tag = UUID.randomUUID().toString.filter(_.isLetter).take(6).toUpperCase
+      val name = s"表記 タロウ $tag"
+      for {
+        u <- users.upsert(s"test:${UUID.randomUUID()}", name, Some(s"fold-$tag@Example.com"), None)
+        hits = (q: String) => users.list(Some(q), includeDisabled = false).map(_.exists(_.id == u.id))
+        _ <- List("たろう", "ﾀﾛｳ", "タロウ", tag.toLowerCase, tag.map(c => (c + 0xfee0).toChar)).traverseIO(q =>
+          hits(q).map(ok => assert(ok, q))
+        )
+        _ <- hits("じろう").map(ok => assert(!ok))
+      } yield ()
+  }
+
   withStores("コメントの下書き（ユーザー＋タスクごと）・マイルストーン・アイコン") {
     (users, projects, tasks, _) =>
       for {

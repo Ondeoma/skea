@@ -14,11 +14,13 @@ object UserSql {
   /** 使える利用者（管理者が無効にしていない. IdP（sruru）で止めていない）. 選ぶ候補・宛先の絞り込みに使う. alias は app_user の別名. */
   def usable(alias: String): Fragment = Fragment.const(s"(not $alias.disabled and $alias.idp_revoked_at is null)")
 
-  /** q があれば「and（名前かメールアドレスが q を含む）」（メンションの候補の絞り込み）. alias は app_user の別名. */
+  /**
+   * q があれば「and（名前かメールアドレスが q を含む）」（メンションの候補の絞り込み）. alias は app_user の別名.
+   * 全角・半角、英字の大小、カタカナ・ひらがなの違いは問わない.
+   */
   def matching(alias: String, q: Option[String]): Fragment =
     q.map(_.trim).filter(_.nonEmpty).fold(Fragment.empty) { s =>
-      val like = Sql.like(s)
-      fr"and (" ++ Fragment.const(s"$alias.name") ++ fr"ilike $like or coalesce(" ++ Fragment.const(s"$alias.email") ++
-        fr", '') ilike $like)"
+      fr"and (" ++ Sql.foldedLike(Fragment.const(s"$alias.name"), s) ++ fr"or" ++
+        Sql.foldedLike(Fragment.const(s"coalesce($alias.email, '')"), s) ++ fr")"
     }
 }

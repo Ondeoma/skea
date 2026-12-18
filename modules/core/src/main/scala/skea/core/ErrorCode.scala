@@ -88,6 +88,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case TaskNumberTaken extends ErrorCode("SKEA-2053", 409, "その番号のタスクはすでにあります")
   case TaskNumberInvalid extends ErrorCode("SKEA-2054", 400, "タスクの番号は 1 以上にしてください")
   case TaskBulkEmpty extends ErrorCode("SKEA-2051", 400, "タスクを選んでください")
+  case CrossBoardNoStatus extends ErrorCode("SKEA-2055", 400, "このタスクのプロジェクトには、その列（区分）のステータスがありません")
+  case CrossBoardMoveInvalid extends ErrorCode("SKEA-2056", 400, "並びが正しくありません（列のカードは 1〜1000 件で、動かしたカードを含めてください）")
   case NameTaken extends ErrorCode("SKEA-3001", 409, "同じ名前のものがあります")
   case ItemNotFound extends ErrorCode("SKEA-3002", 404, "見つかりません")
   case ProjectKeyTaken extends ErrorCode("SKEA-3003", 409, "プロジェクトキー … は使われています")

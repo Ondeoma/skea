@@ -105,6 +105,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
         ).routes <+>
         new HelpRoutes(help, projects, tasks, activity, svc, hub, notifier, files, sess, access, apiCfg).routes <+>
         new SearchRoutes(search, projects, activity, sess, access).routes <+>
+        new CrossBoardRoutes(new CrossBoardStore(xa, tasks, help), projects, svc, sess, access).routes <+>
         new UserRoutes(
           users,
           projects,
