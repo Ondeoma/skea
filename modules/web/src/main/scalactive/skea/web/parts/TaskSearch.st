@@ -111,10 +111,11 @@ def projectKeys(s: State) = s.q.mapC(q =>
 def setProjects(s: State, props: Props, keys: List[String]): Unit = setCond(s, props, "project", ":", keys.distinct.mkString(","))
 def addProject(s: State, props: Props, k: String): Unit = if (k.nonEmpty) setProjects(s, props, projectKeys(s).v :+ k)
 def removeProject(s: State, props: Props, k: String): Unit = setProjects(s, props, projectKeys(s).v.filterNot(_ == k))
-def projectName(k: String): String = Store.projects.v.find(_.key == k).fold(k)(p => s"${p.key} ${p.name}")
+def projectName(k: String): String = Store.projectChoices.v.find(_.value == k).fold(k)(_.label)
+/** 選べるプロジェクト（"ユーザ"としてだけ参加している窓口も. その問い合わせは下の窓口の欄に出る）. */
 def projectOpts(s: State) = computed {
   val sel = projectKeys(s).v.toSet
-  Store.projects.v.filterNot(p => sel(p.key)).map(p => Opt(p.key, p.key + " " + p.name))
+  Store.projectChoices.v.filterNot(o => sel(o.value))
 }
 
 /** プロジェクトが 1 つに決まったら、その情報（カスタムフィールドなどの候補）を読む. 決まっていなければ外す. */

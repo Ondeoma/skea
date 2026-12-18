@@ -19,6 +19,21 @@ object Store {
   /** ヘルプデスクの窓口（"ユーザ"かエージェントとして参加しているもの）. */
   val helpProjects: RV[List[HelpPortalDto]] = RV(Nil)
 
+  /** "ユーザ"（問い合わせする側）として参加している窓口. */
+  def requesterPortals = helpProjects.mapC(_.filter(_.role.contains(Roles.Requester)))
+
+  /** "ユーザ"としてだけ参加している窓口（エージェントのプロジェクトに無いもの）. */
+  def portalOnly = computed {
+    val mine = projects.v.map(_.key).toSet
+    requesterPortals.v.filterNot(p => mine(p.key))
+  }
+
+  /** プロジェクトの選択肢（エージェントのプロジェクトと、"ユーザ"としてだけ参加している窓口. 窓口は右に「問い合わせ」）. */
+  def projectChoices = computed {
+    projects.v.map(p => Opt(p.key, p.key + " " + p.name)) ++
+      portalOnly.v.map(p => Opt(p.key, p.key + " " + p.name, icon = "📨", hint = "問い合わせ"))
+  }
+
   /** 問い合わせする"ユーザ"としてだけ参加している（簡素な画面にする）. */
   val helpOnly: RV[Boolean] = RV(false)
 

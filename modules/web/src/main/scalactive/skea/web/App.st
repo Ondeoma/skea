@@ -83,11 +83,17 @@ def helpSearch(s: State): Unit = {
 
 def logout(): Unit = Api.logout().onComplete(r => dom.window.location.href = r.getOrElse("/"))
 
-/** 表示中のプロジェクトのキー. */
+/** 表示中のプロジェクトのキー（"ユーザ"としてだけ参加している窓口は /help/KEY）. */
 def currentKey(href: String): String = {
   val p = new dom.URL(href).pathname
-  if (p.startsWith("/p/")) p.drop(3).takeWhile(_ != '/') else ""
+  if (p.startsWith("/p/")) p.drop(3).takeWhile(_ != '/')
+  else if (isPortal(p)) p.drop(6).takeWhile(_ != '/').toUpperCase
+  else ""
 }
+
+/** プロジェクトを開く（エージェントのプロジェクトはボード、"ユーザ"としてだけ参加している窓口は問い合わせの画面）. */
+def openProject(k: String): Unit =
+  if (Store.projects.v.exists(_.key == k)) Router.go(s"/p/$k/board") else Router.go(s"/help/$k")
 
 
 def userName = Store.me.mapC(_.map(_.name).getOrElse(""))
@@ -107,8 +113,8 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
     <RouterLink v-if="Store.helpOnly.mapC(!_)" to="/" class="logo"><span class="brand"><img :src='AppNames.logo("/logo.svg").v' alt="" height="28" class="brand-logo">{{ AppNames.self }}</span></RouterLink>
     <RouterLink v-if="Store.helpOnly" to="/help" class="logo"><span class="brand"><img :src='AppNames.logo("/logo.svg").v' alt="" height="28" class="brand-logo">{{ AppNames.self }}</span></RouterLink>
     <div v-if="agentUi" class="psel">
-      <Combo :live="Some(Store.projects.mapC(_.map(p => Opt(p.key, p.key + &quot; &quot; + p.name))))" :shows="Some(Router.href.mapC(currentKey))"
-        placeholder="プロジェクト…" :small="true" :onChange='k => Router.go("/p/" + k + "/board")' />
+      <Combo :live="Some(Store.projectChoices)" :shows="Some(Router.href.mapC(currentKey))"
+        placeholder="プロジェクト…" :small="true" :onChange="k => openProject(k)" />
     </div>
     <div class="spacer"></div>
     <form v-if="agentUi" class="search hide-sp" @submit.prevent="search(s)">
@@ -126,7 +132,7 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
       <button class="ghost me-btn" @click="s.menu := !s.menu.v"><Avatar :user="meBrief.v" :size="24" /><span class="hide-sp">{{ userName }}</span> ▾</button>
       <div v-if="s.menu" class="menu-bg" @click="s.menu := false"></div>
       <div v-if="s.menu" class="menu" @click="s.menu := false">
-        <RouterLink to="/board">横断ボード</RouterLink>
+        <RouterLink to="/board">全体ボード</RouterLink>
         <RouterLink v-if="hasPortals" to="/help">問い合わせ窓口</RouterLink>
         <RouterLink v-if="hasPortals" to="/help/search">問い合わせの検索</RouterLink>
         <RouterLink v-if="agentUi" to="/search">タスクの検索</RouterLink>

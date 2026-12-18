@@ -28,7 +28,7 @@ def opened(p: ProjectDto): Unit = Router.go(s"/p/${p.key}/board")
 def hello = Store.me.mapC(_.map(m => s"${m.name} さん、こんにちは").getOrElse(""))
 def noProjects = Store.projects.mapC(_.isEmpty)
 /** "ユーザ"（問い合わせする側）として参加している窓口. */
-def portals = Store.helpProjects.mapC(_.filter(_.role.contains(Roles.Requester)))
+def portals = Store.requesterPortals
 def hasPortals = portals.mapC(_.nonEmpty)
 def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefined)
 </script>
@@ -88,7 +88,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
           </RouterLink>
         </div>
         <p v-if="noProjects" class="muted">参加しているプロジェクトはありません。管理者にメンバーへの追加を依頼してください。</p>
-        <p class="small"><RouterLink to="/board">横断ボード →</RouterLink>　<RouterLink to="/worklogs">作業時間の一覧 →</RouterLink></p>
+        <p class="small"><RouterLink to="/board">全体ボード →</RouterLink>　<RouterLink to="/worklogs">作業時間の一覧 →</RouterLink></p>
       </section>
     </div>
     <CreateProjectDialog v-if="s.creating" :onClose="_ => s.creating := false" :onCreated="p => opened(p)" />

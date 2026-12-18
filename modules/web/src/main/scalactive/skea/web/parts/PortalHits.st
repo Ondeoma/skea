@@ -17,7 +17,7 @@ def initState() = State()
 val Limit = 50
 
 /** "ユーザ"として参加している窓口. */
-def portals = Store.helpProjects.mapC(_.filter(_.role.contains(Roles.Requester)))
+def portals = Store.requesterPortals
 
 def load(s: State, props: Props): Unit = portals.v.map(_.key) match {
   case Nil  => s.hits := Nil; s.total := 0

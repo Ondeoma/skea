@@ -21,7 +21,7 @@ def initState() = State()
 def load(s: State): Unit = Api.crossBoard().foreach(b => s.board := Some(b))
 
 def mounted(s: State): Unit = {
-  pageTitle("横断ボード")
+  pageTitle("全体ボード")
   load(s)
   watch(Store.tick, false)((_, _) => if (Dnd.drag.v.isEmpty) load(s))
 }
@@ -111,7 +111,7 @@ def colClass(cat: String) = Dnd.zoneClass(cat, "col")
 <template>
   <div class="page wide xboard">
     <div class="row head">
-      <h1>横断ボード</h1>
+      <h1>全体ボード</h1>
       <span class="muted small">参加しているすべてのプロジェクトのタスク。列の中の並びは優先順位として全員で共有されます。</span>
     </div>
     <div class="filters">

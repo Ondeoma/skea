@@ -11,7 +11,7 @@ class CrossBoardSpec extends ApiDbSuite {
 
   private def keyOf() = "X" + UUID.randomUUID().toString.filter(_.isLetterOrDigit).toUpperCase.take(8)
 
-  withEnv("横断ボード: エージェントは全部、\"ユーザ\"は見える問い合わせだけ. 並べ替えと列の移動はエージェントだけ") { env =>
+  withEnv("全体ボード: エージェントは全部、\"ユーザ\"は見える問い合わせだけ. 並べ替えと列の移動はエージェントだけ") { env =>
     def board(token: String) = env.get(token, "/api/cross-board").map(r => r._2.as[CrossBoardDto].toOption.get)
     def mine(b: CrossBoardDto, ps: Set[UUID]) = b.cards.filter(c => ps(c.task.projectId))
     for {

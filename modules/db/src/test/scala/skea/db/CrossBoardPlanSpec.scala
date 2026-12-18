@@ -2,7 +2,7 @@ package skea.db
 
 import java.util.UUID
 
-/** 横断ボードの並び順の決め方（前後の間に入れる・入れられなければ振り直す）. */
+/** 全体ボードの並び順の決め方（前後の間に入れる・入れられなければ振り直す）. */
 class CrossBoardPlanSpec extends munit.FunSuite {
 
   private val ids = List.fill(4)(UUID.randomUUID())

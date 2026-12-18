@@ -14,7 +14,7 @@ case class State(hits: RV[List[HelpHitDto]] = RV(Nil),
 def initState() = State()
 
 /** "ユーザ"として参加している窓口. */
-def portals = Store.helpProjects.mapC(_.filter(_.role.contains(Roles.Requester)))
+def portals = Store.requesterPortals
 
 def load(s: State, props: Props): Unit = portals.v.map(_.key) match {
   case Nil  => ()

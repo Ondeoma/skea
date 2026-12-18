@@ -19,7 +19,7 @@ def none = Store.helpProjects.mapC(_.isEmpty)
     </div>
     <p v-if="none" class="muted">参加している窓口はありません。案内された窓口の URL を開いてください。</p>
     <MyRequests :limit="20" />
-    <p class="small"><RouterLink to="/board">横断ボード →</RouterLink></p>
+    <p class="small"><RouterLink to="/board">全体ボード →</RouterLink></p>
   </div>
 </template>
 
