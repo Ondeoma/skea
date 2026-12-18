@@ -15,6 +15,9 @@ case class Props(taskKey: String)
 case class State(detail: RV[Option[HelpTaskDetailDto]] = RV(None),
                  error: RV[String] = RV(""),
                  editor: RV[Option[EditorHandle]] = RV(None),
+                 // 本文の編集（起票した本人で、プロジェクトの設定で許しているとき）
+                 editing: RV[Boolean] = RV(false),
+                 descEditor: RV[Option[EditorHandle]] = RV(None),
                  act: ActionState,
                  upload: ActionState,
                  shares: RV[Option[HelpSharesDto]] = RV(None))
@@ -30,6 +33,19 @@ def load(s: State, props: Props): Unit =
       if (h.startsWith("#comment-")) dom.window.setTimeout(() => Option(dom.document.getElementById(h.drop(1))).foreach(_.scrollIntoView(true)), 150)
     case Failure(e) => s.error := e.getMessage
   }
+
+/** 編集する本文（画像の URL は窓口のもの. 保存のときにサーバーがタスクの添付の URL に戻す）. */
+def descForEdit(d: HelpTaskDetailDto): Option[io.circe.Json] =
+  d.description.map(j => io.circe.parser.parse(j.noSpaces.replace("\"/api/attachments/", "\"/api/help/attachments/")).getOrElse(j))
+
+def saveDesc(s: State, props: Props): Unit = s.descEditor.v.foreach { ed =>
+  val doc = if (ed.isEmpty()) None else Some(Editor.fromJs(ed.getJSON()))
+  Toasts.report(s.act.run(Api.putUnit(s"/api/help/tasks/${Api.enc(props.taskKey)}/description", HelpDescriptionReq(doc).asJson))) { _ =>
+    s.editing := false
+    Toasts.show("本文を保存しました")
+    load(s, props)
+  }
+}
 
 /** 起票した本人が完了にする・再開する（プロジェクトの設定で許しているとき）. */
 def isDone(d: HelpTaskDetailDto): Boolean = d.task.statusCategory == StatusCategory.Done
@@ -129,7 +145,15 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
           <dd v-if='f.kind == "url"'><a :href="Fmt.href(HelpFields.show(f.value, f.kind))" target="_blank" rel="noopener noreferrer">{{ HelpFields.show(f.value, f.kind) }}</a></dd>
           <dd v-else>{{ HelpFields.show(f.value, f.kind) }}</dd></template>
       </dl>
-      <div v-if="d.descriptionHtml.nonEmpty" class="card rich desc" v-html="d.descriptionHtml" v-rich="d.descriptionHtml"></div>
+      <div v-if="d.canEdit && !s.editing.v" class="row desc-head"><span class="grow"></span>
+        <button class="ghost small" @click="s.editing := true">✏️ 本文を編集</button></div>
+      <div v-if="s.editing" class="card desc-edit">
+        <RichEditor :emoji="true" :content="descForEdit(d)" :taskId="Some(d.task.id)" :autofocus="true"
+          :uploadUrl='Some("/api/help/tasks/" + d.task.id + "/attachments")' :onReady="h => s.descEditor := Some(h)" :onSubmit="_ => saveDesc(s, props)" />
+        <div class="row actions"><span class="grow"></span><button class="small" @click="s.editing := false">キャンセル</button>
+          <button class="primary small" @click="saveDesc(s, props)">保存</button></div>
+      </div>
+      <div v-if="d.descriptionHtml.nonEmpty && !s.editing.v" class="card rich desc" v-html="d.descriptionHtml" v-rich="d.descriptionHtml"></div>
 
       <section v-if="d.attachments.nonEmpty" class="atts">
         <a v-for="a in d.attachments" :key="a.id" :href="a.url" target="_blank" rel="noopener" class="att">

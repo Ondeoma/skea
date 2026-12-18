@@ -12,6 +12,7 @@ import java.util.UUID
  * manualSprints なら、ふつうのスプリント管理（バックログ・計画中のスプリント）を使う. ボードでは完了して doneHideDays 日を過ぎたタスクを出さない.
  * mentionAgents なら、窓口のコメントで"ユーザ"がエージェントもメンションできる（でなければ、そのタスクを見られる"ユーザ"だけ）.
  * requesterClose なら、起票した"ユーザ"が窓口で問い合わせを完了にし、完了したものを再開できる（既定はできる）.
+ * requesterEdit なら、起票した"ユーザ"が窓口で問い合わせの本文を編集できる（既定はできない）.
  */
 final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      guestSignup: Boolean,
@@ -21,14 +22,16 @@ final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      doneHideDays: Int,
                                      manualSprints: Boolean,
                                      mentionAgents: Boolean = false,
-                                     requesterClose: Boolean = true) derives Encoder.AsObject, Decoder
+                                     requesterClose: Boolean = true,
+                                     requesterEdit: Boolean = false) derives Encoder.AsObject, Decoder
 final case class HelpdeskSettingsReq(helpdesk: Boolean,
                                      guestSignup: Boolean,
                                      guestDomains: List[String],
                                      doneHideDays: Option[Int] = None,
                                      manualSprints: Option[Boolean] = None,
                                      mentionAgents: Option[Boolean] = None,
-                                     requesterClose: Option[Boolean] = None)
+                                     requesterClose: Option[Boolean] = None,
+                                     requesterEdit: Option[Boolean] = None)
   derives Encoder.AsObject, Decoder
 
 /**
@@ -122,6 +125,9 @@ final case class HelpSharesDto(current: List[HelpShareItemDto],
 final case class HelpSharesReq(groupIds: List[UUID], userIds: Option[List[UUID]] = None) derives Encoder.AsObject,
     Decoder
 
+/** 窓口で、起票した"ユーザ"が本文を変える（None は空にする）. */
+final case class HelpDescriptionReq(description: Option[Json]) derives Encoder.AsObject, Decoder
+
 /** 窓口（/help/KEY）の案内. ログインしていなくても、ゲスト登録を許可していれば名前と説明を返す. role はログインしていて参加済みなら入る. */
 final case class HelpPortalDto(projectId: UUID,
                                key: String,
@@ -157,7 +163,9 @@ final case class HelpTaskDetailDto(task: HelpTaskDto,
                                    agent: Boolean,
                                    fields: List[HelpFieldValueDto],
                                    // 窓口で完了にする・再開するボタンを出すか（起票した本人で、プロジェクトの設定で許しているとき）
-                                   canClose: Boolean = false) derives Encoder.AsObject, Decoder
+                                   canClose: Boolean = false,
+                                   // 窓口で本文を編集するボタンを出すか（起票した本人で、プロジェクトの設定で許しているとき）
+                                   canEdit: Boolean = false) derives Encoder.AsObject, Decoder
 
 /** 窓口の問い合わせの項目（フォームに出すカスタムフィールド）の値. */
 final case class HelpFieldValueDto(name: String, value: Json, kind: String) derives Encoder.AsObject, Decoder
