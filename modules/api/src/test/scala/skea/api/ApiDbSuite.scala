@@ -30,7 +30,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
   protected def apiCfg: ApiConfig = ApiConfig(adminGroups = Set.empty, cookieSecure = false, publicUrl = publicUrl)
 
   /** 本番と同じ組み立てのルート（外部への送信はしない）。 */
-  protected final class Env(xa: doobie.Transactor[IO]) {
+  protected final class Env(val xa: doobie.Transactor[IO]) {
     val users = new UserStore(xa)
     val projects = new ProjectStore(xa)
     val tasks = new TaskStore(xa)

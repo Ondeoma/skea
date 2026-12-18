@@ -22,7 +22,8 @@ final case class MailRow(id: UUID,
                          subject: String,
                          body: String,
                          attempts: Int,
-                         kind: Option[String] = None)
+                         kind: Option[String] = None,
+                         detail: Option[Json] = None)
 
 /** 画面内の通知・メールの送信待ち・監査ログ。 */
 final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
@@ -98,7 +99,10 @@ final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   // ---------------------------------------------------------------- メール
 
-  /** dedupe_key が同じ未送信のメールがあれば、本文を差し替えて送信を遅らせる（まとめて1通にする）。 */
+  /**
+   * dedupe_key が同じ未送信のメールがあれば、本文を差し替えて送信を遅らせる（まとめて1通にする）。
+   * detail は通知の中身（送るときに本文を作る）。まとめるときは、前の detail と merge で足し合わせる。
+   */
   def enqueueMail(userId: Option[UUID],
                   to: Option[String],
                   projectId: Option[UUID],
@@ -106,25 +110,38 @@ final class ActivityStore(xa: Transactor[IO]) extends TxStore(xa) {
                   body: String,
                   dedupe: Option[String],
                   delaySeconds: Int,
-                  kind: Option[String] = None): IO[Unit] = tx {
+                  kind: Option[String] = None,
+                  detail: Option[Json] = None,
+                  merge: (Json, Json) => Json = (_, n) => n): IO[Unit] = tx {
     val id = UUID.randomUUID()
     dedupe match {
       case Some(k) =>
-        sql"""insert into mail_outbox (id, user_id, to_address, project_id, subject, body, dedupe_key, not_before, kind)
-              values ($id, $userId, $to, $projectId, $subject, $body, $k, now() + make_interval(secs => $delaySeconds), $kind)
-              on conflict (dedupe_key) where sent_at is null and not skipped and dedupe_key is not null
-              do update set subject = excluded.subject, body = excluded.body,
-                not_before = least(excluded.not_before, mail_outbox.created_at + interval '30 minutes')""".update.run.void
+        sql"""select detail from mail_outbox where dedupe_key = $k and sent_at is null and not skipped for update"""
+          .query[Option[Json]].option.flatMap {
+            case Some(old) =>
+              val d = (old, detail).mapN(merge).orElse(detail)
+              // まとめた中身の種類（ステータスの変更を含めば status）. 送るときに、その種類のメールを止めていないかを見る
+              val k2 = d.flatMap(_.hcursor.get[String]("kind").toOption).orElse(kind)
+              sql"""update mail_outbox set subject = $subject, body = $body, detail = $d, kind = $k2,
+                    not_before = least(now() + make_interval(secs => $delaySeconds), created_at + interval '30 minutes')
+                    where dedupe_key = $k and sent_at is null and not skipped""".update.run.void
+            case None =>
+              sql"""insert into mail_outbox (id, user_id, to_address, project_id, subject, body, dedupe_key, not_before, kind, detail)
+                    values ($id, $userId, $to, $projectId, $subject, $body, $k, now() + make_interval(secs => $delaySeconds), $kind, $detail)
+                    on conflict (dedupe_key) where sent_at is null and not skipped and dedupe_key is not null
+                    do update set subject = excluded.subject, body = excluded.body, detail = excluded.detail,
+                      not_before = least(excluded.not_before, mail_outbox.created_at + interval '30 minutes')""".update.run.void
+          }
       case None =>
-        sql"""insert into mail_outbox (id, user_id, to_address, project_id, subject, body, not_before, kind)
-              values ($id, $userId, $to, $projectId, $subject, $body, now() + make_interval(secs => $delaySeconds), $kind)""".update.run.void
+        sql"""insert into mail_outbox (id, user_id, to_address, project_id, subject, body, not_before, kind, detail)
+              values ($id, $userId, $to, $projectId, $subject, $body, now() + make_interval(secs => $delaySeconds), $kind, $detail)""".update.run.void
     }
   }
 
   /** 送信する分を取り出し（SKIP LOCKED で複数ノードの重複を防ぐ）、send の結果を記録する。 */
   def processMail(batch: Int)(send: MailRow => IO[OutboxResult]): IO[Int] =
     processEach(
-      sql"""select id, user_id, to_address, project_id, subject, body, attempts, kind from mail_outbox
+      sql"""select id, user_id, to_address, project_id, subject, body, attempts, kind, detail from mail_outbox
             where sent_at is null and not skipped and not_before <= now() order by not_before limit $batch for update skip locked""".query[
         MailRow
       ].to[List]

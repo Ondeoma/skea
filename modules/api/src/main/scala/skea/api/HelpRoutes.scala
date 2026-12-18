@@ -311,7 +311,8 @@ final class HelpRoutes(help: HelpStore,
         None,
         s"${t.key} 新しい問い合わせ",
         t.title,
-        s"/tasks/${t.key}"
+        s"/tasks/${t.key}",
+        mail = NotifyMail.Extra(Some(t.key), Some(t.title))
       )
     )
 
@@ -440,7 +441,8 @@ final class HelpRoutes(help: HelpStore,
                     None,
                     s"${t.key} が共有されました",
                     t.title,
-                    s"/tasks/${t.key}"
+                    s"/tasks/${t.key}",
+                    mail = NotifyMail.Extra(Some(t.key), Some(t.title))
                   )).as(Right(()))
             }
           }
@@ -834,7 +836,8 @@ final class HelpRoutes(help: HelpStore,
                 None,
                 s"${t.key} が共有されました",
                 t.title,
-                s"/tasks/${t.key}"
+                s"/tasks/${t.key}",
+                mail = NotifyMail.Extra(Some(t.key), Some(t.title))
               ))
               res <- help.shares(t.id, t.projectId).flatMap(Ok(_))
             } yield res

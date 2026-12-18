@@ -134,7 +134,8 @@ final class TaskService(tasks: TaskStore,
                       None,
                       s"${t.key} の担当になりました",
                       t.title,
-                      link(t.key)
+                      link(t.key),
+                      mail = taskMail(t)
                     )
                   )
                   _ <- desc.filter(_ => notify && mentionDescription).traverse_(d =>
@@ -312,10 +313,13 @@ final class TaskService(tasks: TaskStore,
             None,
             s"${a.key} の担当になりました",
             a.title,
-            link(a.key)
+            link(a.key),
+            mail = taskMail(a)
           )
         }
         names = r.changes.map(c => TaskPatch.label(c.field)).distinct.mkString("・")
+        described <- describe(r, sname)
+        mail = taskMail(a).copy(changes = described)
         _ <- (if statusChanged then
                 notifier.send(
                   NotificationKind.Status,
@@ -328,7 +332,8 @@ final class TaskService(tasks: TaskStore,
                   a.title,
                   link(a.key),
                   mailDelay = 60,
-                  dedupe = Some(s"task:${a.id}")
+                  dedupe = Some(s"task:${a.id}"),
+                  mail = mail
                 )
               else
                 notifier.send(
@@ -342,7 +347,8 @@ final class TaskService(tasks: TaskStore,
                   a.title,
                   link(a.key),
                   mailDelay = 300,
-                  dedupe = Some(s"task:${a.id}")
+                  dedupe = Some(s"task:${a.id}"),
+                  mail = mail
                 )
         )
         _ <- r.changes.find(_.field == "description").traverse_ { _ =>
@@ -380,7 +386,8 @@ final class TaskService(tasks: TaskStore,
                       commentId: Option[UUID],
                       ids: Set[UUID],
                       where: String,
-                      internal: Boolean = false): IO[Unit] =
+                      internal: Boolean = false,
+                      quote: Option[String] = None): IO[Unit] =
     IO.whenA(ids.nonEmpty)(
       notifier.send(
         NotificationKind.Mention,
@@ -392,9 +399,84 @@ final class TaskService(tasks: TaskStore,
         s"${t.key} の${where}でメンションされました",
         t.title,
         link(t.key) + commentId.fold("")(c => s"#comment-$c"),
-        internal = internal
+        internal = internal,
+        mail = taskMail(t).copy(quote = quote)
       )
     )
+
+  /** 通知のメールに出すタスク（キーと題名）. */
+  private def taskMail(t: TaskCore): NotifyMail.Extra = NotifyMail.Extra(Some(t.key), Some(t.title))
+
+  /**
+   * 変更の前後を、通知のメールに出す文字にする（ID は名前に、説明は文字だけに）.
+   * 見つからない ID（消した人・スプリントなど）は「（不明）」と出す.
+   */
+  private def describe(r: UpdateResult, statusName: UUID => String): IO[List[NotifyMail.Change]] = {
+    def uuids(j: Json): List[UUID] =
+      j.asString.flatMap(uuidOpt).toList ++ j.asArray.toList.flatten.flatMap(_.asString.flatMap(uuidOpt))
+    def ids(f: String): Set[UUID] = r.changes.filter(_.field == f).flatMap(c => uuids(c.from) ++ uuids(c.to)).toSet
+    def has(p: String => Boolean) = r.changes.exists(c => p(c.field))
+    val pid = r.after.projectId
+    for {
+      people <- notifier.names(ids("assigneeId") ++ ids("reporterId"))
+      labels <- if has(_ == "labelIds") then projects.labels(pid).map(_.map(l => l.id -> l.name).toMap)
+      else IO.pure(Map.empty[UUID, String])
+      sprints <- ids("sprintId").toList.traverse(projects.sprint).map(_.flatten.map(s => s.id -> s.name).toMap)
+      parents <-
+        ids("parentId").toList.traverse(tasks.core).map(_.flatten.map(t => t.id -> s"${t.key} ${t.title}").toMap)
+      fields <- if has(_.startsWith("fields.")) then projects.fields(pid).map(_.map(f => f.id.toString -> f.name).toMap)
+      else IO.pure(Map.empty[String, String])
+    } yield r.changes.map { c =>
+      def named(m: Map[UUID, String])(j: Json) = uuids(j).map(id => m.getOrElse(id, "（不明）")).mkString("、")
+      def str(f: String => String)(j: Json) = j.asString.fold("")(f)
+      val show: Json => String = c.field match {
+        case "statusId" => j => uuids(j).map(statusName).mkString
+        case "assigneeId" | "reporterId" => named(people)
+        case "labelIds" => named(labels)
+        case "sprintId" => named(sprints)
+        case "parentId" => named(parents)
+        case "priority" => str(Priority.label)
+        case "taskType" => str(TaskType.label)
+        case _ => TaskService.plainJson
+      }
+      c.field match {
+        case "description" =>
+          def plain(d: Option[Json]) = d.fold("")(RichText.toPlain)
+          NotifyMail.Change(c.field, TaskPatch.label(c.field), plain(r.before.description), plain(r.after.description))
+        case f if f.startsWith("fields.") =>
+          NotifyMail.Change(f, fields.getOrElse(f.stripPrefix("fields."), TaskPatch.label(f)), show(c.from), show(c.to))
+        case f => NotifyMail.Change(f, TaskPatch.label(f), show(c.from), show(c.to))
+      }
+    }
+  }
+
+  /**
+   * コメントの編集を、ウォッチしている人に知らせる（前後の本文をメールに出す. メンションした人は除く）.
+   * 書いてから CommentEditQuiet の間の編集は、画面内の通知を出さず、まだ送っていないメールの本文だけを直す.
+   */
+  private def notifyCommentEdit(op: Op, task: TaskCore, old: CommentDto, doc: Json, mentionedNow: Set[UUID]): IO[Unit] =
+    tasks.watchers(task.id).flatMap { watchers =>
+      val (before, after) = (RichText.toPlain(old.body), RichText.toPlain(doc))
+      val fresh = old.createdAt.isAfter(java.time.Instant.now().minus(TaskService.CommentEditQuiet))
+      IO.whenA(before != after)(notifier.send(
+        NotificationKind.Comment,
+        watchers.toSet -- mentionedNow,
+        Some(op.userId),
+        task.projectId,
+        Some(task.id),
+        Some(old.id),
+        s"${task.key} の${if old.internal then "内部コメント" else "コメント"}が編集されました",
+        after.take(300),
+        link(task.key) + s"#comment-${old.id}",
+        mailDelay = 300,
+        dedupe = Some(s"comment:${old.id}"),
+        internal = old.internal,
+        mail = taskMail(task).copy(
+          changes = List(NotifyMail.Change("comment", "コメント", before, after)),
+          inApp = !fresh
+        )
+      ))
+    }
 
   def delete(op: Op, task: TaskCore): Res[Unit] =
     needWrite(op) match {
@@ -471,7 +553,8 @@ final class TaskService(tasks: TaskStore,
       _ <- tasks.watch(task.id, op.userId).whenA(op.s.isSession)
       watchers <- tasks.watchers(task.id)
       ms <- mentioned(task.projectId, doc, groupMentions).map(m => mentionable.fold(m)(m.intersect))
-      _ <- mention(op, task, Some(c.id), ms, if internal then "内部コメント" else "コメント", internal)
+      plain = RichText.toPlain(doc)
+      _ <- mention(op, task, Some(c.id), ms, if internal then "内部コメント" else "コメント", internal, Some(plain))
       _ <- notifier.send(
         NotificationKind.Comment,
         watchers.toSet -- ms,
@@ -480,10 +563,12 @@ final class TaskService(tasks: TaskStore,
         Some(task.id),
         Some(c.id),
         s"${task.key} に${if internal then "内部コメント" else "コメント"}がありました",
-        RichText.toPlain(doc).take(300),
+        plain.take(300),
         link(task.key) + s"#comment-${c.id}",
         mailDelay = 60,
-        internal = internal
+        dedupe = Some(s"comment:${c.id}"),
+        internal = internal,
+        mail = taskMail(task).copy(quote = Some(plain))
       )
     } yield ()
 
@@ -508,7 +593,8 @@ final class TaskService(tasks: TaskStore,
           )
           now <- mentioned(task.projectId, doc)
           before <- mentioned(task.projectId, old.body)
-          _ <- mention(op, task, Some(commentId), now -- before, "コメント", old.internal)
+          _ <- mention(op, task, Some(commentId), now -- before, "コメント", old.internal, Some(RichText.toPlain(doc)))
+          _ <- notifyCommentEdit(op, task, old, doc, now -- before)
           c <- tasks.comment(commentId)
         } yield c.toRight(AppError(ErrorCode.CommentNotFound))
     }
@@ -591,4 +677,21 @@ final class TaskService(tasks: TaskStore,
     editable(op, ids).flatMap(_.traverse(t =>
       tasks.core(t.id).flatMap(_.fold(IO.pure(0))(c => delete(op, c).map(_.fold(_ => 0, _ => 1))))
     )).map(n => Right(n.sum))
+}
+
+object TaskService {
+
+  /** 書いてすぐの編集（打ち間違いの直しなど）として、画面内の通知を出さない間. */
+  val CommentEditQuiet: java.time.Duration = java.time.Duration.ofMinutes(10)
+
+  /** カスタムフィールドなどの値（JSON）を、通知のメールに出す文字にする. */
+  def plainJson(j: Json): String =
+    j.fold(
+      "",
+      b => if b then "はい" else "いいえ",
+      n => n.toString,
+      s => s,
+      a => a.map(plainJson).filter(_.nonEmpty).mkString("、"),
+      o => o.toList.map((k, v) => s"$k: ${plainJson(v)}").mkString("、")
+    )
 }

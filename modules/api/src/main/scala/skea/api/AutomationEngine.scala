@@ -649,7 +649,8 @@ final class AutomationEngine(integ: IntegrationStore,
             None,
             s"${t.key}: ${run.rule.name}",
             run.render(message),
-            s"/tasks/${t.key}"
+            s"/tasks/${t.key}",
+            mail = NotifyMail.Extra(Some(t.key), Some(t.title))
           )
         ) *> IO(run.add("info", "通知を送信"))
       }
