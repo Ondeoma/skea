@@ -62,6 +62,8 @@ final class HelpRoutes(help: HelpStore,
     case req @ GET -> Root / "api" / "help" / "attachments" / UuidVar(aid) => getHelpAttachment(req, aid)
     case req @ GET -> Root / "api" / "help" / "tasks" / id / "shares" => getHelpTaskShares(req, id)
     case req @ PUT -> Root / "api" / "help" / "tasks" / id / "shares" => putHelpTaskShares(req, id)
+    case req @ POST -> Root / "api" / "help" / "tasks" / id / "close" => postHelpTaskClose(req, id)
+    case req @ POST -> Root / "api" / "help" / "tasks" / id / "reopen" => postHelpTaskReopen(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "watch" => postHelpTaskWatch(req, id)
     case req @ DELETE -> Root / "api" / "help" / "tasks" / id / "watch" => deleteHelpTaskWatch(req, id)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "helpdesk" => getProjectHelpdesk(req, pid)
@@ -289,7 +291,8 @@ final class HelpRoutes(help: HelpStore,
             names,
             ws.contains(s.user.id),
             r.isAgent,
-            fs
+            fs,
+            canClose(s, t, r, p)
           ))
       case _ => err(ErrorCode.TaskNotFound)
     }
@@ -666,6 +669,37 @@ final class HelpRoutes(help: HelpStore,
       body[HelpSharesReq](req)(r =>
         respond(requesterShare(s, t, r.groupIds, r.userIds))(_ => helpShares(s, t).flatMap(Ok(_)))
       )
+    )
+
+  /** 窓口で完了・再開できるか: 起票した"ユーザ"本人で、プロジェクトの設定（requesterClose）で許しているとき。 */
+  private def canClose(s: AuthSession, t: TaskCore, r: Role, p: HelpdeskProject): Boolean =
+    !r.isAgent && p.requesterClose && t.reporterId.contains(s.user.id)
+
+  /** 完了にする（そのプロジェクトの、完了の区分の最初のステータス）。 */
+  private def postHelpTaskClose(req: Request[IO], id: String): IO[Response[IO]] =
+    setHelpCategory(req, id, List(StatusCategory.Done), "close")
+
+  /** 再開する（作業前の区分の最初のステータス. なければ進行中）。 */
+  private def postHelpTaskReopen(req: Request[IO], id: String): IO[Response[IO]] =
+    setHelpCategory(req, id, List(StatusCategory.Todo, StatusCategory.InProgress), "reopen")
+
+  /** 起票した本人が、ステータスを区分 cats の（先にあるものを優先して）最初のステータスにする。履歴・通知・自動化はエージェントの変更と同じ。 */
+  private def setHelpCategory(req: Request[IO], id: String, cats: List[String], action: String): IO[Response[IO]] =
+    withHelpTask(req, id)((s, t, r) =>
+      help.project(t.projectId).flatMap {
+        case Some(p) if canClose(s, t, r, p) =>
+          projects.statuses(t.projectId).flatMap(sts =>
+            cats.flatMap(c => sts.find(_.category == c)).headOption match {
+              case None => err(ErrorCode.HelpCloseNoStatus)
+              case Some(st) if st.id == t.statusId => NoContent()
+              case Some(st) =>
+                respond(svc.move(Op(s), t, MoveTaskReq(Some(st.id), None, None, None, None)))(_ =>
+                  Metrics.count("skea.helpdesk.requester_status", "action" -> action) *> NoContent()
+                )
+            }
+          )
+        case _ => err(ErrorCode.HelpCloseNotAllowed)
+      }
     )
 
   private def postHelpTaskWatch(req: Request[IO], id: String): IO[Response[IO]] =

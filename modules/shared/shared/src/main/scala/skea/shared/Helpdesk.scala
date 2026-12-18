@@ -11,6 +11,7 @@ import java.util.UUID
  * ヘルプデスクのプロジェクトは、manualSprints でなければ、すべてのタスクを1つのアクティブスプリントに置く（自動で管理）.
  * manualSprints なら、ふつうのスプリント管理（バックログ・計画中のスプリント）を使う. ボードでは完了して doneHideDays 日を過ぎたタスクを出さない.
  * mentionAgents なら、窓口のコメントで"ユーザ"がエージェントもメンションできる（でなければ、そのタスクを見られる"ユーザ"だけ）.
+ * requesterClose なら、起票した"ユーザ"が窓口で問い合わせを完了にし、完了したものを再開できる（既定はできる）.
  */
 final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      guestSignup: Boolean,
@@ -19,13 +20,15 @@ final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      requesters: List[UserBrief],
                                      doneHideDays: Int,
                                      manualSprints: Boolean,
-                                     mentionAgents: Boolean = false) derives Encoder.AsObject, Decoder
+                                     mentionAgents: Boolean = false,
+                                     requesterClose: Boolean = true) derives Encoder.AsObject, Decoder
 final case class HelpdeskSettingsReq(helpdesk: Boolean,
                                      guestSignup: Boolean,
                                      guestDomains: List[String],
                                      doneHideDays: Option[Int] = None,
                                      manualSprints: Option[Boolean] = None,
-                                     mentionAgents: Option[Boolean] = None)
+                                     mentionAgents: Option[Boolean] = None,
+                                     requesterClose: Option[Boolean] = None)
   derives Encoder.AsObject, Decoder
 
 /**
@@ -152,7 +155,9 @@ final case class HelpTaskDetailDto(task: HelpTaskDto,
                                    sharedWith: List[String],
                                    watching: Boolean,
                                    agent: Boolean,
-                                   fields: List[HelpFieldValueDto]) derives Encoder.AsObject, Decoder
+                                   fields: List[HelpFieldValueDto],
+                                   // 窓口で完了にする・再開するボタンを出すか（起票した本人で、プロジェクトの設定で許しているとき）
+                                   canClose: Boolean = false) derives Encoder.AsObject, Decoder
 
 /** 窓口の問い合わせの項目（フォームに出すカスタムフィールド）の値. */
 final case class HelpFieldValueDto(name: String, value: Json, kind: String) derives Encoder.AsObject, Decoder

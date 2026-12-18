@@ -31,7 +31,8 @@ final case class HelpdeskProject(id: UUID,
                                  guestDomains: List[String],
                                  doneHideDays: Int,
                                  manualSprints: Boolean,
-                                 mentionAgents: Boolean) {
+                                 mentionAgents: Boolean,
+                                 requesterClose: Boolean) {
 
   /** このメールアドレスでゲスト登録できるか（ドメインの指定がなければ誰でもよい）。 */
   def domainAllowed(email: Option[String]): Boolean =
@@ -278,7 +279,7 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- 設定
 
   private val projSelect =
-    fr"select id, key, name, description, archived, helpdesk, guest_signup, guest_domains, done_hide_days, helpdesk_manual_sprints, help_mention_agents from project"
+    fr"select id, key, name, description, archived, helpdesk, guest_signup, guest_domains, done_hide_days, helpdesk_manual_sprints, help_mention_agents, help_requester_close from project"
 
   def project(id: UUID): IO[Option[HelpdeskProject]] =
     tx((projSelect ++ fr"where id = $id").query[HelpdeskProject].option)
@@ -305,7 +306,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
       ).filter(_.nonEmpty).distinct.toArray},
           done_hide_days = coalesce(${r.doneHideDays}, done_hide_days),
           helpdesk_manual_sprints = coalesce(${r.manualSprints}, helpdesk_manual_sprints),
-          help_mention_agents = coalesce(${r.mentionAgents}, help_mention_agents)
+          help_mention_agents = coalesce(${r.mentionAgents}, help_mention_agents),
+          help_requester_close = coalesce(${r.requesterClose}, help_requester_close)
           where id = $projectId""".update.run *>
       // スプリントを自動で管理するなら、タスクがなくてもアクティブスプリントを用意しておく（新しい問い合わせの入れ先）.
       // ふつうのスプリント管理では、計画中のスプリントを勝手に始めないよう、何もしない
@@ -342,7 +344,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
           rs,
           x.doneHideDays,
           x.manualSprints,
-          x.mentionAgents
+          x.mentionAgents,
+          x.requesterClose
         )
       )
     )

@@ -31,6 +31,20 @@ def load(s: State, props: Props): Unit =
     case Failure(e) => s.error := e.getMessage
   }
 
+/** 起票した本人が完了にする・再開する（プロジェクトの設定で許しているとき）. */
+def isDone(d: HelpTaskDetailDto): Boolean = d.task.statusCategory == StatusCategory.Done
+def setDone(s: State, props: Props, done: Boolean): Unit = {
+  val (path, msg, ok) =
+    if (done) ("close", "この問い合わせを完了にしますか？（あとで再開できます）", "完了にする")
+    else ("reopen", "この問い合わせを再開しますか？（担当者に知らせます）", "再開する")
+  Dialog.confirm(msg, ok) {
+    Toasts.report(Api.postUnit(s"/api/help/tasks/${Api.enc(props.taskKey)}/$path")) { _ =>
+      Toasts.show(if (done) "完了にしました" else "再開しました")
+      load(s, props)
+    }
+  }
+}
+
 def loadShares(s: State, props: Props): Unit =
   Api.get[HelpSharesDto](s"/api/help/tasks/${Api.enc(props.taskKey)}/shares").foreach(x => s.shares := Some(x))
 
@@ -101,6 +115,8 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
       <div class="row top">
         <span class="badge" :style="HelpGroups.statusStyle(d.task)">{{ d.task.statusName }}</span>
         <h1 class="grow">{{ d.task.title }}</h1>
+        <button v-if="d.canClose && !isDone(d)" class="small" @click="setDone(s, props, true)">✓ 完了にする</button>
+        <button v-if="d.canClose && isDone(d)" class="small" @click="setDone(s, props, false)">↺ 再開する</button>
       </div>
       <p class="muted small">
         {{ d.task.key }} ・ {{ d.task.reporter.map(_.name).getOrElse("") }} さんの問い合わせ ・ {{ Fmt.dateTime(d.task.createdAt) }}
