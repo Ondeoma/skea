@@ -13,6 +13,7 @@ import java.util.UUID
  * mentionAgents なら、窓口のコメントで"ユーザ"がエージェントもメンションできる（でなければ、そのタスクを見られる"ユーザ"だけ）.
  * requesterClose なら、起票した"ユーザ"が窓口で問い合わせを完了にし、完了したものを再開できる（既定はできる）.
  * requesterEdit なら、起票した"ユーザ"が窓口で問い合わせの本文を編集できる（既定はできない）.
+ * requesterDelete なら、起票した"ユーザ"が窓口で問い合わせを削除できる（既定はできない）.
  */
 final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      guestSignup: Boolean,
@@ -23,7 +24,8 @@ final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      manualSprints: Boolean,
                                      mentionAgents: Boolean = false,
                                      requesterClose: Boolean = true,
-                                     requesterEdit: Boolean = false) derives Encoder.AsObject, Decoder
+                                     requesterEdit: Boolean = false,
+                                     requesterDelete: Boolean = false) derives Encoder.AsObject, Decoder
 final case class HelpdeskSettingsReq(helpdesk: Boolean,
                                      guestSignup: Boolean,
                                      guestDomains: List[String],
@@ -31,7 +33,8 @@ final case class HelpdeskSettingsReq(helpdesk: Boolean,
                                      manualSprints: Option[Boolean] = None,
                                      mentionAgents: Option[Boolean] = None,
                                      requesterClose: Option[Boolean] = None,
-                                     requesterEdit: Option[Boolean] = None)
+                                     requesterEdit: Option[Boolean] = None,
+                                     requesterDelete: Option[Boolean] = None)
   derives Encoder.AsObject, Decoder
 
 /**
@@ -165,7 +168,9 @@ final case class HelpTaskDetailDto(task: HelpTaskDto,
                                    // 窓口で完了にする・再開するボタンを出すか（起票した本人で、プロジェクトの設定で許しているとき）
                                    canClose: Boolean = false,
                                    // 窓口で本文を編集するボタンを出すか（起票した本人で、プロジェクトの設定で許しているとき）
-                                   canEdit: Boolean = false) derives Encoder.AsObject, Decoder
+                                   canEdit: Boolean = false,
+                                   // 窓口で問い合わせを削除するボタンを出すか（起票した本人で、プロジェクトの設定で許しているとき）
+                                   canDelete: Boolean = false) derives Encoder.AsObject, Decoder
 
 /** 窓口の問い合わせの項目（フォームに出すカスタムフィールド）の値. */
 final case class HelpFieldValueDto(name: String, value: Json, kind: String) derives Encoder.AsObject, Decoder

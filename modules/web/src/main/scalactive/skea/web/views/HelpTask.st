@@ -61,6 +61,15 @@ def setDone(s: State, props: Props, done: Boolean): Unit = {
   }
 }
 
+/** 起票した本人が削除する（プロジェクトの設定で許しているとき）. 消したら窓口の一覧に戻る. */
+def remove(s: State, props: Props, d: HelpTaskDetailDto): Unit =
+  Dialog.confirm(s"問い合わせ「${d.task.title}」を削除しますか？（コメント・添付もあわせて消え、元に戻せません）", "削除する") {
+    Toasts.report(Api.delete(s"/api/help/tasks/${Api.enc(props.taskKey)}")) { _ =>
+      Toasts.show("問い合わせを削除しました")
+      Router.go("/help/" + d.projectKey)
+    }
+  }
+
 def loadShares(s: State, props: Props): Unit =
   Api.get[HelpSharesDto](s"/api/help/tasks/${Api.enc(props.taskKey)}/shares").foreach(x => s.shares := Some(x))
 
@@ -133,6 +142,7 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
         <h1 class="grow">{{ d.task.title }}</h1>
         <button v-if="d.canClose && !isDone(d)" class="small" @click="setDone(s, props, true)">✓ 完了にする</button>
         <button v-if="d.canClose && isDone(d)" class="small" @click="setDone(s, props, false)">↺ 再開する</button>
+        <button v-if="d.canDelete" class="danger small" @click="remove(s, props, d)">削除</button>
       </div>
       <p class="muted small">
         {{ d.task.key }} ・ {{ d.task.reporter.map(_.name).getOrElse("") }} さんの問い合わせ ・ {{ Fmt.dateTime(d.task.createdAt) }}

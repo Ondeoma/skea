@@ -187,6 +187,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
       }
     def post(token: String, path: String, body: Json) = call(token, Method.POST, path, Some(body))
     def put(token: String, path: String, body: Json) = call(token, Method.PUT, path, Some(body))
+    def delete(token: String, path: String) = call(token, Method.DELETE, path, None)
   }
 
   protected def withEnv(name: String)(body: Env => IO[Unit]): Unit = withDb(name)(xa => body(new Env(xa)))

@@ -91,6 +91,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case CrossBoardNoStatus extends ErrorCode("SKEA-2055", 400, "このタスクのプロジェクトには、その列（区分）のステータスがありません")
   case HelpCloseNotAllowed extends ErrorCode("SKEA-2057", 403, "この問い合わせは、窓口から完了・再開できません（起票した本人で、プロジェクトの設定で許されているときだけ）")
   case HelpEditNotAllowed extends ErrorCode("SKEA-2059", 403, "この問い合わせの本文は、窓口から編集できません（起票した本人で、プロジェクトの設定で許されているときだけ）")
+  case HelpDeleteNotAllowed extends ErrorCode("SKEA-2060", 403, "この問い合わせは、窓口から削除できません（起票した本人で、プロジェクトの設定で許されているときだけ）")
   case HelpCloseNoStatus extends ErrorCode("SKEA-2058", 400, "このプロジェクトには、移す先のステータス（完了・作業前）がありません")
   case CrossBoardMoveInvalid extends ErrorCode("SKEA-2056", 400, "並びが正しくありません（列のカードは 1〜1000 件で、動かしたカードを含めてください）")
   case NameTaken extends ErrorCode("SKEA-3001", 409, "同じ名前のものがあります")

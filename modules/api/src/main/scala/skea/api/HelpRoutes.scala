@@ -63,6 +63,7 @@ final class HelpRoutes(help: HelpStore,
     case req @ GET -> Root / "api" / "help" / "tasks" / id / "shares" => getHelpTaskShares(req, id)
     case req @ PUT -> Root / "api" / "help" / "tasks" / id / "shares" => putHelpTaskShares(req, id)
     case req @ PUT -> Root / "api" / "help" / "tasks" / id / "description" => putHelpTaskDescription(req, id)
+    case req @ DELETE -> Root / "api" / "help" / "tasks" / id => deleteHelpTask(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "close" => postHelpTaskClose(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "reopen" => postHelpTaskReopen(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "watch" => postHelpTaskWatch(req, id)
@@ -294,7 +295,8 @@ final class HelpRoutes(help: HelpStore,
             r.isAgent,
             fs,
             canClose(s, t, r, p),
-            canEdit(s, t, r, p)
+            canEdit(s, t, r, p),
+            canDelete(s, t, r, p)
           ))
       case _ => err(ErrorCode.TaskNotFound)
     }
@@ -702,6 +704,20 @@ final class HelpRoutes(help: HelpStore,
           case _ => err(ErrorCode.HelpEditNotAllowed)
         }
       )
+    )
+
+  /** 窓口で削除できるか: 起票した"ユーザ"本人で、プロジェクトの設定（requesterDelete. 既定はできない）で許しているとき。 */
+  private def canDelete(s: AuthSession, t: TaskCore, r: Role, p: HelpdeskProject): Boolean =
+    !r.isAgent && p.requesterDelete && t.reporterId.contains(s.user.id)
+
+  /** 起票した本人が問い合わせを削除する（サブタスク・添付・コメントもあわせて. Webhook・自動化はエージェントの削除と同じ）。 */
+  private def deleteHelpTask(req: Request[IO], id: String): IO[Response[IO]] =
+    withHelpTask(req, id)((s, t, r) =>
+      help.project(t.projectId).flatMap {
+        case Some(p) if canDelete(s, t, r, p) =>
+          respond(svc.delete(Op(s), t))(_ => Metrics.count("skea.helpdesk.requester_delete") *> NoContent())
+        case _ => err(ErrorCode.HelpDeleteNotAllowed)
+      }
     )
 
   /** 完了にする（そのプロジェクトの、完了の区分の最初のステータス）。 */
