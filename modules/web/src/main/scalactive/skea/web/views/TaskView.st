@@ -222,18 +222,6 @@ def pageClass(props: Props): String = if (props.modal) "tv in-modal" else "page 
 def catOf(id: UUID): String = Fmt.statusCat(Store.meta.v, id)
 def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
 
-/** リンクしたプルリクエストの状態と CI の表示. */
-def pullState(st: String): String = st match {
-  case "open" => "オープン"
-  case "merged" => "マージ済み"
-  case _ => "クローズ"
-}
-def ciLabel(st: String): String = st match {
-  case "success" => "✓ 成功"
-  case "failure" | "error" => "✗ 失敗"
-  case "cancelled" => "取り消し"
-  case other => other
-}
 </script>
 
 <template>
@@ -346,37 +334,6 @@ def ciLabel(st: String): String = st match {
             </template>
           </section>
 
-          <section v-if="d.pulls.nonEmpty">
-            <h3>プルリクエスト</h3>
-            <div v-for="pr in d.pulls" :key='pr.repoName + "#" + pr.number' class="commit small">
-              <span :class='"pr-state pr-" + pr.state'>{{ pullState(pr.state) }}</span>
-              <a :href="Fmt.href(pr.url)" target="_blank" rel="noopener" class="key">#{{ pr.number }}</a>
-              <span class="grow">{{ pr.title }}</span>
-              <a v-if="pr.ciState.isDefined" :href='Fmt.href(pr.ciUrl.getOrElse(""))' target="_blank" rel="noopener"
-                :class='"pr-ci pr-ci-" + pr.ciState.getOrElse("")'>CI {{ ciLabel(pr.ciState.getOrElse("")) }}</a>
-              <span class="muted">{{ pr.repoName }} · {{ Fmt.ago(pr.updatedAt) }}</span>
-            </div>
-          </section>
-
-          <section v-if="d.branches.nonEmpty">
-            <h3>ブランチ</h3>
-            <div v-for="b in d.branches" :key='b.repoName + ":" + b.name' class="commit small">
-              <a v-if="b.url.nonEmpty" :href="Fmt.href(b.url)" target="_blank" rel="noopener" :class='if (b.deleted) "key branch-deleted" else "key"'>{{ b.name }}</a>
-              <span v-else :class='if (b.deleted) "key branch-deleted" else "key"'>{{ b.name }}</span>
-              <span v-if="b.deleted" class="muted">削除済み</span>
-              <span class="grow"></span>
-              <span class="muted">{{ b.repoName }} · {{ Fmt.ago(b.updatedAt) }}</span>
-            </div>
-          </section>
-
-          <section v-if="d.commits.nonEmpty">
-            <h3>コミット</h3>
-            <div v-for="c in d.commits" :key="c.sha" class="commit small">
-              <a :href="Fmt.href(c.url)" target="_blank" rel="noopener" class="key">{{ c.sha.take(8) }}</a>
-              <span class="grow">{{ c.message.linesIterator.nextOption().getOrElse("") }}</span>
-              <span class="muted">{{ c.author }} · {{ c.repoName }} · {{ Fmt.ago(c.committedAt) }}</span>
-            </div>
-          </section>
         </template>
 
         <template v-for="i in s.ident.mapC(_.toList)">
@@ -402,6 +359,7 @@ def ciLabel(st: String): String = st match {
             <Combo :options="Opts.statuses(statuses.v)" :value="d.task.statusId.toString" :disabled="!canEdit(s).v"
               :onChange='v => patch(s, props, "statusId" -> Json.fromString(v))' />
           </div>
+          <DevPanel :branches="d.branches" :commits="d.commits" :pulls="d.pulls" />
           <div class="two">
             <div class="field"><span>種類</span>
               <Combo :options="Opts.types" :value="d.task.taskType" :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "taskType" -> Json.fromString(v))' />
@@ -491,14 +449,6 @@ def ciLabel(st: String): String = st match {
 section { margin-bottom: 1.2rem; }
 .desc { padding: .2rem 0; }
 .actions { margin-top: .4rem; }
-.pr-state { border-radius: 999px; padding: 0 .5rem; font-size: .75rem; color: #fff; flex: none; }
-.pr-open { background: #16a34a; }
-.pr-merged { background: #7c3aed; }
-.pr-closed { background: #6b7280; }
-.pr-ci { flex: none; font-size: .75rem; }
-.pr-ci-success { color: #16a34a; }
-.pr-ci-failure, .pr-ci-error { color: #dc2626; }
-.branch-deleted { text-decoration: line-through; }
 .link-row, .commit { display: flex; gap: .6rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid var(--line); }
 .kind { width: 8em; flex: none; }
 .addlink { margin-top: .5rem; }
