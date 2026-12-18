@@ -85,7 +85,7 @@ def viaLabel(c: CommentDto): String = c.via match {
         <div class="row actions"><button class="primary small" @click="save(s, props)">保存</button><button class="small" @click="props.onEdit(None)">キャンセル</button></div>
       </div>
       <div class="foot">
-        <button v-for="r in props.c.reactions" :key="r.emoji" :class="chipClass(r)" :title="names(r)" @click="react(s, props, r.emoji)">
+        <button v-for="r in props.c.reactions" :key="r.emoji" :class="chipClass(r)" :data-tip="names(r)" :aria-label="names(r)" @click="react(s, props, r.emoji)">
           <img v-if="Emojis.image(r.emoji).isDefined" :src='Emojis.image(r.emoji).getOrElse("")' :alt="r.emoji" class="cemoji">
           <template v-else>{{ r.emoji }}</template> {{ r.users.size }}</button>
         <span class="pick-wrap">
@@ -108,6 +108,13 @@ def viaLabel(c: CommentDto): String = c.via match {
 .foot { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; margin-top: .25rem; }
 .react { font-size: .9rem; padding: .12rem .55rem; border-radius: 999px; gap: .3rem; line-height: 1.3; }
 .react.on { border-color: var(--accent); background: var(--accent-weak); color: var(--accent); }
+/* 付けた人の一覧: ブラウザの title は出るまで待たされるので、自前ですぐ出す（stui と同じ） */
+.react { position: relative; }
+.react[data-tip]::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 50;
+  width: max-content; max-width: 280px; padding: .3rem .55rem; border-radius: 6px; background: var(--fg); color: var(--bg);
+  font-size: .78rem; line-height: 1.45; white-space: normal; text-align: left; pointer-events: none;
+  opacity: 0; visibility: hidden; transition: opacity .08s; box-shadow: var(--shadow); }
+.react[data-tip]:hover::after, .react[data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: .05s; }
 .add-react { opacity: .55; font-size: .9rem; }
 .comment:hover .add-react { opacity: 1; }
 .pick-wrap { position: relative; }
