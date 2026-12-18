@@ -198,6 +198,7 @@ object Main extends IOApp.Simple {
             ).routes <+>
             new HelpRoutes(help, projects, tasks, activity, svc, hub, notifier, files, sess, access, cfg.api).routes <+>
             new SearchRoutes(search, projects, activity, sess, access).routes <+>
+            new RecentEmojiRoutes(new sbirds.db.RecentEmojiStore(xa), sess, access).routes <+>
             new CrossBoardRoutes(new CrossBoardStore(xa, tasks, help), projects, svc, sess, access).routes <+>
             new IntegrationRoutes(
               integ,

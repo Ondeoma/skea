@@ -42,7 +42,7 @@ def more(s: State) = s.total.mapC(_ > Limit)
 
 <template>
   <section v-if="shown(s)" class="phits">
-    <div class="row"><h2>問い合わせ窓口（ユーザとして参加）</h2><span class="muted small">{{ s.total.mapC(n => s"$n 件") }}</span><span class="grow"></span>
+    <div class="row"><h2>問い合わせ窓口</h2><span class="muted small">{{ s.total.mapC(n => s"$n 件") }}</span><span class="grow"></span>
       <RouterLink :to="moreLink(props)" class="small">問い合わせの検索で開く →</RouterLink></div>
     <p v-if="s.error.mapC(_.isDefined)" class="muted small">窓口の検索では使えない条件があるため、問い合わせは探していません（{{ s.error.mapC(_.getOrElse("")) }}）</p>
     <div class="table-wrap">

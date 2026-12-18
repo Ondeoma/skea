@@ -42,6 +42,8 @@ def copyLink(props: Props): Unit = {
 def react(s: State, props: Props, emoji: String): Unit = {
   s.picker := false
   val on = !props.c.reactions.exists(r => r.emoji == emoji && r.users.exists(u => Store.myId.contains(u.id)))
+  // 付いているものを押したときも「最近」に入れる
+  if (on) sbirds.web.RecentEmojis.use(emoji)
   val f = if (on) Api.post[List[ReactionDto]](s"/api/comments/${props.c.id}/reactions", ReactionReq(emoji).asJson)
           else Api.send(dom.HttpMethod.DELETE, s"/api/comments/${props.c.id}/reactions?emoji=${Api.enc(emoji)}").flatMap(_ =>
             Api.get[List[CommentDto]](s"/api/tasks/${props.taskId}/comments").map(_.find(_.id == props.c.id).map(_.reactions).getOrElse(Nil)))
