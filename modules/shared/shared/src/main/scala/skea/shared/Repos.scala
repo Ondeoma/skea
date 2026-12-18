@@ -20,7 +20,14 @@ final case class RepoDto(id: UUID,
                          lastPolledAt: Option[Timestamp],
                          allRepos: Boolean,
                          hasSecret: Boolean = false,
-                         backfill: Option[RepoBackfillDto] = None) derives Encoder.AsObject, Decoder
+                         backfill: Option[RepoBackfillDto] = None,
+                         hookRegisteredAt: Option[Timestamp] = None,
+                         hookError: Option[String] = None,
+                         lastHookAt: Option[Timestamp] = None) derives Encoder.AsObject, Decoder
+
+/** 画面から Webhook を登録した結果（作った・上書きした数と、登録できなかった先. 一括監視の spiwakawaka はリポジトリごと）. */
+final case class RepoHookDto(created: Int, updated: Int, failed: List[String], repo: RepoDto)
+  derives Encoder.AsObject, Decoder
 
 /**
  * 過去の分の取り込み（リポジトリの API で、コミット・プルリクエスト・ブランチを遡って読み、タスクキーで紐付ける）の進み具合と結果.

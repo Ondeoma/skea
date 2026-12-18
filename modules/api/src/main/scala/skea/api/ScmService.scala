@@ -30,8 +30,14 @@ final class ScmService(integ: IntegrationStore,
                        api: ScmApi,
                        lock: JobLock) {
 
-  /** 受信した Webhook。リンクしたもの（コミット・プルリクエスト・ブランチ）の数を返す。 */
+  /** 受信した Webhook。リンクしたもの（コミット・プルリクエスト・ブランチ）の数を返す。受け付けたら、届いた日時を残す。 */
   def receive(repoId: UUID, headers: Headers, body: Array[Byte]): Res[Int] =
+    receiveWith(repoId, headers, body).flatTap {
+      case Right(_) => integ.touchHook(repoId).handleError(_ => ())
+      case Left(_) => IO.unit
+    }
+
+  private def receiveWith(repoId: UUID, headers: Headers, body: Array[Byte]): Res[Int] =
     integ.repo(repoId).flatMap {
       case None => IO.pure(Left(AppError(ErrorCode.ScmRepoNotFound)))
       case Some(r) =>
@@ -184,6 +190,38 @@ final class ScmService(integ: IntegrationStore,
                 (linked *> merged).whenA(emit).as(if !emit && prev.isDefined then 0 else 1)
               }
           }).map(_.sum)
+        }
+    }
+
+  /**
+   * Webhook を相手のサービスに登録する（ScmHooks）. 秘密の値が無ければ作ってから登録する. 結果（失敗のわけ）はリポジトリに残す.
+   * 全部失敗したら Left、一括監視の spiwakawaka で一部だけ失敗したら、結果の failed に入れる.
+   */
+  def registerHook(r: RepoRow, hookUrl: String): Res[skea.integrations.ScmHookResult] =
+    (ScmProvider.parse(r.provider), r.token) match {
+      case (None, _) => IO.pure(Left(AppError(ErrorCode.ScmProviderUnknown)))
+      case (_, None) => IO.pure(Left(AppError(ErrorCode.ScmTokenMissing)))
+      case (Some(p), Some(token)) =>
+        (
+          NetGuard.check(r.webUrl),
+          r.apiUrl.filter(_.trim.nonEmpty).fold(IO.pure(Right(()): Either[String, Unit]))(NetGuard.check)
+        ).tupled.flatMap {
+          case (Left(m), _) => IO.pure(Left(AppError(ErrorCode.InvalidInput, m)))
+          case (_, Left(m)) => IO.pure(Left(AppError(ErrorCode.InvalidInput, m)))
+          case _ =>
+            val secret = r.secret.fold {
+              val s = sbirds.auth.Crypto.randomToken(24)
+              integ.resetRepoSecret(r.id, s).as(s)
+            }(IO.pure)
+            secret.flatMap(sec => api.hooks.register(p, r.webUrl, r.apiUrl, r.name, r.allRepos, hookUrl, sec, token))
+              .flatMap {
+                case Left(e) =>
+                  integ.markHook(r.id, Some(e)) *> Integrations.called("scm.hook", "error") *>
+                    IO.pure(Left(AppError(ErrorCode.ScmHookRegisterFailed, e)))
+                case Right(res) =>
+                  integ.markHook(r.id, Option.when(res.failed.nonEmpty)(res.failed.mkString("\n"))) *>
+                    Integrations.called("scm.hook", "ok").as(Right(res))
+              }
         }
     }
 

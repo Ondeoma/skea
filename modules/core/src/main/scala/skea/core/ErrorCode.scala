@@ -175,6 +175,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case AutomationRequestFailed extends ErrorCode("SKEA-5024", 400, "自動化の Web リクエストに失敗しました")
   case ScmBackfillRunning extends ErrorCode("SKEA-5025", 409, "このリポジトリの過去の分の取り込みは、いま動いています")
   case ScmBackfillSinceInvalid extends ErrorCode("SKEA-5026", 400, "いつ以降の日付（YYYY-MM-DD）を正しく入力してください")
+  case ScmHookRegisterFailed extends ErrorCode("SKEA-5027", 400, "Webhook を登録できませんでした（…）")
   case FilterNameTaken extends ErrorCode("SKEA-6001", 409, "同じ名前の条件があります")
   case SaveRejected extends ErrorCode("SKEA-6002", 400, "保存できませんでした（…）")
   case FilterNameAndQueryRequired extends ErrorCode("SKEA-6003", 400, "名前と条件を入力してください")

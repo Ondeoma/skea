@@ -12,6 +12,9 @@ import java.time.{Instant, OffsetDateTime}
 /** 各サービスの REST API で、最近のコミット（Webhook を設定できない環境向けのポーリング）と、過去の分（コミット・プルリクエスト・ブランチ）を読む。 */
 final class ScmApi(http: Client[IO]) {
 
+  /** Webhook の登録（ScmHooks）. */
+  val hooks: ScmHooks = new ScmHooks(http, this)
+
   /** API の URL（未指定ならサービスの既定。spiwakawaka は Web の URL の origin。そこに /api/repos/… が付く）。 */
   def apiBase(p: ScmProvider, webUrl: String, apiUrl: Option[String]): String =
     apiUrl.map(_.stripSuffix("/")).getOrElse(p match {

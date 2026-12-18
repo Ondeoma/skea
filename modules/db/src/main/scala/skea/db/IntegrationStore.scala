@@ -79,7 +79,10 @@ final case class RepoRow(id: UUID,
                          lastPolledAt: Option[Instant],
                          lastSha: Option[String],
                          allRepos: Boolean,
-                         backfill: Option[Json] = None)
+                         backfill: Option[Json] = None,
+                         hookRegisteredAt: Option[Instant] = None,
+                         hookError: Option[String] = None,
+                         lastHookAt: Option[Instant] = None)
 
 /**
  * Webhook（送信）・自動化・SCM の設定と送信待ち。
@@ -393,7 +396,10 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
                                    lastPolledAt: Option[Instant],
                                    lastSha: Option[String],
                                    allRepos: Boolean,
-                                   backfill: Option[String]) {
+                                   backfill: Option[String],
+                                   hookRegisteredAt: Option[Instant],
+                                   hookError: Option[String],
+                                   lastHookAt: Option[Instant]) {
     def row: RepoRow = RepoRow(
       id,
       projectId,
@@ -408,13 +414,16 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
       lastPolledAt,
       lastSha,
       allRepos,
-      backfill.flatMap(io.circe.parser.parse(_).toOption)
+      backfill.flatMap(io.circe.parser.parse(_).toOption),
+      hookRegisteredAt,
+      hookError,
+      lastHookAt
     )
   }
 
   private val repoCols =
     fr"""select id, project_id, provider, name, web_url, api_url, secret_enc, secret, token_enc, branch, last_polled_at, last_sha,
-         all_repos, backfill::text from scm_repo"""
+         all_repos, backfill::text, hook_registered_at, hook_error, last_hook_at from scm_repo"""
 
   private def repoList(where: Fragment): IO[List[RepoRow]] =
     tx((repoCols ++ where).query[RepoRaw].to[List]).map(_.map(_.row))
@@ -471,6 +480,15 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
   /** 過去の分の取り込みの進み具合・結果を書く. */
   def setBackfill(id: UUID, state: Json): IO[Unit] =
     tx(sql"update scm_repo set backfill = ${state.noSpaces}::jsonb where id = $id".update.run.void)
+
+  /** Webhook を登録した（error が無ければ日時を記録し、あれば最後の失敗のわけだけを残す）. */
+  def markHook(id: UUID, error: Option[String]): IO[Unit] = tx(
+    sql"""update scm_repo set hook_error = $error,
+          hook_registered_at = case when $error::text is null then now() else hook_registered_at end where id = $id""".update.run.void
+  )
+
+  /** Webhook が届いた（署名を確かめた後）. */
+  def touchHook(id: UUID): IO[Unit] = tx(sql"update scm_repo set last_hook_at = now() where id = $id".update.run.void)
 
   def markPolled(id: UUID, lastSha: Option[String]): IO[Unit] = tx(
     sql"update scm_repo set last_polled_at = now(), last_sha = coalesce($lastSha, last_sha) where id = $id".update.run.void

@@ -59,7 +59,8 @@ def showSecret(s: State, r: RepoDto): Unit = r.secret.foreach(v => s.secret := S
 def secretOf(s: State, r: RepoDto) = s.secret.mapC(_.collect { case (id, v) if id == r.id => v })
 
 def resetSecret(s: State, r: RepoDto): Unit =
-  Dialog.confirm(s"「${title(r)}」の秘密の値を作り直しますか？（リポジトリ側の Webhook の設定も新しい値に変えてください）") {
+  Dialog.confirm(s"「${title(r)}」の秘密の値を作り直しますか？" +
+    (if (r.hookRegisteredAt.isDefined && r.hasToken) "（画面から登録した Webhook は、新しい値に合わせて登録し直します）" else "（リポジトリ側の Webhook の設定も新しい値に変えてください）")) {
     Toasts.report(Api.post[RepoDto](s"/api/repos/${r.id}/secret")) { x => showSecret(s, x); load(s) }
   }
 
@@ -81,6 +82,21 @@ def backfillText(b: RepoBackfillDto): String = {
     case _         => s"過去の分の取り込み: 失敗（$range）"
   }
 }
+
+/** 相手のサービスに Webhook を API で登録する（同じ URL があれば上書き）. */
+def registerHook(s: State, r: RepoDto): Unit = Toasts.report(Api.post[RepoHookDto](s"/api/repos/${r.id}/hook")) { x =>
+  val done = List(Option.when(x.created > 0)(s"${x.created} 件を作り"), Option.when(x.updated > 0)(s"${x.updated} 件を上書き")).flatten
+  Toasts.show(s"Webhook を登録しました（${if (done.isEmpty) "対象なし" else done.mkString("、") + "ました"}）" +
+    (if (x.failed.isEmpty) "" else s"。${x.failed.size} 件は登録できませんでした"))
+  load(s)
+}
+
+/** Webhook の状態（画面から登録した日時・最後に届いた日時・最後の失敗）. */
+def hookState(r: RepoDto): String =
+  List(
+    r.hookRegisteredAt.map(t => s"画面から登録: ${Fmt.ago(t)}"),
+    Some(r.lastHookAt.fold("Webhook はまだ届いていません")(t => s"最後に届いた: ${Fmt.ago(t)}"))
+  ).flatten.mkString("・")
 
 def poll(s: State, r: RepoDto): Unit = Toasts.report(Api.post[Json](s"/api/repos/${r.id}/poll")) { j =>
   Toasts.show(s"${j.hcursor.get[Int]("linked").getOrElse(0)} 件のコミットをリンクしました"); load(s); Store.changed()
@@ -108,8 +124,8 @@ def hookHelp(r: RepoDto): String = {
   else r.provider match {
     case "github"    => s"組織（Organization）の Settings → Webhooks に設定すると、組織のすべてのリポジトリを受け取ります（$events）。"
     case "gitlab"    => s"グループの Webhook（Premium）か、管理者の System hooks に設定してください（$events）。"
-    case "bitbucket" => s"ワークスペースの Webhook に設定してください（$events）。"
-    case _           => s"spiwakawaka の Webhook はリポジトリごとです。各リポジトリに設定するか、アクセストークンを登録して取得してください（$events）。"
+    case "bitbucket" => s"ワークスペースの Webhook に設定してください。Bitbucket の画面では作れないので、「Webhook を登録」から作ってください（$events）。"
+    case _           => s"spiwakawaka の Webhook はリポジトリごとです。「Webhook を登録」で配下のリポジトリにまとめて登録するか、アクセストークンを登録して取得してください（$events）。"
   }
 }
 def mode(s: State, all: Boolean) = s.allRepos.mapC(a => if (a == all) "chip active" else "chip")
@@ -137,6 +153,12 @@ def secretHelp(p: String): String = p match {
         <button v-if="Store.isProjectAdmin" class="ghost small" @click="edit(s, Some(r))">編集</button><button v-if="Store.isProjectAdmin" class="ghost small" @click="remove(s, r)">削除</button></div>
       <div v-if="Store.isProjectAdmin" class="small hook">
         <div class="muted">{{ hookHelp(r) }}</div>
+        <div class="row hook-reg">
+          <button v-if="r.hasToken" class="small" @click="registerHook(s, r)">{{ if (r.hookRegisteredAt.isDefined) "Webhook を登録し直す" else "Webhook を登録" }}</button>
+          <span class="muted">{{ if (r.hasToken) "アクセストークンで、" + label(r.provider) + " に Webhook を作ります（同じ URL があれば上書き。トークンに Webhook を書く権限が要ります）" else "アクセストークンを登録すると、ここから Webhook を作れます" }}</span>
+        </div>
+        <div class="muted">{{ hookState(r) }}</div>
+        <div v-for="e in r.hookError.toList" class="error pre">Webhook の登録: {{ e }}</div>
         <div>Webhook の URL: <code>{{ r.hookUrl }}</code> <button class="ghost small" @click="Dom.copy(r.hookUrl)">コピー</button></div>
         <div v-if="secretOf(s, r).mapC(_.isDefined)">秘密の値（{{ secretHelp(r.provider) }}）: <code>{{ secretOf(s, r).mapC(_.getOrElse("")) }}</code>
           <button class="ghost small" @click='Dom.copy(secretOf(s, r).v.getOrElse(""))'>コピー</button>
@@ -180,8 +202,8 @@ def secretHelp(p: String): String = p match {
           <label v-if="s.allRepos.mapC(!_)" class="field"><span>ブランチ（ポーリングの対象。空なら既定のブランチ）</span><input type="text" v-model="s.branch"></label>
           <label v-if='s.provider.mapC(_ == "bitbucket")' class="field"><span>メールアドレス（Atlassian の API トークンを使うとき。リポジトリ・ワークスペースのアクセストークンなら空）</span>
             <input type="email" v-model="s.tokenUser" autocomplete="off" placeholder="you@example.com"></label>
-          <label class="field"><span>アクセストークン（ポーリング・過去の分の取り込みに使う。読み取り権限だけで十分。一括監視のポーリングでは最近更新された20件のリポジトリを確認します。保存後は表示されません）</span><input type="password" v-model="s.token" autocomplete="new-password"></label>
-          <p v-if='s.provider.mapC(_ == "bitbucket")' class="muted small">Atlassian の API トークンは、Atlassian のアカウントの「セキュリティ → API トークン」で、Bitbucket のリポジトリの読み取りの権限（スコープ）を付けて作ります（プランを問いません）。
+          <label class="field"><span>アクセストークン（ポーリング・過去の分の取り込みは読み取りの権限で十分。「Webhook を登録」も使うなら、Webhook を書く権限も付ける。一括監視のポーリングでは最近更新された20件のリポジトリを確認します。保存後は表示されません）</span><input type="password" v-model="s.token" autocomplete="new-password"></label>
+          <p v-if='s.provider.mapC(_ == "bitbucket")' class="muted small">Atlassian の API トークンは、Atlassian のアカウントの「セキュリティ → API トークン」の「スコープ付きの API トークンを作成」で、アプリに Bitbucket を選び、read:repository:bitbucket・read:pullrequest:bitbucket（「Webhook を登録」も使うなら read:webhook:bitbucket・write:webhook:bitbucket も）を付けて作ります（プランを問いません）。
             そのアカウントが見られるリポジトリを読めます。</p>
           <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
         </form>
@@ -192,5 +214,7 @@ def secretHelp(p: String): String = p match {
 <style scoped>
 .hook { margin: .4rem 0; }
 .hook code { word-break: break-all; }
+.hook-reg { gap: .5rem; align-items: center; flex-wrap: wrap; margin: .3rem 0; }
+.pre { white-space: pre-wrap; }
 .backfill { flex-wrap: wrap; gap: .5rem; align-items: center; margin: .4rem 0; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; }
 </style>

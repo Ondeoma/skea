@@ -57,6 +57,7 @@ final class IntegrationRoutes(integ: IntegrationStore,
     case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "poll" => postRepoPoll(req, id)
     case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "backfill" => postRepoBackfill(req, id)
     case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "secret" => postRepoSecret(req, id)
+    case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "hook" => postRepoHook(req, id)
     case req @ POST -> Root / "hooks" / "scm" / UuidVar(id) => postHooksScm(req, id)
   }
 
@@ -208,13 +209,16 @@ final class IntegrationRoutes(integ: IntegrationStore,
       r.webUrl,
       r.apiUrl,
       r.branch,
-      s"${cfg.publicUrl}/hooks/scm/${r.id}",
+      hookUrl(r),
       shown,
       r.hasToken,
       r.lastPolledAt,
       r.allRepos,
       r.secret.isDefined,
-      r.backfill.flatMap(_.as[RepoBackfillDto].toOption)
+      r.backfill.flatMap(_.as[RepoBackfillDto].toOption),
+      r.hookRegisteredAt,
+      r.hookError,
+      r.lastHookAt
     )
 
   /** 受信 Webhook のトリガーなら、新しい秘密の値（すでにあるルールでは保存されている値を使い続ける）。 */
@@ -494,12 +498,32 @@ final class IntegrationRoutes(integ: IntegrationStore,
     )
 
   /** Webhook の署名の秘密を作り直す（新しい値は、この応答でだけ返す）. */
+  /**
+   * 秘密の値を作り直す. 画面から Webhook を登録してあれば、相手の Webhook の秘密の値も合わせる（失敗しても作り直しは止めず、
+   * わけはリポジトリの hookError に残す）.
+   */
   private def postRepoSecret(req: Request[IO], id: UUID): IO[Response[IO]] =
     withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) => {
       val secret = Crypto.randomToken(24)
       integ.resetRepoSecret(id, secret) *> activity.auditBy(s, "repo.secret_reset", r.projectId) *>
+        IO.whenA(r.hookRegisteredAt.isDefined && r.hasToken)(
+          integ.repo(id).flatMap(_.traverse_(x => scm.registerHook(x, hookUrl(x)).void))
+        ) *>
         integ.repo(id).flatMap(x => Ok(x.map(repoDto(_, Some(secret)))))
     })
+
+  /** 相手のサービスに Webhook を API で登録する（同じ URL があれば上書き）. トークンに Webhook を書く権限が要る. */
+  private def postRepoHook(req: Request[IO], id: UUID): IO[Response[IO]] =
+    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) =>
+      respond(scm.registerHook(r, hookUrl(r)))(res =>
+        activity.auditBy(s, "repo.hook_registered", r.projectId) *>
+          integ.repo(id).flatMap(x =>
+            Ok(x.map(y => RepoHookDto(res.created, res.updated, res.failed, repoDto(y))))
+          )
+      )
+    )
+
+  private def hookUrl(r: RepoRow): String = s"${cfg.publicUrl}/hooks/scm/${r.id}"
 
   private def postHooksScm(req: Request[IO], id: UUID): IO[Response[IO]] =
     req.body.compile.to(Array).flatMap(b =>

@@ -191,6 +191,7 @@ object ApiCatalog {
     Endpoint("GET", "/api/projects/{projectId}/repos", "連携しているリポジトリ"),
     Endpoint("POST", "/api/projects/{projectId}/repos", "リポジトリを追加 {provider, name, webUrl, apiUrl?, branch?, token?}"),
     Endpoint("POST", "/api/repos/{repoId}/poll", "リポジトリのコミットを今すぐ取得"),
+    Endpoint("POST", "/api/repos/{repoId}/hook", "相手のサービス（GitHub・GitLab・Bitbucket・spiwakawaka）に Webhook を登録（同じ URL があれば上書き. 管理者）"),
     Endpoint("GET", "/api/admin/users", "ユーザーの一覧（管理者）"),
     Endpoint("PATCH", "/api/admin/users/{userId}", "ユーザーを変える（管理者） {isAdmin?, disabled?}"),
     Endpoint("GET", "/api/admin/agents", "エージェント専用アカウントとキーの一覧（管理者・画面からのみ）"),
