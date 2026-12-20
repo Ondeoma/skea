@@ -200,7 +200,8 @@ def itemClass(s: State, k: String): String = {
         </template>
         <template v-else-if='k == "description"'>
           <span>説明</span>
-          <RichEditor placeholder="詳しい内容（@でメンション）" :projectId="Some(props.projectId)" :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s, props)" />
+          <RichEditor placeholder="詳しい内容（@でメンション、/でメニュー、画像は貼り付けで添付）" :projectId="Some(props.projectId)"
+            :uploadUrl='Some("/api/projects/" + props.projectId + "/uploads")' :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s, props)" />
         </template>
         <template v-else-if='k == "more"'>
           <a href="#" class="small" @click.prevent="s.more := !s.more.v">{{ s.more.mapC(m => if (m) "▾ 詳細を閉じる" else "▸ 詳細（" + foldedNames(s) + "）") }}</a>

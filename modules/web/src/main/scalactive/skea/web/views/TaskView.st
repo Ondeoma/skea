@@ -255,7 +255,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
         </template>
 
         <section v-for="i in s.ident.mapC(_.toList)">
-          <h3>説明 <button v-if="computed { canEdit(s).v && !s.editDesc.v }" class="ghost small" @click="editDesc(s)">編集</button></h3>
+          <h3>説明 <button v-if="computed { canEdit(s).v && !s.editDesc.v }" class="small" title="説明を編集する（本文のダブルクリックでも編集できます）" @click="editDesc(s)">✎ 編集</button></h3>
           <div v-if="s.editDesc.mapC(!_)" class="rich desc" v-html="descHtml(s)" v-rich="descHtml(s)" @dblclick="editDesc(s)"></div>
           <p v-if="noDesc(s)" class="muted small">説明はありません</p>
           <div v-if="s.editDesc">

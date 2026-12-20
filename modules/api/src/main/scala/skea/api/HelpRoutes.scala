@@ -30,6 +30,7 @@ final class HelpRoutes(help: HelpStore,
                        hub: EventHub,
                        notifier: NotifyService,
                        files: Attachments,
+                       pending: PendingUploads,
                        val sessions: SessionAuth,
                        val access: ProjectAccess,
                        cfg: ApiConfig) extends RouteSupport {
@@ -201,35 +202,15 @@ final class HelpRoutes(help: HelpStore,
     withHelpProject(req, pid)((s, _, _) =>
       if !files.available then err(ErrorCode.AttachmentStorageNotConfigured)
       else
-        withUpload(req, cfg.maxUploadBytes) { up =>
-          val id = UUID.randomUUID()
-          val key = s"uploads/$pid/$id"
-          for {
-            old <- help.purgePending(Some(s.user.id), java.time.Instant.now().minusSeconds(86400))
-            _ <- files.remove(old)
-            usage <- help.pendingUsage(s.user.id)
-            res <- if usage._1 >= HelpRoutes.PendingMaxFiles || usage._2 + up.size > HelpRoutes.PendingMaxBytes then
-              err(ErrorCode.HelpPendingTooMany)
-            else savePending(s, pid, id, key, up)
-          } yield res
-        }
+        withUpload(req, cfg.maxUploadBytes)(up =>
+          respond(pending.put(s.user.id, pid, up, "/api/help/uploads"))(a =>
+            Metrics.count("skea.helpdesk.uploads") *> Created(a)
+          )
+        )
     )
-
-  /** 一時置き場に置く。 */
-  private def savePending(s: AuthSession, pid: UUID, id: UUID, key: String, up: Upload): IO[Response[IO]] =
-    files.put(key, up).flatMap(_.fold(err(ErrorCode.AttachmentStorageNotConfigured)) { h =>
-      help.addPending(id, s.user.id, pid, key, up.name, up.size, up.contentType, h) *>
-        Metrics.count("skea.helpdesk.uploads") *>
-        files.dto(s.user.id, id, up, s"/api/help/uploads/$id").flatMap(Created(_))
-    })
 
   private def getHelpUpload(req: Request[IO], id: UUID): IO[Response[IO]] =
-    authed(req)(s =>
-      help.pending(id, s.user.id).flatMap {
-        case Some((key, name, ct)) => files.download(key, name, ct)
-        case None => err(ErrorCode.HelpFileNotFound)
-      }
-    )
+    authed(req)(s => pending.download(s.user.id, id))
 
   private def portalDto(p: HelpdeskProject, role: Option[Role]) =
     HelpPortalDto(p.id, p.key, p.name, p.description, p.acceptsGuests, role.map(_.asString))
@@ -390,21 +371,6 @@ final class HelpRoutes(help: HelpStore,
     }
   }
 
-  /** 内容に貼った一時置き場のファイルの URL（/api/help/uploads/ID）。 */
-  private val PendingUrl = "/api/help/uploads/([0-9a-fA-F-]{36})".r
-
-  /** 内容から一時置き場のファイルの ID を取り出す。 */
-  private def pendingRefs(desc: Option[Json]): List[UUID] =
-    desc.toList.flatMap(d => PendingUrl.findAllMatchIn(d.noSpaces).flatMap(m => uuidOpt(m.group(1)))).distinct
-
-  /** 内容の一時置き場の URL を、添付の URL（id はそのまま）にする。 */
-  private def toAttachmentUrls(desc: Json, ids: List[UUID]): Json =
-    if ids.isEmpty then desc
-    else
-      io.circe.parser.parse(ids.foldLeft(desc.noSpaces)((t, id) =>
-        t.replace(s"/api/help/uploads/$id", s"/api/attachments/$id")
-      )).getOrElse(desc)
-
   private val notSameDomain = AppError(ErrorCode.HelpShareDomainMismatch)
 
   /**
@@ -516,12 +482,11 @@ final class HelpRoutes(help: HelpStore,
               // 説明は Tiptap の文書か、文字列（Markdown）。貼った画像（一時置き場）は添付の URL にする
               val desc0 = r.description.map(d => d.asString.fold(d)(RichText.fromMarkdown))
               (
-                help.pendingIds(pendingRefs(desc0), s.user.id, pid),
+                pending.adopt(desc0, s.user.id, pid),
                 leadAssignee(pid),
                 activeSprint(pid)
               ).tupled.flatMap {
-                (pend, lead, sprint) =>
-                  val desc = desc0.map(toAttachmentUrls(_, pend))
+                case ((desc, pend), lead, sprint) =>
                   svc.create(
                     op,
                     pid,
@@ -530,9 +495,7 @@ final class HelpRoutes(help: HelpStore,
                     inquiry = true,
                     mentionDescription = !requester
                   )
-                    .flatTap(_.traverse_(t =>
-                      IO.whenA(pend.nonEmpty)(help.attachPending(pend, s.user.id, t.id).void)
-                    ))
+                    .flatTap(_.traverse_(t => pending.attach(pend, s.user.id, t.id)))
               }
             }.flatMap {
               case Left(f) => fail(f)
@@ -860,11 +823,4 @@ final class HelpRoutes(help: HelpStore,
         }
       }
     )
-}
-
-object HelpRoutes {
-
-  /** 窓口の一時置き場（送信する前の貼り付け）の 1 人あたりの上限（数・合計の大きさ）。 */
-  val PendingMaxFiles = 30
-  val PendingMaxBytes: Long = 300L * 1024 * 1024
 }

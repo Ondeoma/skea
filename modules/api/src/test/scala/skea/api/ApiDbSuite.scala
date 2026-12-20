@@ -45,6 +45,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
     val notifier = new NotifyService(activity, projects, users, help, sess, apiCfg)
     val blobs = new sbirds.storage.MemoryBlobStore
     val files = new Attachments(tasks, users, hub, Some(blobs))
+    val pending = new PendingUploads(help, files)
     val svc = new TaskService(tasks, projects, access, hub, notifier, files, Set.empty)
     val emoji = new EmojiStore(xa)
     val jira = Client.fromHttpApp(jiraApp)
@@ -87,7 +88,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
       apiCfg
     )
     val rest: HttpRoutes[IO] =
-      new ProjectRoutes(projects, tasks, users, activity, svc, hub, files, sess, access, apiCfg).routes <+>
+      new ProjectRoutes(projects, tasks, users, activity, svc, hub, files, pending, sess, access, apiCfg).routes <+>
         integration.routes <+>
         new TaskRoutes(
           tasks,
@@ -103,7 +104,20 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
           access,
           apiCfg
         ).routes <+>
-        new HelpRoutes(help, projects, tasks, activity, svc, hub, notifier, files, sess, access, apiCfg).routes <+>
+        new HelpRoutes(
+          help,
+          projects,
+          tasks,
+          activity,
+          svc,
+          hub,
+          notifier,
+          files,
+          pending,
+          sess,
+          access,
+          apiCfg
+        ).routes <+>
         new SearchRoutes(search, projects, activity, sess, access).routes <+>
         new RecentEmojiRoutes(new sbirds.db.RecentEmojiStore(xa), sess, access).routes <+>
         new CrossBoardRoutes(new CrossBoardStore(xa, tasks, help), projects, svc, sess, access).routes <+>

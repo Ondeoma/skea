@@ -23,6 +23,7 @@ final class ProjectRoutes(projects: ProjectStore,
                           svc: TaskService,
                           hub: EventHub,
                           files: Attachments,
+                          pending: PendingUploads,
                           val sessions: SessionAuth,
                           val access: ProjectAccess,
                           cfg: ApiConfig) extends RouteSupport {
@@ -90,6 +91,8 @@ final class ProjectRoutes(projects: ProjectStore,
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "changes" => getProjectChanges(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "activity" => getProjectActivity(req, pid)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "tasks" => postProjectTasks(req, pid)
+    case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "uploads" => postProjectUploads(req, pid)
+    case req @ GET -> Root / "api" / "uploads" / UuidVar(id) => getUpload(req, id)
     case req @ GET -> Root / "api" / "worklogs" => getWorklogs(req)
   }
 
@@ -544,8 +547,29 @@ final class ProjectRoutes(projects: ProjectStore,
       ).flatMap(Ok(_))
     )
 
+  /** タスクを作る. 説明に貼った一時置き場のファイル（作成のモーダルで貼ったもの）は、作ったタスクの添付に移す. */
   private def postProjectTasks(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    authed(req)(s => body[CreateTaskReq](req)(r => respond(svc.create(Op(s), pid, r))(Created(_))))
+    authed(req)(s =>
+      body[CreateTaskReq](req)(r =>
+        pending.adopt(r.description, s.user.id, pid).flatMap { (desc, ids) =>
+          respond(svc.create(Op(s), pid, r.copy(description = desc)).flatTap(_.traverse_(t =>
+            pending.attach(ids, s.user.id, t.id)
+          )))(Created(_))
+        }
+      )
+    )
+
+  /** 作る前のタスクの説明に貼るファイルを一時置き場に置く（作れる人だけ）. */
+  private def postProjectUploads(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withProject(req, pid, Role.Edit)((s, _) =>
+      if !files.available then err(ErrorCode.AttachmentStorageNotConfigured)
+      else
+        withUpload(req, cfg.maxUploadBytes)(up => respond(pending.put(s.user.id, pid, up, "/api/uploads"))(Created(_)))
+    )
+
+  /** 一時置き場のファイル（置いた本人だけ）. */
+  private def getUpload(req: Request[IO], id: UUID): IO[Response[IO]] =
+    authed(req)(s => pending.download(s.user.id, id))
 
   private def getWorklogs(req: Request[IO]): IO[Response[IO]] =
     authed(req) { s =>

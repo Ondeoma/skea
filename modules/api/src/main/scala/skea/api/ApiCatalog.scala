@@ -91,6 +91,12 @@ object ApiCatalog {
       "/api/projects/{projectId}/tasks",
       "タスクを作る {title, description?, statusId?, sprintId?, assigneeId?, parentId?, startDate?, dueDate?, labelIds?, fields?, priority?, taskType?}"
     ),
+    Endpoint(
+      "POST",
+      "/api/projects/{projectId}/uploads",
+      "作る前のタスクの説明に貼るファイルを一時置き場に置く（multipart. 返る url を説明に貼ると、作ったときにタスクの添付になる. 1 日で消える）"
+    ),
+    Endpoint("GET", "/api/uploads/{uploadId}", "一時置き場のファイル（置いた本人だけ）"),
     Endpoint("GET", "/api/tasks/{taskIdOrKey}", "タスクの詳細"),
     Endpoint("POST", "/api/tasks/lookup", "タスクIDのタイトルと状態をまとめて読む {keys: [SKEA-1, …]}（100件まで）"),
     Endpoint(
@@ -191,7 +197,11 @@ object ApiCatalog {
     Endpoint("GET", "/api/projects/{projectId}/repos", "連携しているリポジトリ"),
     Endpoint("POST", "/api/projects/{projectId}/repos", "リポジトリを追加 {provider, name, webUrl, apiUrl?, branch?, token?}"),
     Endpoint("POST", "/api/repos/{repoId}/poll", "リポジトリのコミットを今すぐ取得"),
-    Endpoint("POST", "/api/repos/{repoId}/hook", "相手のサービス（GitHub・GitLab・Bitbucket・spiwakawaka）に Webhook を登録（同じ URL があれば上書き. 管理者）"),
+    Endpoint(
+      "POST",
+      "/api/repos/{repoId}/hook",
+      "相手のサービス（GitHub・GitLab・Bitbucket・spiwakawaka）に Webhook を登録（同じ URL があれば上書き. 管理者）"
+    ),
     Endpoint("GET", "/api/admin/users", "ユーザーの一覧（管理者）"),
     Endpoint("PATCH", "/api/admin/users/{userId}", "ユーザーを変える（管理者） {isAdmin?, disabled?}"),
     Endpoint("GET", "/api/admin/agents", "エージェント専用アカウントとキーの一覧（管理者・画面からのみ）"),

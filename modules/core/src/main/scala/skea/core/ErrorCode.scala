@@ -144,7 +144,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case HelpDomainInvalid extends ErrorCode("SKEA-4017", 400, "ドメインは example.com の形で入力してください")
   case HelpBoardDaysInvalid extends ErrorCode("SKEA-4018", 400, "ボードに完了したタスクを出す日数は 0〜3650 日で指定してください")
   case HelpdeskSettingsNotFound extends ErrorCode("SKEA-4020", 404, "ヘルプデスクの設定が見つかりません")
-  case HelpPendingTooMany extends ErrorCode("SKEA-4021", 400, "送信していないファイルが多すぎます。問い合わせを送信するか、しばらくたってから貼り付けてください")
+  case HelpPendingTooMany extends ErrorCode("SKEA-4021", 400, "送信していないファイルが多すぎます。タスク・問い合わせを作るか、しばらくたってから貼り付けてください")
   case HelpShareUserNotMate extends ErrorCode("SKEA-4022", 403, "個人で共有できるのは、自分と同じグループの人だけです")
   case HelpOnBehalfNotAllowed
     extends ErrorCode("SKEA-4023", 403, "代理で起票できるのは、窓口のエージェントであるエージェント専用アカウントだけです")

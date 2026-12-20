@@ -101,6 +101,7 @@ object Main extends IOApp.Simple {
           Some(push)
         )
         files = new Attachments(tasks, users, hub, blobs)
+        pending = new PendingUploads(help, files)
         svc = new TaskService(tasks, projects, access, hub, notifier, files, cfg.api.adminGroups)
         stuiCh = new StuiChannels(tokens, http, box, cfg.api)
         hooks = new WebhookService(integ, outHttp, cfg.api, stuiCh)
@@ -181,7 +182,19 @@ object Main extends IOApp.Simple {
               sess,
               access
             ).routes <+>
-            new ProjectRoutes(projects, tasks, users, activity, svc, hub, files, sess, access, cfg.api).routes <+>
+            new ProjectRoutes(
+              projects,
+              tasks,
+              users,
+              activity,
+              svc,
+              hub,
+              files,
+              pending,
+              sess,
+              access,
+              cfg.api
+            ).routes <+>
             new TaskRoutes(
               tasks,
               users,
@@ -196,7 +209,20 @@ object Main extends IOApp.Simple {
               access,
               cfg.api
             ).routes <+>
-            new HelpRoutes(help, projects, tasks, activity, svc, hub, notifier, files, sess, access, cfg.api).routes <+>
+            new HelpRoutes(
+              help,
+              projects,
+              tasks,
+              activity,
+              svc,
+              hub,
+              notifier,
+              files,
+              pending,
+              sess,
+              access,
+              cfg.api
+            ).routes <+>
             new SearchRoutes(search, projects, activity, sess, access).routes <+>
             new RecentEmojiRoutes(new sbirds.db.RecentEmojiStore(xa), sess, access).routes <+>
             new CrossBoardRoutes(new CrossBoardStore(xa, tasks, help), projects, svc, sess, access).routes <+>
