@@ -52,7 +52,12 @@ def base(props: Props): String = "/p/" + props.key
 .sub { display: flex; align-items: center; gap: 1rem; padding: 0 1rem; border-bottom: 1px solid var(--line); background: var(--side); position: sticky;
   top: var(--header); z-index: 50; }
 .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
-.subtabs { border-bottom: none; margin: 0; flex: 1; }
+.subtabs { border-bottom: none; margin: 0; flex: 1; min-width: 0; }
 .create { flex: none; }
-@media (max-width: 720px) { .title { display: none; } .sub { padding: 0 .5rem; gap: .4rem; } }
+@media (max-width: 720px) {
+  .title { display: none; }
+  .sub { padding: 0 .5rem; gap: .4rem; }
+  /* タブが収まらないときは右端をぼかし、横にずらせることを示す */
+  .subtabs { padding-right: 1.5rem; mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent); }
+}
 </style>

@@ -244,7 +244,7 @@ def hasMore(s: State) = computed { !s.loading.v && s.hits.v.count(!_.fuzzy) < s.
 .adv { padding: 1rem; margin: .4rem 0 1rem; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .2rem 1rem; }
 .wide { grid-column: 1 / -1; }
-@media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 .range { gap: .4rem; align-items: center; }
 .range input { min-width: 0; flex: 1; }
 .checks { gap: 1rem; flex-wrap: wrap; }

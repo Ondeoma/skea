@@ -97,7 +97,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
 
 <style scoped>
 .cols { display: grid; grid-template-columns: 3fr 2fr; gap: 1.5rem; }
-@media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 .projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .7rem; }
 .pcard { display: block; border: 1px solid var(--line); border-radius: 10px; padding: .8rem; color: var(--fg); background: var(--card); }
 .pcard:hover { border-color: var(--accent); text-decoration: none; }

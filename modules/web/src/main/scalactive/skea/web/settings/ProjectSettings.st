@@ -63,6 +63,6 @@ def mounted(): Unit = {
 .settings { display: grid; grid-template-columns: 220px 1fr; gap: 2rem; align-items: start; }
 .content { min-width: 0; }
 @media (max-width: 720px) {
-  .settings { grid-template-columns: 1fr; gap: 1rem; }
+  .settings { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 }
 </style>

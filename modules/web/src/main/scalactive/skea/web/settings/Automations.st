@@ -294,7 +294,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
 <style scoped>
 .small-code { min-height: 4rem; }
 .builder { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.3fr); gap: 1rem; align-items: start; }
-@media (max-width: 860px) { .builder { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .builder { grid-template-columns: minmax(0, 1fr); } }
 .side { display: flex; flex-direction: column; gap: .5rem; position: sticky; top: 0; }
 .side h3 { margin: 0; }
 </style>

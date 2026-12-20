@@ -255,3 +255,6 @@ header .menu a:hover { background: var(--hover); text-decoration: none; }
 .ico { display: inline-block; width: 1.1em; height: 1.1em; vertical-align: -.18em; background: currentColor;
   -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat; }
 .ico-image { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E"); }
+/* ヘッダーのプロジェクトの選択は、欄の幅に合わせて縮む（スマホで、ヘッダーが画面の幅を越えないように） */
+header .psel .combo { width: 100%; min-width: 0; }
+header .psel .combo input { width: 100%; min-width: 0; }

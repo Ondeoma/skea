@@ -442,7 +442,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
 .crumbs { margin-bottom: .4rem; color: var(--muted); }
 .stale { background: rgba(217, 119, 6, .14); border-radius: 8px; padding: .5rem .8rem; margin-bottom: .6rem; }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 2rem; align-items: start; }
-@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 .title { cursor: text; margin-bottom: .6rem; word-break: break-word; }
 .title-input { font-size: 1.2rem; font-weight: 600; }
 .toolbar { margin-bottom: .6rem; }
@@ -476,7 +476,7 @@ section { margin-bottom: 1.2rem; }
 .watcher { padding: .1rem 0; flex-wrap: nowrap; }
 .tv.in-modal .layout { grid-template-columns: minmax(0, 1fr) 260px; gap: 1.2rem; }
 .tv.in-modal .side { position: static; }
-@media (max-width: 900px) { .tv.in-modal .layout { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .tv.in-modal .layout { grid-template-columns: minmax(0, 1fr); } }
 .lab { display: inline-flex; align-items: center; gap: .2rem; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta { margin: 1rem 0; }

@@ -110,8 +110,8 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
 
 <template>
   <header class="top">
-    <RouterLink v-if="Store.helpOnly.mapC(!_)" to="/" class="logo"><span class="brand"><img :src='AppNames.logo("/logo.svg").v' alt="" height="28" class="brand-logo">{{ AppNames.self }}</span></RouterLink>
-    <RouterLink v-if="Store.helpOnly" to="/help" class="logo"><span class="brand"><img :src='AppNames.logo("/logo.svg").v' alt="" height="28" class="brand-logo">{{ AppNames.self }}</span></RouterLink>
+    <RouterLink v-if="Store.helpOnly.mapC(!_)" to="/" class="logo"><span class="brand"><img :src='AppNames.logo("/logo.svg").v' alt="" height="28" class="brand-logo"><span class="brand-name">{{ AppNames.self }}</span></span></RouterLink>
+    <RouterLink v-if="Store.helpOnly" to="/help" class="logo"><span class="brand"><img :src='AppNames.logo("/logo.svg").v' alt="" height="28" class="brand-logo"><span class="brand-name">{{ AppNames.self }}</span></span></RouterLink>
     <div v-if="agentUi" class="psel">
       <Combo :live="Some(Store.projectChoices)" :shows="Some(Router.href.mapC(currentKey))"
         placeholder="プロジェクト…" :small="true" :onChange="k => openProject(k)" />
@@ -130,7 +130,7 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
     </RouterLink>
     <AppSwitcher />
     <div v-if="loggedIn" class="me">
-      <button class="ghost me-btn" @click="s.menu := !s.menu.v"><Avatar :user="meBrief.v" :size="24" /><span class="hide-sp">{{ userName }}</span> ▾</button>
+      <button class="ghost me-btn" @click="s.menu := !s.menu.v"><Avatar :user="meBrief.v" :size="24" /><span class="hide-sp">{{ userName }} ▾</span></button>
       <div v-if="s.menu" class="menu-bg" @click="s.menu := false"></div>
       <div v-if="s.menu" class="menu" @click="s.menu := false">
         <RouterLink to="/board">全体ボード</RouterLink>
@@ -171,4 +171,13 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
 .menu { position: absolute; right: 0; top: 2.4rem; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow);
   min-width: 200px; padding: .3rem; display: flex; flex-direction: column; z-index: 200; }
 .menu-bg { position: fixed; inset: 0; z-index: 199; }
+/* スマホ: ヘッダーを画面の幅に収める（ロゴは絵だけ・プロジェクトの選択は残りの幅・余白を詰める） */
+@media (max-width: 720px) {
+  .top { gap: .25rem; padding: 0 .5rem; }
+  .brand-name { display: none; }
+  .psel { flex: 1 1 auto; width: auto; max-width: none; min-width: 0; margin-left: .2rem; }
+  .spacer { display: none; }
+  .icon { padding: .2rem .3rem; }
+  .me-btn { padding: .2rem .3rem; }
+}
 </style>
