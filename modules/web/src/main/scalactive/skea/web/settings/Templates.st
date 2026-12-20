@@ -106,7 +106,7 @@ def noTemplates(s: State) = s.templates.mapC(_.isEmpty)
         <label class="field"><span>開始日（空なら今日より後の最初の日）</span><input type="date" v-model="s.rStart"></label>
         <label class="small"><input type="checkbox" v-model="s.rSprint"> 進行中のスプリントに入れる</label><br>
         <label class="small"><input type="checkbox" v-model="s.rEnabled"> 有効</label>
-        <div class="actions"><button type="button" @click="s.rEditing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
+        <div class="actions save-actions"><button type="button" @click="s.rEditing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
       </form>
     </Modal>
   </section>

@@ -36,7 +36,7 @@ def create(s: State, props: Props): Unit = if (!s.busy.v) {
       <label class="field"><span>キー（英大文字で始まる2〜10文字。タスクIDの頭になります）</span><input type="text" v-model="s.key" placeholder="SKEA"></label>
       <label class="field"><span>名前</span><input type="text" v-model="s.name"></label>
       <p v-if="s.error.mapC(_.nonEmpty)" class="error">{{ s.error }}</p>
-      <div class="actions"><button type="button" @click="props.onClose(())">キャンセル</button><button type="submit" class="primary" :disabled="s.busy">作成</button></div>
+      <div class="actions save-actions"><button type="button" @click="props.onClose(())">キャンセル</button><button type="submit" class="primary" :disabled="s.busy">作成</button></div>
     </form>
   </Modal>
 </template>

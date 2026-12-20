@@ -267,7 +267,7 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
             <label class="field grow"><span>開始日</span><input type="date" v-model="s.start"></label>
             <label class="field grow"><span>終了日</span><input type="date" v-model="s.end"></label>
           </div>
-          <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
+          <div class="actions save-actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
         </form>
     </Modal>
   </div>

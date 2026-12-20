@@ -134,7 +134,7 @@ def empty(s: State) = s.templates.mapC(_.isEmpty)
           </div>
         </div>
         <label class="field"><span>一緒に作るサブタスク（1行に1つ）</span><textarea v-model="s.subtasks" placeholder="資料を集める&#10;下書きを書く&#10;レビューを受ける"></textarea></label>
-        <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
+        <div class="actions save-actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
       </form>
     </Modal>
   </div>

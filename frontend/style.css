@@ -78,8 +78,18 @@ html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg); color: var(--fg);
   font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
-  font-size: 15px; line-height: 1.5; -webkit-text-size-adjust: 100%;
+  font-size: 15px; line-height: 1.6; -webkit-text-size-adjust: 100%;
+  /* 和文の組み方: 字間を少し空け、文節で折り返し（対応するブラウザだけ）、行頭の約物を避ける. 長い英数字は欄からはみ出さないように折る */
+  letter-spacing: .02em; word-break: auto-phrase; line-break: strict; overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
 }
+/* 見出し: 約物を詰め（palt）、行の長さをそろえる */
+h1, h2, h3, h4 { font-feature-settings: "palt"; letter-spacing: .03em; line-height: 1.35; text-wrap-style: balance; }
+/* 長い文章は文節で折らず、行の右を詰める. 最後の行が 1 文字だけになるのを避ける */
+p, pre, textarea, .md, .ProseMirror { word-break: normal; }
+p, li, td, .small { text-wrap-style: pretty; }
+/* コード・入力欄は字間を空けない（桁や位置をそろえるため） */
+code, pre, .key, input, select, textarea { letter-spacing: 0; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 h1 { font-size: 1.45rem; margin: .2rem 0 1rem; }
@@ -161,7 +171,9 @@ table.list tr.clickable:hover td { background: var(--hover); }
 .side-nav a:hover { background: var(--hover); text-decoration: none; }
 .side-nav a.router-link-active { background: var(--accent-weak); border-left-color: var(--accent); color: var(--accent); font-weight: 600; }
 @media (max-width: 720px) {
-  .side-nav { position: static; flex-direction: row; gap: .3rem; overflow-x: auto; scrollbar-width: none; padding: .4rem; }
+  .side-nav { position: static; flex-direction: row; gap: .3rem; overflow-x: auto; scrollbar-width: none; padding: .4rem 2rem .4rem .4rem;
+    /* 収まらないときは右端をぼかし、横にずらせることを示す */
+    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
   .side-group { flex-direction: row; gap: .3rem; }
   .side-title { display: none; }
   .side-nav a { white-space: nowrap; border-left: none; }
@@ -181,6 +193,8 @@ table.list tr.clickable:hover td { background: var(--hover); }
 .modal h2 { margin-top: 0; }
 .modal .actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1rem; }
 
+/* 保存の帯（.savebar）・ダイアログの保存のボタン列（.save-actions）のスタイルは sbirds-lib の SaveBar が入れる */
+
 .toasts { position: fixed; right: 1rem; bottom: 1rem; z-index: 2000; display: flex; flex-direction: column; gap: .5rem; max-width: min(380px, calc(100vw - 2rem)); }
 .toast { background: var(--fg); color: var(--bg); border-radius: 9px; padding: .6rem .9rem; box-shadow: var(--shadow); font-size: .88rem; display: flex; gap: .6rem; align-items: flex-start; animation: toast-in .2s ease-out; }
 .toast.error { background: var(--danger); color: #fff; }
@@ -192,8 +206,11 @@ table.list tr.clickable:hover td { background: var(--hover); }
 .page.wide { max-width: none; }
 
 @media (max-width: 720px) {
-  body { font-size: 14px; }
+  body { font-size: 14.5px; }
   .page { padding: .8rem .8rem 4rem; }
+  h1 { font-size: 1.3rem; }
+  /* 16px 未満の入力欄は、iPhone で触れたときに画面が拡大されるので、16px にする */
+  input, select, textarea { font-size: 16px; }
   .hide-sp { display: none !important; }
   .modal { padding: 1rem; }
   .modal-bg { padding: 2vh .5rem .5rem; }

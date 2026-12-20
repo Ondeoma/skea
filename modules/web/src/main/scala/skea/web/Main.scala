@@ -17,6 +17,8 @@ object Main {
     AppNames.init("skea")
     Store.startSync()
     Theme.apply()
+    // 保存の帯（未保存の印・ダイアログの保存のボタン列）と ⌘S・Ctrl+S での保存（sbirds-lib）
+    sbirds.web.SaveBar.install()
     TouchDnd.install()
     // skorimako のブラウザの観測（設定があるときだけ）と、PWA（ホーム画面に追加・オフラインで開く・プッシュ通知）
     Observe.start()

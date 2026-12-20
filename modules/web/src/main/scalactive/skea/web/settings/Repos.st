@@ -205,7 +205,7 @@ def secretHelp(p: String): String = p match {
           <label class="field"><span>アクセストークン（ポーリング・過去の分の取り込みは読み取りの権限で十分。「Webhook を登録」も使うなら、Webhook を書く権限も付ける。一括監視のポーリングでは最近更新された20件のリポジトリを確認します。保存後は表示されません）</span><input type="password" v-model="s.token" autocomplete="new-password"></label>
           <p v-if='s.provider.mapC(_ == "bitbucket")' class="muted small">Atlassian の API トークンは、Atlassian のアカウントの「セキュリティ → API トークン」の「スコープ付きの API トークンを作成」で、アプリに Bitbucket を選び、read:repository:bitbucket・read:pullrequest:bitbucket（「Webhook を登録」も使うなら read:webhook:bitbucket・write:webhook:bitbucket も）を付けて作ります（プランを問いません）。
             そのアカウントが見られるリポジトリを読めます。</p>
-          <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
+          <div class="actions save-actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
         </form>
     </Modal>
   </section>

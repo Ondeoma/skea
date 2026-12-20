@@ -470,7 +470,7 @@ def scrollToday(): Unit = Option(dom.document.querySelector(".gantt .right")).fo
           <label class="field grow"><span>開始日</span><input type="date" v-model="s.dStart"></label>
           <label class="field grow"><span>期日</span><input type="date" v-model="s.dDue"></label>
         </div>
-        <div class="actions"><button type="button" @click="s.dating := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
+        <div class="actions save-actions"><button type="button" @click="s.dating := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
       </form>
     </Modal>
     <Modal v-if="s.msEdit.mapC(_.isDefined)" :onClose="_ => s.msEdit := None">

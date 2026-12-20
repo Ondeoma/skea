@@ -55,8 +55,8 @@ def roleOpts: List[Opt] =
     <h2>メンバーと権限</h2>
     <p class="muted small">閲覧: 見るだけ ／ 編集: タスク・コメント・スプリントの操作 ／ 管理: このプロジェクトの設定・メンバー。システム管理者はすべてのプロジェクトを管理できます。</p>
     <p v-if="Store.helpdesk" class="muted small">ヘルプデスク: 「ユーザ（問い合わせ）」は窓口の簡素な画面だけを使い、自分の問い合わせと共有されたタスクだけが見えます。閲覧以上の人が回答するエージェントです。</p>
-    <form v-if="Store.isProjectAdmin" class="row" @submit.prevent="search(s)">
-      <input type="search" v-model="s.q" placeholder="追加するユーザーを名前・メールで検索" class="grow">
+    <form v-if="Store.isProjectAdmin" class="row find" @submit.prevent="search(s)">
+      <input type="search" v-model="s.q" placeholder="追加するユーザーを名前・メールで検索" class="q">
       <Combo :bind="Some(s.role)" :options="roleOpts" />
       <button type="submit">検索</button>
     </form>
@@ -67,7 +67,7 @@ def roleOpts: List[Opt] =
       <table class="list">
         <tbody>
           <tr v-for="m in s.members" :key="m.user.id">
-            <td><Avatar :user="Some(person(m.user))" :size="24" /> {{ m.user.name }}</td>
+            <td class="nowrap"><Avatar :user="Some(person(m.user))" :size="24" /> {{ m.user.name }}</td>
             <td>
               <Combo :options="roleOpts" :value="m.role" :small="true" :disabled="!Store.isProjectAdmin.v" :onChange="v => setRole(s, m, v)" />
             </td>
@@ -92,6 +92,8 @@ def roleOpts: List[Opt] =
 </template>
 
 <style scoped>
+/* 検索の欄は狭い画面では 1 行を使い、権限と検索のボタンはその下に並べる */
+.find .q { flex: 1 1 16rem; min-width: 0; }
 .cands { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
 .table-wrap { margin: 1rem 0; }
 .groups { display: flex; flex-direction: column; gap: .5rem; margin: .8rem 0 1.2rem; }

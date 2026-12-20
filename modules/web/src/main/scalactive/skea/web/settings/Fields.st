@@ -90,7 +90,7 @@ def toggleLabel(s: State, f: CustomFieldDto) = s.expanded.mapC(e => if (e(f.id))
             <label v-if="s.helpForm" class="field"><span>入力のヒント（窓口のフォームで項目の下に出す）</span>
               <input type="text" v-model="s.helpHint" placeholder="例: 画面に出ているエラーの番号"></label>
           </template>
-          <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
+          <div class="actions save-actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
         </form>
     </Modal>
   </section>

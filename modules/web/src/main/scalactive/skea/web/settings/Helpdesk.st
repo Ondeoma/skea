@@ -119,6 +119,7 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
 <template>
   <section>
     <h2>ヘルプデスク</h2>
+    <form @submit.prevent="save(s)">
     <p class="muted small">ヘルプデスクにすると、メンバーを問い合わせする「ユーザ」と、回答する「エージェント」（閲覧・編集・管理）に分けられます。
       ユーザには自分の問い合わせと共有されたタスクだけが簡素な画面で見え、エージェントはユーザに見えない内部メモを書けます。</p>
     <label class="check"><input type="checkbox" :checked="s.helpdesk.v" :disabled="!Store.isProjectAdmin.v" @change="s.helpdesk := Dom.checked(event)"> ヘルプデスクとして使う</label>
@@ -138,8 +139,9 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
     <label class="field"><span>ボードに完了したタスクを出す日数（完了してからこの日数を過ぎると、ボードに表示しなくなります。0 なら完了したらすぐ）</span>
       <input type="number" min="0" max="3650" v-model="s.doneDays" class="days" :disabled="!Store.isProjectAdmin.v"></label>
     <div class="field"><span>窓口の URL（ユーザに案内する）</span>
-      <div class="row"><code class="grow">{{ portalUrl }}</code><button class="small" @click="Dom.copy(portalUrl)">コピー</button></div></div>
-    <button v-if="Store.isProjectAdmin" class="primary" @click="save(s)">保存</button>
+      <div class="row"><code class="grow">{{ portalUrl }}</code><button type="button" class="small" @click="Dom.copy(portalUrl)">コピー</button></div></div>
+    <div v-if="Store.isProjectAdmin" class="savebar"><button type="submit" class="primary">保存</button></div>
+    </form>
 
     <h3>ユーザのグループ</h3>
     <p class="muted small">タスクの画面の「共有」で、グループにタスクを見せて通知できます。親のグループに共有したタスクは、子のグループの人にも見えます。

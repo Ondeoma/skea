@@ -241,7 +241,7 @@ def eventsLabel(w: WebhookDto): String = if (w.events.isEmpty) "すべて" else 
             <div class="chips"><label v-for="e in EventKind.all" class="chip"><input type="checkbox" :value="e" v-model="s.events"> {{ EventKind.label(e) }}</label></div>
           </div>
           <label class="small"><input type="checkbox" v-model="s.enabled"> 有効</label>
-          <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary" :disabled="isStui(s).v && !stuiReady(s).v">保存</button></div>
+          <div class="actions save-actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary" :disabled="isStui(s).v && !stuiReady(s).v">保存</button></div>
         </form>
     </Modal>
   </section>

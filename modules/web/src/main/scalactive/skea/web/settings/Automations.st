@@ -285,7 +285,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
           <div class="field"><span>実行するユーザー</span>
             <Combo :bind="Some(s.runAs)" :live="Some(members.mapC(Opts.users))" clearLabel="最後に保存した人" /></div>
           <p v-if="s.error.mapC(_.nonEmpty)" class="error">{{ s.error }}</p>
-          <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
+          <div class="actions save-actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary">保存</button></div>
         </form>
     </Modal>
   </section>
