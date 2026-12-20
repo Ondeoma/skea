@@ -7,7 +7,8 @@ import io.circe.Json
  *
  * 対象は、課題の URL（…/browse/ABC-12、…/issues/ABC-12、?selectedIssue=ABC-12）・Jira の記法の [文字|URL]・[ABC-12]・
  * 文中の課題キー（Jira は ABC-12 を課題へのリンクにする）・リンクのマーク（[文字](URL)）。
- * 差し替えた先は、タスクのキーを文字にした /tasks/<キー> へのリンク。表にない課題へのリンクと、コード・ほかの URL へのリンクの中はそのまま残す.
+ * 差し替えた先は、タスクのキーを文字にした /tasks/<キー> へのリンク。表にない課題へのリンクと、コード・ほかの URL へのリンクの中、
+ * 見つからなかった添付の「📎 名前」はそのまま残す.
  */
 object ImportLinks {
 
@@ -102,7 +103,8 @@ object ImportLinks {
 
   /** 1 つの文字のノードを、差し替えた文字のノードの並びにする. */
   private def textNode(n: Json, keys: Map[String, String], inCode: Boolean): List[Json] =
-    if inCode || isCode(n) then List(n)
+    // 添付の名前（見つからなかった添付の「📎 名前」）の中の課題キーは、差し替えない（添付を埋め込めなくなる）
+    if inCode || isCode(n) || text(n).startsWith(JiraWiki.Clip) then List(n)
     else {
       val t = text(n)
       val ms = marks(n)

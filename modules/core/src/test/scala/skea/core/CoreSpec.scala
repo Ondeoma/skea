@@ -285,6 +285,32 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(JiraWiki.resolveAttachments(out, files.get), None)
   }
 
+  test("JiraWiki・ImportLinks: 「📎 名前」の名前の中の課題キーは差し替えず、差し替えてしまったものは元のキーで探す") {
+    def para(nodes: Json*) = Json.obj("type" -> Json.fromString("paragraph"), "content" -> Json.fromValues(nodes))
+    def text(t: String, href: Option[String] = None) = Json.obj(
+      ("type" -> Json.fromString("text")) :: ("text" -> Json.fromString(t)) :: href.toList.map(h =>
+        "marks" ->
+          Json.arr(Json.obj("type" -> Json.fromString("link"), "attrs" -> Json.obj("href" -> Json.fromString(h))))
+      )*
+    )
+    def doc(blocks: Json*) = Json.obj("type" -> Json.fromString("doc"), "content" -> Json.fromValues(blocks))
+    // 見つからなかった添付の名前の中の課題キーは、課題リンクの差し替えで変えない（印あり・印なしとも）
+    val clip = doc(para(text("📎 OA-385対応.png")), para(text("📎 OA-385対応.png", Some("jira-attachment:OA-385対応.png"))))
+    assertEquals(ImportLinks.rewrite(clip, Map("OA-385" -> "INS-1258")), None)
+    // ほかの文の課題キーは、今までどおり差し替える
+    assert(ImportLinks.rewrite(doc(para(text("OA-385 を見る"))), Map("OA-385" -> "INS-1258")).isDefined)
+    // 前の取り込みで差し替えてしまったもの
+    val broken = doc(para(text("📎 "), text("INS-1258", Some("/tasks/INS-1258")), text("対応.png")))
+    val files = Map("OA-385対応.png" -> JiraWiki.Embed("/api/attachments/i1", image = true))
+    assertEquals(JiraWiki.resolveAttachments(broken, files.get), None)
+    val (out, n) = JiraWiki.resolveAttachments(broken, files.get, Map("INS-1258" -> "OA-385").get).get
+    assertEquals(n, 1)
+    assertEquals(RichText.toHtml(out), """<img src="/api/attachments/i1" alt="OA-385対応.png" loading="lazy">""")
+    // ふつうの文の中の課題リンクは、添付の名前として扱わない
+    val prose = doc(para(text("📎 は "), text("INS-1258", Some("/tasks/INS-1258")), text(" を見て")))
+    assertEquals(JiraWiki.resolveAttachments(prose, files.get, Map("INS-1258" -> "OA-385").get), None)
+  }
+
   test("Automation: 条件と差し込みの値") {
     val ctx =
       parse("""{"task":{"key":"SKEA-1","status":{"name":"完了","category":"done"},"labels":["バグ","UI"],"spentMinutes":30,

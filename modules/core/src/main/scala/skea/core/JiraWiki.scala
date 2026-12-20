@@ -303,9 +303,13 @@ object JiraWiki {
    * 見つからない画像は「📎 名前」の段落にし、見つからないリンクはそのままにする（どちらも href に「jira-attachment:名前」を残し、
    * 添付をあとから付けたとき〈取り込み直し〉に埋め込めるようにする. href は安全な URL ではないので、リンクにはならない）.
    * 前の取り込みで、印を残さずに文字にしたもの（「📎 名前」だけの段落・添付の名前だけの文字）も、添付が見つかれば埋め込む.
+   * unlink はタスクのキー → 元の課題キー. 前の取り込みで「📎 名前」の名前の中の課題キーを、タスクへのリンク（/tasks/キー）に
+   * 差し替えてしまったもの（「📎 OA-385対応.png」→「📎 [INS-1258]対応.png」）は、元のキーに戻した名前で探す.
    * 書き換えたら、新しい文書と、埋め込んだ数.
    */
-  def resolveAttachments(doc: Json, find: String => Option[Embed]): Option[(Json, Int)] = {
+  def resolveAttachments(doc: Json,
+                         find: String => Option[Embed],
+                         unlink: String => Option[String] = _ => None): Option[(Json, Int)] = {
     var changed = false
     var embedded = 0
     def tpe(n: Json) = n.hcursor.get[String]("type").getOrElse("")
@@ -333,6 +337,20 @@ object JiraWiki {
             val text = t.hcursor.get[String]("text").getOrElse("")
             val ms = marksOf(t)
             Option.when(text.startsWith(Clip) && (ms.isEmpty || ms.forall(placeholder)))(text.drop(Clip.length).trim)
+          case Some(ts @ (first :: _ :: _))
+              if ts.forall(tpe(_) == "text") && first.hcursor.get[String]("text").exists(_.startsWith(Clip)) =>
+            // 名前の中の課題キーを、タスクへのリンクに差し替えてしまったもの: リンクの文字を元のキーに戻してつなぐ
+            val parts = ts.map { t =>
+              val text = t.hcursor.get[String]("text").getOrElse("")
+              marksOf(t).flatMap(hrefOf) match {
+                case Nil => Some(text)
+                case List(TaskHref(key)) if text == key => unlink(key)
+                case _ => None
+              }
+            }
+            Option.when(parts.forall(_.isDefined) && ts.exists(marksOf(_).nonEmpty))(
+              parts.flatten.mkString.drop(Clip.length).trim
+            )
           case _ => None
         }
     def go(n: Json, inCode: Boolean): List[Json] = {
@@ -387,6 +405,8 @@ object JiraWiki {
     val out = go(doc, inCode = false).headOption.getOrElse(doc)
     Option.when(changed)((out, embedded))
   }
+
+  private val TaskHref = "/tasks/([A-Z][A-Z0-9_]*-[1-9][0-9]*)".r
 
   /** 添付の名前らしい文字（拡張子があり、改行を含まない）. */
   private def looksLikeFile(t: String) = t.length <= 255 && """[^\n]*[^\s.]\.[A-Za-z0-9]{1,8}""".r.matches(t)

@@ -159,7 +159,9 @@ final class ImportService(projects: ProjectStore,
   private def embedAttachments(projectId: UUID, only: Option[Set[UUID]]): IO[(Int, Int)] =
     if only.exists(_.isEmpty) then IO.pure((0, 0))
     else
-      tasks.importedAttachments(projectId, only).flatMap { rows =>
+      (tasks.importedAttachments(projectId, only), tasks.importRefs(projectId)).flatMapN { (rows, refs) =>
+        // タスクのキー → 元の課題キー（名前の中の課題キーをタスクへのリンクにしてしまったものを戻す）
+        val original = refs.map((ref, v) => v._2 -> ref)
         val files = rows.groupMap(_._1)((_, id, name, at, ct, internal) =>
           ImportService.EmbedFile(id, name, at, ct, internal)
         )
@@ -170,13 +172,13 @@ final class ImportService(projects: ProjectStore,
         (
           // 説明は最後に書き直したものなので、同じ名前なら一番新しい添付. "ユーザ"にも見えるので、内部の添付は避ける
           tasks.importedDescriptions(projectId, only).flatMap(_.traverse { (id, doc) =>
-            JiraWiki.resolveAttachments(doc, find(id, None, internalOk = false)).traverse((d, n) =>
+            JiraWiki.resolveAttachments(doc, find(id, None, internalOk = false), original.get).traverse((d, n) =>
               tasks.setDescription(id, d, RichText.toPlain(d)).as(n)
             )
           }),
           // コメントは、その日時までに付いた一番新しい添付. 内部コメントなら内部の添付も使う
           tasks.importedComments(projectId, only).flatMap(_.traverse { (id, t, doc, at, internal) =>
-            JiraWiki.resolveAttachments(doc, find(t, Some(at), internal)).traverse((d, n) =>
+            JiraWiki.resolveAttachments(doc, find(t, Some(at), internal), original.get).traverse((d, n) =>
               tasks.setCommentBody(id, d, RichText.toPlain(d)).as(n)
             )
           })
