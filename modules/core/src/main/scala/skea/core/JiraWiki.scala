@@ -290,52 +290,104 @@ object JiraWiki {
 
   // ---------------------------------------------------------------- 添付の差し替え
 
+  /** 本文に埋め込む添付（URL と、画像か）. */
+  final case class Embed(url: String, image: Boolean)
+
+  /** 見つからなかった添付の印（「📎 名前」）の頭. */
+  val Clip = "📎 "
+
   /**
-   * 「jira-attachment:名前」の画像・リンクを、添付の URL（名前 → URL）にする. 見つからない画像は「📎 名前」の文字に、
-   * 見つからないリンクはリンクを外す. 書き換えたら Some.
+   * 「jira-attachment:名前」の画像・リンクと、前に見つからなかった添付の「📎 名前」を、添付への埋め込みにする.
+   * find は名前から添付を探す. 画像の添付は画像に、それ以外はファイルへのリンク（「📎 名前」）にする.
+   *
+   * 見つからない画像は「📎 名前」の段落にし、見つからないリンクはそのままにする（どちらも href に「jira-attachment:名前」を残し、
+   * 添付をあとから付けたとき〈取り込み直し〉に埋め込めるようにする. href は安全な URL ではないので、リンクにはならない）.
+   * 前の取り込みで、印を残さずに文字にしたもの（「📎 名前」だけの段落・添付の名前だけの文字）も、添付が見つかれば埋め込む.
+   * 書き換えたら、新しい文書と、埋め込んだ数.
    */
-  def resolveAttachments(doc: Json, urls: Map[String, String]): Option[Json] = {
+  def resolveAttachments(doc: Json, find: String => Option[Embed]): Option[(Json, Int)] = {
     var changed = false
-    def url(src: String) = urls.get(src.stripPrefix(AttachmentScheme).trim)
-    def go(n: Json): List[Json] = {
+    var embedded = 0
+    def tpe(n: Json) = n.hcursor.get[String]("type").getOrElse("")
+    def nameOf(ref: String) = ref.stripPrefix(AttachmentScheme).trim
+    def hrefOf(m: Json) = m.hcursor.downField("attrs").get[String]("href").toOption
+    def marksOf(n: Json) = n.hcursor.downField("marks").focus.flatMap(_.asArray).map(_.toList).getOrElse(Nil)
+    def placeholder(m: Json) = tpe(m) == "link" && hrefOf(m).exists(_.startsWith(AttachmentScheme))
+    def clipPara(name: String, href: String) = Json.obj(
+      "type" -> Json.fromString("paragraph"),
+      "content" -> Json.arr(textNode(Clip + name, List(linkMark(href))))
+    )
+    def image(name: String, url: String) = Json.obj(
+      "type" -> Json.fromString("image"),
+      "attrs" -> Json.obj("src" -> Json.fromString(url), "alt" -> Json.fromString(name), "width" -> Json.Null)
+    )
+    def found(name: String): Option[Embed] = Some(name).filter(_.nonEmpty).flatMap(find).map { e =>
+      changed = true; embedded += 1; e
+    }
+    // 「📎 名前」だけの段落（印の付いたもの・前の取り込みで文字だけにしたもの）の名前
+    def clipName(n: Json): Option[String] =
+      if tpe(n) != "paragraph" then None
+      else
+        n.hcursor.downField("content").focus.flatMap(_.asArray).map(_.toList) match {
+          case Some(List(t)) if tpe(t) == "text" =>
+            val text = t.hcursor.get[String]("text").getOrElse("")
+            val ms = marksOf(t)
+            Option.when(text.startsWith(Clip) && (ms.isEmpty || ms.forall(placeholder)))(text.drop(Clip.length).trim)
+          case _ => None
+        }
+    def go(n: Json, inCode: Boolean): List[Json] = {
       val c = n.hcursor
-      val tpe = c.get[String]("type").getOrElse("")
       val src = c.downField("attrs").get[String]("src").toOption
-      if tpe == "image" && src.exists(_.startsWith(AttachmentScheme)) then {
-        changed = true
-        url(src.get) match {
-          case Some(u) => List(n.hcursor.downField("attrs").downField("src").set(Json.fromString(u)).top.get)
-          case None =>
-            val p = Json.obj(
-              "type" -> Json.fromString("paragraph"),
-              "content" -> Json.arr(textNode("📎 " + src.get.stripPrefix(AttachmentScheme), Nil))
+      tpe(n) match {
+        case "image" if src.exists(_.startsWith(AttachmentScheme)) =>
+          val name = nameOf(src.get)
+          found(name) match {
+            case Some(e) if e.image =>
+              List(n.hcursor.downField("attrs").downField("src").set(Json.fromString(e.url)).top.get)
+            case Some(e) => List(clipPara(name, e.url))
+            case None => changed = true; List(clipPara(name, AttachmentScheme + name))
+          }
+        case "paragraph" if clipName(n).isDefined =>
+          val name = clipName(n).get
+          found(name) match {
+            case Some(e) if e.image => List(image(name, e.url))
+            case Some(e) => List(clipPara(name, e.url))
+            case None => List(n)
+          }
+        case "text" =>
+          val ms = marksOf(n)
+          val text = c.get[String]("text").getOrElse("")
+          if ms.exists(placeholder) then {
+            val fixed = ms.map(m =>
+              if !placeholder(m) then m
+              else
+                found(nameOf(hrefOf(m).get)).fold(m)(e =>
+                  m.hcursor.downField("attrs").downField("href").set(Json.fromString(e.url)).top.get
+                )
             )
-            List(p)
-        }
-      } else {
-        val withMarks = c.downField("marks").focus.flatMap(_.asArray) match {
-          case Some(ms)
-              if ms.exists(m =>
-                m.hcursor.downField("attrs").get[String]("href").exists(_.startsWith(AttachmentScheme))
-              ) =>
-            changed = true
-            val fixed = ms.flatMap { m =>
-              m.hcursor.downField("attrs").get[String]("href").toOption.filter(_.startsWith(AttachmentScheme)) match {
-                case Some(h) =>
-                  url(h).map(u => m.hcursor.downField("attrs").downField("href").set(Json.fromString(u)).top.get)
-                case None => Some(m)
-              }
-            }
-            n.mapObject(o => if fixed.isEmpty then o.remove("marks") else o.add("marks", Json.fromValues(fixed)))
-          case _ => n
-        }
-        withMarks.hcursor.downField("content").focus.flatMap(_.asArray) match {
-          case Some(kids) => List(withMarks.mapObject(_.add("content", Json.fromValues(kids.toList.flatMap(go)))))
-          case None => List(withMarks)
-        }
+            List(n.mapObject(_.add("marks", Json.fromValues(fixed))))
+          } else if !inCode && !ms.exists(m => Set("link", "code")(tpe(m))) && text.trim == text &&
+            looksLikeFile(text)
+          then
+            // 前の取り込みで、リンクを外して名前だけの文字にした添付へのリンク（[^名前]）
+            found(text).fold(List(n))(e => List(n.mapObject(_.add("marks", Json.fromValues(ms :+ linkMark(e.url))))))
+          else List(n)
+        case t =>
+          c.downField("content").focus.flatMap(_.asArray) match {
+            case Some(kids) =>
+              val out = kids.toList.flatMap(go(_, inCode || t == "codeBlock"))
+              // 箇条書きの項目・表のセルは段落から始める（先頭の「📎 名前」を画像にしたとき）
+              val fixed =
+                if Set("listItem", "taskItem", "tableCell", "tableHeader")(t) then ensurePara(out) else out
+              List(n.mapObject(_.add("content", Json.fromValues(fixed))))
+            case None => List(n)
+          }
       }
     }
-    val out = go(doc).headOption.getOrElse(doc)
-    Option.when(changed)(out)
+    val out = go(doc, inCode = false).headOption.getOrElse(doc)
+    Option.when(changed)((out, embedded))
   }
+
+  /** 添付の名前らしい文字（拡張子があり、改行を含まない）. */
+  private def looksLikeFile(t: String) = t.length <= 255 && """[^\n]*[^\s.]\.[A-Za-z0-9]{1,8}""".r.matches(t)
 }

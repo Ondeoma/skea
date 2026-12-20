@@ -23,6 +23,8 @@ class ImportSpec extends ApiDbSuite {
       case (false, _, _) => IO.pure(Response[IO](Status.Unauthorized))
       case (true, "/rest/api/3/attachment/content/10001", Some("false")) =>
         IO.pure(Response[IO](Status.Ok).withEntity("png").withContentType(`Content-Type`(MediaType.image.png)))
+      case (true, "/rest/api/3/attachment/content/10004", Some("false")) =>
+        IO.pure(Response[IO](Status.Ok).withEntity("pdf").withContentType(`Content-Type`(MediaType.application.pdf)))
       // redirect=false がないと、本物は別のホストへ転送し、その先は中身の空の応答になる
       case (true, "/rest/api/3/attachment/content/10001", None) =>
         IO.pure(Response[IO](Status.Ok).withContentType(`Content-Type`(MediaType.text.html)))
@@ -486,6 +488,112 @@ class ImportSpec extends ApiDbSuite {
           d.descriptionHtml
         )
       }
+    } yield ()
+  }
+
+  test("同じ名前の添付は、コメントの日時までに付いた一番新しいもの（説明は一番新しいもの）. 内部の添付は内部コメントだけ") {
+    val t0 = java.time.Instant.parse("2024-03-01T00:00:00Z")
+    def f(id: Int, days: Int, internal: Boolean = false) =
+      ImportService.EmbedFile(new UUID(0, id), "画面.png", t0.plusSeconds(days * 86400L), "image/png", internal)
+    val files = List(f(1, 0), f(2, 10), f(3, 20, internal = true))
+    def pick(when: Option[Int], internalOk: Boolean) =
+      ImportService.pickAttachment(files, "画面.png", when.map(d => t0.plusSeconds(d * 86400L)), internalOk)
+        .map(_.id.getLeastSignificantBits.toInt)
+    assertEquals(pick(None, internalOk = false), Some(2))
+    assertEquals(pick(Some(5), internalOk = false), Some(1))
+    assertEquals(pick(Some(30), internalOk = false), Some(2))
+    assertEquals(pick(Some(30), internalOk = true), Some(3))
+    // 日時より前になければ、一番古いもの
+    assertEquals(pick(Some(-1), internalOk = false), Some(1))
+    // 内部の添付しかなければ、それを使う
+    assertEquals(
+      ImportService.pickAttachment(List(f(3, 0, internal = true)), "画面.png", None, false).map(_.id),
+      Some(f(3, 0).id)
+    )
+    assertEquals(ImportService.pickAttachment(files, "ほか.png", None, true), None)
+  }
+
+  withEnv("本体を先に、添付をあとから取り込み直しても、説明・コメントの画像と添付へのリンクを埋め込む") { env =>
+    val pkey = "E" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val site = "https://example.atlassian.net"
+    val zone = java.time.ZoneId.of(apiCfg.timezone)
+    def at(s: String) = ImportService.dateTime(s, zone).get
+    val auth = Some(JiraAuth(site, Some("me@example.com"), "tok"))
+    for {
+      a <- env.user("埋め込み 花子")
+      (adm, t0) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      p <- env.post(t0, "/api/projects", CreateProjectReq(pkey, "埋め込み", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      body = List(ImportRow(
+        "画面の不具合",
+        ref = Some("B-1"),
+        description = Some("説明\n!画面.png|width=734,alt=\"x\"!\n資料は [^仕様.pdf]"),
+        comments = List(
+          ImportComment("前の画面 !画面.png!", at = Some("2024-03-01 10:00")),
+          ImportComment("内部 !内部.png!", at = Some("2024-03-03 10:00"), internal = true)
+        )
+      ))
+      r1 <- env.post(t0, s"/api/projects/$pid/import", ImportReq(body, dryRun = false, jiraMarkup = true).asJson)
+      key = r1._2.as[ImportResultDto].toOption.get.keys("B-1")
+      d1 <- env.get(t0, s"/api/tasks/$key").map(_._2.as[TaskDetailDto].toOption.get)
+      _ = assert(
+        d1.descriptionHtml.contains("<p>📎 画面.png</p>") && !d1.descriptionHtml.contains("<img"),
+        d1.descriptionHtml
+      )
+      // 添付がまだないので、直しても埋め込めない
+      e0 <- env.post(t0, s"/api/projects/$pid/import/embeds", Json.obj())
+      _ = assertEquals(e0._2.as[ImportEmbedResultDto].toOption.get, ImportEmbedResultDto(0, 0))
+      files = List(ImportRow(
+        "画面の不具合",
+        ref = Some("B-1"),
+        attachments = List(
+          ImportAttachment(s"$site/secure/attachment/10001/a.png", Some("画面.png"), Some("2024-03-02 10:00")),
+          ImportAttachment(s"$site/secure/attachment/10001/b.png", Some("画面.png"), Some("2024-02-01 10:00")),
+          ImportAttachment(s"$site/secure/attachment/10004/c.pdf", Some("仕様.pdf"), Some("2024-02-01 10:00")),
+          ImportAttachment(
+            s"$site/secure/attachment/10001/d.png",
+            Some("内部.png"),
+            Some("2024-03-03 09:00"),
+            internal = true
+          )
+        )
+      ))
+      r2 <- env.post(
+        t0,
+        s"/api/projects/$pid/import",
+        ImportReq(files, dryRun = false, jira = auth, jiraMarkup = true).asJson
+      )
+      res2 = r2._2.as[ImportResultDto].toOption.get
+      // 説明の画像・リンク、前のコメントの画像、内部コメントの画像
+      _ = assertEquals((res2.appended, res2.attachments, res2.embedded), (1, 4, 4))
+      d <- env.get(t0, s"/api/tasks/$key").map(_._2.as[TaskDetailDto].toOption.get)
+      url = (n: String, when: String) => d.attachments.find(x => x.fileName == n && x.createdAt == at(when)).get.url
+      _ = {
+        assert(d.descriptionHtml.contains(s"""<img src="${url("画面.png", "2024-03-02 10:00")}""""), d.descriptionHtml)
+        assert(d.descriptionHtml.contains(s"""<a href="${url("仕様.pdf", "2024-02-01 10:00")}""""), d.descriptionHtml)
+      }
+      cs <- env.get(t0, s"/api/tasks/$key/comments").map(_._2.as[List[CommentDto]].toOption.get.sortBy(_.createdAt))
+      _ = {
+        // コメントの日時より前に付いた方の「画面.png」
+        assert(cs(0).html.contains(s"""<img src="${url("画面.png", "2024-02-01 10:00")}""""), cs(0).html)
+        assert(
+          cs(1).internal && cs(1).html.contains(s"""<img src="${url("内部.png", "2024-03-03 09:00")}""""),
+          cs(1).html
+        )
+      }
+      // もう一度流しても、添付は足さず、埋め込み直しもしない
+      r3 <- env.post(
+        t0,
+        s"/api/projects/$pid/import",
+        ImportReq(files, dryRun = false, jira = auth, jiraMarkup = true).asJson
+      )
+      _ = assertEquals(
+        r3._2.as[ImportResultDto].toOption.map(r => (r.attachments, r.skipped, r.embedded)),
+        Some((0, 4, 0))
+      )
+      e1 <- env.post(t0, s"/api/projects/$pid/import/embeds", Json.obj())
+      _ = assertEquals(e1._2.as[ImportEmbedResultDto].toOption.get, ImportEmbedResultDto(0, 0))
     } yield ()
   }
 

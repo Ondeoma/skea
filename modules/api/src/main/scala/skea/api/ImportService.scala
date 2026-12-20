@@ -20,7 +20,8 @@ import java.util.{Locale, UUID}
  * 前に取り込んだタスクの説明にある、今回取り込んだ課題へのリンクも差し替える（元の課題キーは task.import_ref に残す）。
  * コメントは元の日時で、通知を出さずに作る（作成者がメンバーにいなければ、取り込んだ人の名前で作り、本文の先頭に元の作成者を書く）。
  * 元の課題キーは、指定があればカスタムフィールドにも残す。作成・更新・解決の日時は元の日時にする。
- * 添付ファイルは、Jira の認証があれば Jira から取って、元の日時で付ける（JiraFetch）。
+ * 添付ファイルは、Jira の認証があれば Jira から取って、元の日時で付ける（JiraFetch）。説明・コメントの添付の画像・リンクは、
+ * 付いている添付への埋め込みにする（取り込み直しで添付をあとから付けたときも. 前に取り込んだ分は embed で直す）。
  * コメント・添付は内部（ヘルプデスクの"ユーザ"に見せない）にもできる。カスタムフィールドと共有先（通知は出さない）も入れる。
  * すでに取り込んだ課題（同じ元の課題キー）の行は、タスクを作り直さず、まだないコメント（同じ日時・本文）と添付（同じ名前・日時）だけを足す。
  */
@@ -150,21 +151,47 @@ final class ImportService(projects: ProjectStore,
   }
 
   /**
-   * 取り込んだタスクの説明・コメントの添付ファイルの画像・リンク（jira-attachment:名前）を、取り込んだ添付の URL にする
-   * （そのタスクの添付を先に探し、なければ今回取り込んだほかのタスクの添付. 取れなかったものは名前の文字にする）.
+   * 取り込んだタスク（only. None ならプロジェクトのすべて）の説明・コメントの添付ファイルの画像・リンク
+   * （jira-attachment:名前、前の取り込みで「📎 名前」の文字にしたもの）を、そのタスクに付いている添付への埋め込みにする
+   * （同じ名前の添付が複数あれば ImportService.pickAttachment で選ぶ. 見つからないものは「📎 名前」にして、あとで埋め込めるようにする）.
+   * 埋め込んだ数と、書き換えた説明・コメントの数を返す.
    */
-  private def resolveAttachments(projectId: UUID, ids: Set[UUID], urls: Map[UUID, Map[String, String]]): IO[Unit] = {
-    val every = urls.values.foldLeft(Map.empty[String, String])(_ ++ _)
-    def forTask(id: UUID) = every ++ urls.getOrElse(id, Map.empty)
-    (
-      tasks.importedDescriptions(projectId, Some(ids)).flatMap(_.traverse_ { (id, doc) =>
-        JiraWiki.resolveAttachments(doc, forTask(id)).traverse_(d => tasks.setDescription(id, d, RichText.toPlain(d)))
-      }),
-      tasks.importedComments(projectId, Some(ids)).flatMap(_.traverse_ { (id, t, doc) =>
-        JiraWiki.resolveAttachments(doc, forTask(t)).traverse_(d => tasks.setCommentBody(id, d, RichText.toPlain(d)))
-      })
-    ).tupled.void
-  }
+  private def embedAttachments(projectId: UUID, only: Option[Set[UUID]]): IO[(Int, Int)] =
+    if only.exists(_.isEmpty) then IO.pure((0, 0))
+    else
+      tasks.importedAttachments(projectId, only).flatMap { rows =>
+        val files = rows.groupMap(_._1)((_, id, name, at, ct, internal) =>
+          ImportService.EmbedFile(id, name, at, ct, internal)
+        )
+        def find(task: UUID, when: Option[Instant], internalOk: Boolean)(name: String) =
+          ImportService.pickAttachment(files.getOrElse(task, Nil), name, when, internalOk).map(f =>
+            JiraWiki.Embed(s"/api/attachments/${f.id}", f.contentType.toLowerCase.startsWith("image/"))
+          )
+        (
+          // 説明は最後に書き直したものなので、同じ名前なら一番新しい添付. "ユーザ"にも見えるので、内部の添付は避ける
+          tasks.importedDescriptions(projectId, only).flatMap(_.traverse { (id, doc) =>
+            JiraWiki.resolveAttachments(doc, find(id, None, internalOk = false)).traverse((d, n) =>
+              tasks.setDescription(id, d, RichText.toPlain(d)).as(n)
+            )
+          }),
+          // コメントは、その日時までに付いた一番新しい添付. 内部コメントなら内部の添付も使う
+          tasks.importedComments(projectId, only).flatMap(_.traverse { (id, t, doc, at, internal) =>
+            JiraWiki.resolveAttachments(doc, find(t, Some(at), internal)).traverse((d, n) =>
+              tasks.setCommentBody(id, d, RichText.toPlain(d)).as(n)
+            )
+          })
+        ).mapN { (ds, cs) =>
+          val done = (ds ++ cs).flatten
+          (done.sum, done.size)
+        }
+      }
+
+  /**
+   * 前に取り込んだタスクの説明・コメントの添付の印（「📎 名前」など）を、付いている添付への埋め込みにする
+   * （本体と添付を分けて取り込んだときの直し. Jira から取り直さない）.
+   */
+  def embed(projectId: UUID): IO[ImportEmbedResultDto] =
+    embedAttachments(projectId, None).map((n, docs) => ImportEmbedResultDto(n, docs))
 
   /**
    * 名前を入れた、ここにいない人（元の名前の小文字 → 利用者）. 取り込みでは、ログインできない利用者として作る（同じ名前があれば使う）.
@@ -551,8 +578,9 @@ final class ImportService(projects: ProjectStore,
               rewritten <- relink(projectId, all, fresh, appends.map(_._3).toSet)
               links <- link(op, done, all)
               got <- attach(op, targets, appends.map(_._3).toSet, jira, member, zone, w => warnings += w)
-              (attached, skippedFiles, urls) = got
-              _ <- resolveAttachments(projectId, targets.map(_._3).toSet, urls)
+              (attached, skippedFiles) = got
+              // すでに付いていた添付（取らなかったもの）も含めて、本文に埋め込む
+              embeds <- embedAttachments(projectId, Some(targets.map(_._3).toSet))
               _ <- tasks.setSprints(done.flatMap((row, _, id) => closedFor.get(row).map(id -> _)))
               // 最後に日時を元に戻す（ここまでの書き換えで更新日時が変わらないように. 足しただけのタスクは変えない）
               _ <- tasks.setImportDates(done.map { (_, r, id) =>
@@ -570,7 +598,8 @@ final class ImportService(projects: ProjectStore,
               internalComments = cs.count(_.internal),
               appended = appends.size,
               skipped = skippedComments + skippedFiles,
-              unresolved = unresolvedRows()
+              unresolved = unresolvedRows(),
+              embedded = embeds._1
             ))
           }
     }
@@ -595,7 +624,7 @@ final class ImportService(projects: ProjectStore,
           ImportLinks.rewrite(doc, keysFor(id)).traverse(d => tasks.setDescription(id, d, RichText.toPlain(d)))
             .map(_.fold(0)(_ => 1))
         }),
-        tasks.importedComments(projectId).flatMap(_.traverse { (id, taskId, doc) =>
+        tasks.importedComments(projectId).flatMap(_.traverse { (id, taskId, doc, _, _) =>
           ImportLinks.rewrite(doc, keysFor(taskId)).traverse(d => tasks.setCommentBody(id, d, RichText.toPlain(d)))
             .map(_.fold(0)(_ => 1))
         })
@@ -605,7 +634,7 @@ final class ImportService(projects: ProjectStore,
   /**
    * 添付ファイルを Jira から取って、元の日時で付ける（作成者がメンバーにいなければ、取り込んだ人が付けたことにする）。
    * 足す先のタスク（appendTo）では、すでにある同じ添付（同じ名前・日時）は取らない。
-   * 付けた数・すでにあったので取らなかった数と、タスクごとの添付の名前 → URL を返す（本文の画像・リンクの差し替えに使う）。
+   * 付けた数と、すでにあったので取らなかった数を返す。
    */
   private def attach(op: Op,
                      done: List[(Int, ImportRow, UUID)],
@@ -613,9 +642,9 @@ final class ImportService(projects: ProjectStore,
                      jira: Option[(JiraAuth, Uri)],
                      member: String => Option[UUID],
                      zone: ZoneId,
-                     warn: String => Unit): IO[(Int, Int, Map[UUID, Map[String, String]])] =
+                     warn: String => Unit): IO[(Int, Int)] =
     jira.filter(_ => files.available) match {
-      case None => IO.pure((0, 0, Map.empty))
+      case None => IO.pure((0, 0))
       case Some((auth, site)) =>
         tasks.attachmentKeys(appendTo).flatMap { have =>
           val byTask = have.groupBy(_._1)
@@ -640,12 +669,12 @@ final class ImportService(projects: ProjectStore,
                   )
                 ))
               }.map {
-                case Right(Some(aid)) => Some(name -> s"/api/attachments/$aid")
-                case Right(None) => None
-                case Left(e) => warn(s"${row}行目: 添付ファイル「$name」: $e"); None
+                case Right(Some(_)) => 1
+                case Right(None) => 0
+                case Left(e) => warn(s"${row}行目: 添付ファイル「$name」: $e"); 0
               }
-            }.map(got => (id, got.flatten.toMap, dup.size))
-          }.map(xs => (xs.map(_._2.size).sum, xs.map(_._3).sum, xs.map(x => x._1 -> x._2).toMap))
+            }.map(got => (got.sum, dup.size))
+          }.map(xs => (xs.map(_._1).sum, xs.map(_._2).sum))
         }
     }
 
@@ -682,6 +711,27 @@ object ImportService {
   /** 1 回の取り込みのコメント・添付ファイルの数の上限（多ければ、行を分けて流す. 添付は Jira から取るので時間がかかる）. */
   val MaxComments = 5000
   val MaxAttachments = 300
+
+  /** 本文に埋め込む候補の添付. */
+  final case class EmbedFile(id: UUID, name: String, at: Instant, contentType: String, internal: Boolean)
+
+  /**
+   * 本文の添付の名前に当てる添付を選ぶ. 同じ名前が複数あれば、when（コメントの日時）までに付いた一番新しいもの
+   * （日時の丸めの違いのため 1 分は後でもよい. なければ一番古いもの）. when がなければ（説明）一番新しいもの.
+   * internalOk でなければ内部の添付を避ける（内部の添付しかなければそれを使う. エージェントには見える）.
+   */
+  def pickAttachment(files: List[EmbedFile],
+                     name: String,
+                     when: Option[Instant],
+                     internalOk: Boolean): Option[EmbedFile] = {
+    val same = files.filter(_.name.trim == name.trim)
+    val shown = if internalOk then same else same.filterNot(_.internal)
+    val pool = if shown.nonEmpty then shown else same
+    when match {
+      case None => pool.maxByOption(_.at)
+      case Some(t) => pool.filter(!_.at.isAfter(t.plusSeconds(60))).maxByOption(_.at).orElse(pool.minByOption(_.at))
+    }
+  }
 
   /** URL の最後の部分（ファイルの名前）. */
   def nameOf(url: String): String = scala.util.Try(java.net.URLDecoder.decode(

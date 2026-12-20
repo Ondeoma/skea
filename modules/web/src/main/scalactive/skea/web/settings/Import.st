@@ -169,6 +169,12 @@ def run(s: State, dryRun: Boolean): Unit = {
   }
 }
 
+/** 前に取り込んだタスクの本文の、添付の印（「📎 名前」）を、付いている添付の画像・リンクにする. */
+def embed(s: State): Unit =
+  Toasts.report(s.act.run(Api.post[ImportEmbedResultDto](s"/api/projects/${Store.pid}/import/embeds", io.circe.Json.obj()))) { r =>
+    Toasts.show(if (r.embedded > 0) s"${r.documents} 件の説明・コメントで、添付 ${r.embedded} 件を埋め込みました" else "埋め込める添付はありませんでした")
+  }
+
 /** 取り込む元の人の名前（担当者・報告者・コメントの作成者. 出てくる順） */
 def names(s: State): List[String] =
   build(s).flatMap(r => r.assignee.toList ++ r.reporter.toList ++ r.comments.flatMap(_.authorName)).map(_.trim).filter(_.nonEmpty).distinct
@@ -200,6 +206,7 @@ def resultTitle(s: State) = s.result.mapC(_.fold("") { (dry, r) =>
   else s"${r.created} 件を取り込みました" + (if (r.comments > 0) s"（コメント ${r.comments} 件）" else "") +
     (if (r.attachments > 0) s"（添付ファイル ${r.attachments} 件）" else "") +
     (if (r.links > 0) s"（課題のリンク ${r.links} 件）" else "") +
+    (if (r.embedded > 0) s"（本文への添付の埋め込み ${r.embedded} 件）" else "") +
     (if (r.rewritten > 0) s"。${r.rewritten} 件の説明の課題リンクを、取り込んだタスクへのリンクにしました" else "")
 })
 def hasAttach(s: State) = s.mapping.mapC(_.contains("attachments"))
@@ -226,6 +233,11 @@ def projectKey = Store.meta.mapC(_.map(_.project.key).getOrElse(""))
       説明・コメントの中の課題へのリンク（課題の URL・課題キー）は、取り込んだタスクへのリンクに差し替えます。前に取り込んだタスクの説明にある、今回取り込む課題へのリンクも差し替えます。
       Jira の課題リンク（Blocks・Duplicate・Cloners・Relates など）は、相手の課題も取り込まれていればタスクのリンクにします。
       作成・更新・解決の日時は、元の日時にします。</p>
+    <p class="muted small">説明・コメントの中の画像・添付へのリンクは、タスクに付いた添付の画像・リンクにします。添付をあとから（取り込み直しで）付けたときも埋め込みます。
+      前に取り込んだタスクで「📎 名前」の文字のままのものは、下のボタンで直せます（Jira から取り直しません）。</p>
+    <div class="row">
+      <button class="small" :disabled="s.act.busy" @click="embed(s)">付いている添付を本文に埋め込み直す</button>
+    </div>
     <div class="row">
       <label class="btn primary small">CSV ファイルを選ぶ<input type="file" accept=".csv,text/csv" class="hidden" @change="pick(s, event)"></label>
       <span class="small">{{ s.fileName }}</span>

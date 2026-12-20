@@ -94,11 +94,24 @@ trait TaskImportStore extends TxStore {
         Instant
       )].to[List])
 
-  /** プロジェクトの取り込んだコメント（ID・タスクのID・本文）。 */
-  def importedComments(projectId: UUID, only: Option[Set[UUID]] = None): IO[List[(UUID, UUID, Json)]] = tx(
-    (fr"""select c.id, c.task_id, c.body from comment c join task t on t.id = c.task_id
+  /** 取り込んだタスクの添付（タスクのID・添付のID・名前・日時・種類・内部か. 本文に添付を埋め込むときに使う）。 */
+  def importedAttachments(projectId: UUID,
+                          only: Option[Set[UUID]] = None): IO[List[(UUID, UUID, String, Instant, String, Boolean)]] =
+    tx(
+      (fr"""select a.task_id, a.id, a.file_name, a.created_at, a.content_type, a.internal
+            from attachment a join task t on t.id = a.task_id
+            where t.project_id = $projectId and t.import_ref is not null and t.deleted_at is null""" ++
+        only.fold(Fragment.empty)(ids => fr"and t.id = any(${ids.toArray})"))
+        .query[(UUID, UUID, String, Instant, String, Boolean)].to[List]
+    )
+
+  /** プロジェクトの取り込んだコメント（ID・タスクのID・本文・日時・内部か）。 */
+  def importedComments(projectId: UUID,
+                       only: Option[Set[UUID]] = None): IO[List[(UUID, UUID, Json, Instant, Boolean)]] = tx(
+    (fr"""select c.id, c.task_id, c.body, c.created_at, c.internal from comment c join task t on t.id = c.task_id
           where t.project_id = $projectId and c.via = 'import' and c.deleted_at is null and t.deleted_at is null""" ++
-      only.fold(Fragment.empty)(ids => fr"and t.id = any(${ids.toArray})")).query[(UUID, UUID, Json)].to[List]
+      only.fold(Fragment.empty)(ids => fr"and t.id = any(${ids.toArray})"))
+      .query[(UUID, UUID, Json, Instant, Boolean)].to[List]
   )
 
   /** コメントの本文だけを書き換える（取り込みで課題リンクを差し替えるとき。更新日時は変えない）。 */

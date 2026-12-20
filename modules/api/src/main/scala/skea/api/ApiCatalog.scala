@@ -168,6 +168,12 @@ object ApiCatalog {
         "（取り込んだ課題と同じ元のキーの行は、まだないコメント・添付だけを足す. 1 回にコメント 5000・添付 300 まで. " +
         "keepNumbers なら、元のキーが「<このプロジェクトのキー>-番号」の行をその番号で作る〈欠番は空ける. 番号が読めない・すでにある番号の行は作らない. 削除したタスクの番号は使える〉）"
     ),
+    Endpoint(
+      "POST",
+      "/api/projects/{projectId}/import/embeds",
+      "前に取り込んだタスクの説明・コメントの添付の印（「📎 名前」など）を、付いている添付の画像・リンクにする（管理者. " +
+        "本体と添付を分けて取り込んだときの直し. 結果は {embedded, documents}）"
+    ),
     Endpoint("PUT", "/api/comments/{commentId}", "コメントを編集"),
     Endpoint("DELETE", "/api/comments/{commentId}", "コメントを削除"),
     Endpoint("GET", "/api/tasks/{taskId}/attachments", "添付ファイル"),

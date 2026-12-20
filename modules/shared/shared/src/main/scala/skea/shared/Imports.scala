@@ -169,6 +169,7 @@ object ImportReq {
  * comments は取り込んだコメントの数（internalComments はそのうちの内部コメント）、attachments は取り込んだ添付ファイルの数.
  * appended は、すでに取り込んだタスクにコメント・添付ファイルを足した行の数. skipped は、すでにあったので足さなかったコメント・添付ファイルの数.
  * unresolved は、解決できなかったものごとの行番号（"people"・"fields"・"shareGroups"・"shareUsers"）.
+ * embedded は、説明・コメントの添付の画像・リンクを、付いている添付への埋め込みにした数（すでに付いていた添付の分も含む）.
  * 確認（dryRun）では、comments・internalComments・attachments は取り込む予定の数.
  */
 final case class ImportResultDto(created: Int,
@@ -181,8 +182,12 @@ final case class ImportResultDto(created: Int,
                                  internalComments: Int = 0,
                                  appended: Int = 0,
                                  skipped: Int = 0,
-                                 unresolved: Map[String, List[Int]] = Map.empty) derives Encoder.AsObject
+                                 unresolved: Map[String, List[Int]] = Map.empty,
+                                 embedded: Int = 0) derives Encoder.AsObject
 object ImportResultDto {
   private given Configuration = Configuration.default.withDefaults
   given Decoder[ImportResultDto] = ConfiguredDecoder.derived[ImportResultDto]
 }
+
+/** 前に取り込んだ分の、添付の埋め込みの直しの結果（embedded は埋め込んだ数、documents は書き換えた説明・コメントの数）. */
+final case class ImportEmbedResultDto(embedded: Int, documents: Int) derives Encoder.AsObject, Decoder

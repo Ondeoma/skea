@@ -210,15 +210,79 @@ class CoreSpec extends munit.FunSuite {
 
   test("JiraWiki: 添付の画像・リンクを、取り込んだ添付の URL にする") {
     val doc = JiraWiki.toDoc("画面は\n!スクリーンショット 1.png|thumbnail!\nです。資料は [^仕様.pdf]、[こちら|^手順.docx]、!無い.png!")
-    val urls = Map("スクリーンショット 1.png" -> "/api/attachments/a1", "仕様.pdf" -> "/api/attachments/a2")
-    val html = RichText.toHtml(JiraWiki.resolveAttachments(doc, urls).get)
+    val files = Map(
+      "スクリーンショット 1.png" -> JiraWiki.Embed("/api/attachments/a1", image = true),
+      "仕様.pdf" -> JiraWiki.Embed("/api/attachments/a2", image = false)
+    )
+    val (out, n) = JiraWiki.resolveAttachments(doc, files.get).get
+    assertEquals(n, 2)
     assertEquals(
-      html,
+      RichText.toHtml(out),
       """<p>画面は</p><img src="/api/attachments/a1" alt="スクリーンショット 1.png" loading="lazy"><p>です。資料は """ +
         """<a href="/api/attachments/a2" target="_blank" rel="noopener noreferrer nofollow">仕様.pdf</a>、こちら、</p><p>📎 無い.png</p>"""
     )
-    // 添付がなければ書き換えない
-    assertEquals(JiraWiki.resolveAttachments(JiraWiki.toDoc("ただの文"), urls), None)
+    // 添付の印がなければ書き換えない
+    assertEquals(JiraWiki.resolveAttachments(JiraWiki.toDoc("ただの文"), files.get), None)
+    // 見つからなかったもの（「📎 無い.png」・[こちら|^手順.docx]）は、あとで添付を付けたときに埋め込む
+    assertEquals(JiraWiki.resolveAttachments(out, files.get), None)
+    val later = files ++ Map(
+      "無い.png" -> JiraWiki.Embed("/api/attachments/a3", image = true),
+      "手順.docx" -> JiraWiki.Embed("/api/attachments/a4", image = false)
+    )
+    val (again, n2) = JiraWiki.resolveAttachments(out, later.get).get
+    assertEquals(n2, 2)
+    assertEquals(
+      RichText.toHtml(again),
+      """<p>画面は</p><img src="/api/attachments/a1" alt="スクリーンショット 1.png" loading="lazy"><p>です。資料は """ +
+        """<a href="/api/attachments/a2" target="_blank" rel="noopener noreferrer nofollow">仕様.pdf</a>、""" +
+        """<a href="/api/attachments/a4" target="_blank" rel="noopener noreferrer nofollow">こちら</a>、</p>""" +
+        """<img src="/api/attachments/a3" alt="無い.png" loading="lazy">"""
+    )
+    // 2 回目は何もしない
+    assertEquals(JiraWiki.resolveAttachments(again, later.get), None)
+    // 画像でない添付を !名前! で埋め込んだものは、ファイルへのリンクにする
+    val (pdf, _) =
+      JiraWiki.resolveAttachments(JiraWiki.toDoc("!仕様.pdf!"), files.get).get
+    assertEquals(
+      RichText.toHtml(pdf),
+      """<p><a href="/api/attachments/a2" target="_blank" rel="noopener noreferrer nofollow">📎 仕様.pdf</a></p>"""
+    )
+  }
+
+  test("JiraWiki: 前の取り込みで文字にした「📎 名前」と添付の名前を、添付の埋め込みにする") {
+    def para(nodes: Json*) = Json.obj("type" -> Json.fromString("paragraph"), "content" -> Json.fromValues(nodes))
+    def text(t: String) = Json.obj("type" -> Json.fromString("text"), "text" -> Json.fromString(t))
+    def doc(blocks: Json*) = Json.obj("type" -> Json.fromString("doc"), "content" -> Json.fromValues(blocks))
+    val item = Json.obj(
+      "type" -> Json.fromString("bulletList"),
+      "content" ->
+        Json.arr(Json.obj("type" -> Json.fromString("listItem"), "content" -> Json.arr(para(text("📎 図.png")))))
+    )
+    val code = Json.obj("type" -> Json.fromString("codeBlock"), "content" -> Json.arr(text("仕様.pdf")))
+    val old = doc(
+      para(text("📎 image-1.png")),
+      para(text("資料は "), text("仕様.pdf"), text(" です")),
+      para(text("仕様.pdf を見る")),
+      item,
+      code,
+      para(text("📎 知らない.png"))
+    )
+    val files = Map(
+      "image-1.png" -> JiraWiki.Embed("/api/attachments/i1", image = true),
+      "図.png" -> JiraWiki.Embed("/api/attachments/i2", image = true),
+      "仕様.pdf" -> JiraWiki.Embed("/api/attachments/f1", image = false)
+    )
+    val (out, n) = JiraWiki.resolveAttachments(old, files.get).get
+    assertEquals(n, 3)
+    assertEquals(
+      RichText.toHtml(out),
+      """<img src="/api/attachments/i1" alt="image-1.png" loading="lazy">""" +
+        """<p>資料は <a href="/api/attachments/f1" target="_blank" rel="noopener noreferrer nofollow">仕様.pdf</a> です</p>""" +
+        // 文の一部・コードの中の名前はそのまま. 箇条書きの項目は段落から始める
+        """<p>仕様.pdf を見る</p><ul><li><p></p><img src="/api/attachments/i2" alt="図.png" loading="lazy"></li></ul>""" +
+        """<pre><code>仕様.pdf</code></pre><p>📎 知らない.png</p>"""
+    )
+    assertEquals(JiraWiki.resolveAttachments(out, files.get), None)
   }
 
   test("Automation: 条件と差し込みの値") {

@@ -35,6 +35,8 @@ final class TemplateRoutes(templates: TemplateStore,
     case req @ PUT -> Root / "api" / "recurring" / UuidVar(id) => putRecurring(req, id)
     case req @ DELETE -> Root / "api" / "recurring" / UuidVar(id) => deleteRecurring(req, id)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "import" => postProjectImport(req, pid)
+    case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "import" / "embeds" =>
+      postProjectImportEmbeds(req, pid)
   }
 
   /** テンプレートを操作する（プロジェクトのものはプロジェクトの権限、個人のものは本人だけ）。 */
@@ -192,6 +194,22 @@ final class TemplateRoutes(templates: TemplateStore,
             )
           )) *> Ok(res)
         )
+      )
+    )
+
+  /** 前に取り込んだタスクの本文の、添付の印を埋め込みにする（管理者）。 */
+  private def postProjectImportEmbeds(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withProject(req, pid, Role.Admin)((s, _) =>
+      imports.embed(pid).flatMap(res =>
+        activity.auditBy(
+          s,
+          "project.import.embeds",
+          pid,
+          io.circe.Json.obj(
+            "embedded" -> io.circe.Json.fromInt(res.embedded),
+            "documents" -> io.circe.Json.fromInt(res.documents)
+          )
+        ) *> Ok(res)
       )
     )
 }
