@@ -55,13 +55,15 @@ final case class CustomFieldDto(id: UUID,
                                 required: Boolean,
                                 position: Int,
                                 helpForm: Boolean = false,
-                                helpHint: String = "") derives Encoder.AsObject, Decoder
+                                helpHint: String = "",
+                                scmKey: Boolean = false) derives Encoder.AsObject, Decoder
 final case class CustomFieldReq(name: String,
                                 kind: String,
                                 options: List[String],
                                 required: Boolean,
                                 helpForm: Option[Boolean] = None,
-                                helpHint: Option[String] = None) derives Encoder.AsObject, Decoder
+                                helpHint: Option[String] = None,
+                                scmKey: Option[Boolean] = None) derives Encoder.AsObject, Decoder
 
 final case class SprintDto(id: UUID,
                            projectId: UUID,

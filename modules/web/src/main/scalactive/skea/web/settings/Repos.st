@@ -143,7 +143,8 @@ def secretHelp(p: String): String = p match {
   <section class="repos-page">
     <div class="row"><h2>リポジトリ連携</h2><span class="grow"></span><button v-if="Store.isProjectAdmin" class="primary small" @click="edit(s, None)">＋ リポジトリを追加</button></div>
     <p class="muted small">コミットメッセージ・プルリクエストのタイトルや説明・ブランチ名に <code>{{ key }}-123</code> のようなタスクIDを書くと、
-      そのタスクに自動でリンクされます。リポジトリ側に下の Webhook（push とプルリクエストのイベント）を設定してください。Webhook を設定できない場合は、アクセストークンを登録すると5分ごとにコミットを取得します。</p>
+      そのタスクに自動でリンクされます。リポジトリ側に下の Webhook（push とプルリクエストのイベント）を設定してください。Webhook を設定できない場合は、アクセストークンを登録すると5分ごとにコミットを取得します。
+      カスタムフィールドで「コミットのリンクにも使う」にすると、その値に書いたキー（移行元の Jira の課題キーなど）でもリンクされます。</p>
     <div v-for="r in s.repos" :key="r.id" class="panel">
       <div class="row"><b>{{ label(r.provider) }}</b><a :href="Fmt.href(r.webUrl)" target="_blank" rel="noopener">{{ title(r) }}</a>
         <span v-if="r.allRepos" class="badge">一括監視</span>

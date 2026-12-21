@@ -20,7 +20,7 @@ import java.util.UUID
 import scala.concurrent.duration.*
 
 /**
- * ソースコード管理との連携（Webhook の受信・ポーリング）。タスクIDで、コミット（メッセージ）・プルリクエスト（タイトル・説明・ブランチ名）・
+ * ソースコード管理との連携（Webhook の受信・ポーリング）。タスクID（と「コミットのリンクにも使う」カスタムフィールドの値のキー）で、コミット（メッセージ）・プルリクエスト（タイトル・説明・ブランチ名）・
  * ブランチ（名前）をタスクにリンクする。
  */
 final class ScmService(integ: IntegrationStore,
@@ -91,6 +91,16 @@ final class ScmService(integ: IntegrationStore,
     )
 
   /**
+   * 文章に含まれるキーのタスク。プロジェクトのキーのもの（SKEA-12）と、「コミットのリンクにも使う」カスタムフィールドの値に
+   * 含まれるもの（移行元の Jira の課題キーなど）。重複は除く。
+   */
+  private def taskIds(p: Project, text: String): IO[List[UUID]] = {
+    val keys = TaskKeys.extract(text)
+    (tasks.idsByKeys(p.id, keys.filter(_.startsWith(p.key + "-"))), tasks.idsByFieldKeys(p.id, keys))
+      .mapN((own, byField) => (own.values.toList ++ byField.map(_._2)).distinct)
+  }
+
+  /**
    * ブランチを、名前のタスクIDでタスクにリンクする（push のたびに呼ぶ. あれば URL を新しくし、消されたら消した印を付ける）。
    * 新しくリンクした数を返す。
    */
@@ -102,8 +112,7 @@ final class ScmService(integ: IntegrationStore,
           val repo = b.repo.getOrElse(r.name)
           if b.deleted then tasks.markBranchDeleted(r.id, repo, b.name).as(0)
           else {
-            val keys = TaskKeys.extract(b.name.toUpperCase).filter(_.startsWith(p.key + "-"))
-            tasks.idsByKeys(p.id, keys).flatMap(_.values.toList.traverse(tid =>
+            taskIds(p, b.name.toUpperCase).flatMap(_.traverse(tid =>
               tasks.linkBranch(tid, r.id, repo, b.name, safeUrl(b.url)).map(n => if n then 1 else 0)
             )).map(_.sum)
           }
@@ -116,9 +125,8 @@ final class ScmService(integ: IntegrationStore,
       case None => IO.pure(0)
       case Some(p) =>
         commits.filter(c => inScope(r, c.repo)).traverse { c =>
-          val keys = TaskKeys.extract(c.message).filter(_.startsWith(p.key + "-"))
           val repo = c.repo.getOrElse(r.name)
-          tasks.idsByKeys(p.id, keys).flatMap(_.values.toList.traverse { tid =>
+          taskIds(p, c.message).flatMap(_.traverse { tid =>
             tasks.linkCommit(tid, r.id, repo, c.sha, c.message, safeUrl(c.url), c.author, c.branch, c.at).flatMap {
               isNew =>
                 if !isNew then IO.pure(0)
@@ -160,9 +168,7 @@ final class ScmService(integ: IntegrationStore,
         val repo = pr.repo.getOrElse(r.name)
         if !inScope(r, Some(repo)) then IO.pure(0)
         else {
-          val keys = TaskKeys.extract(pr.title + "\n" + pr.body + "\n" + pr.branch.getOrElse("").toUpperCase)
-            .filter(_.startsWith(p.key + "-")).distinct
-          tasks.idsByKeys(p.id, keys).flatMap(_.values.toList.traverse { tid =>
+          taskIds(p, pr.title + "\n" + pr.body + "\n" + pr.branch.getOrElse("").toUpperCase).flatMap(_.traverse { tid =>
             tasks.linkPull(
               tid,
               r.id,

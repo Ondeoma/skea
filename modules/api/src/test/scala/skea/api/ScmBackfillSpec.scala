@@ -113,8 +113,62 @@ class ScmBackfillSpec extends ApiDbSuite {
       _ = assertEquals(bad._1, Status.BadRequest)
     } yield ()
   }
+
+  withEnv("過去の分の取り込み: 「コミットのリンクにも使う」フィールドの値のキー（移行元の課題キー）でも紐付ける") { env =>
+    val old = ScmBackfillSpec.key // 移行元のキー（このプロジェクトのキーとは別）
+    for {
+      a <- env.user("取り込み 四郎")
+      (adm, at) = a
+      _ <- env.users.update(adm.id, Some(true), None)
+      p <- env.post(at, "/api/projects", CreateProjectReq(ScmBackfillSpec.key2, "移行先", None).asJson)
+      pid = p._2.hcursor.get[UUID]("id").toOption.get
+      jira <- env.post(
+        at,
+        s"/api/projects/$pid/fields",
+        CustomFieldReq("JIRAキー", FieldKind.Text, Nil, required = false, scmKey = Some(true)).asJson
+      ).map(_._2.as[CustomFieldDto].toOption.get)
+      memo <-
+        env.post(at, s"/api/projects/$pid/fields", CustomFieldReq("メモ", FieldKind.Text, Nil, required = false).asJson)
+          .map(_._2.as[CustomFieldDto].toOption.get)
+      _ = assert(jira.scmKey)
+      _ = assert(!memo.scmKey)
+      task = (t: String, f: UUID, v: String) =>
+        env.post(at, s"/api/projects/$pid/tasks", CreateTaskReq(t, fields = Map(f.toString -> v.asJson)).asJson)
+          .map(_._2.as[TaskDto].toOption.get)
+      t1 <- task("ログイン", jira.id, s"$old-1")
+      t10 <- task("前後の文字", jira.id, s"$old-10") // 「-1」で「-10」を拾わない
+      t2 <- task("画面", memo.id, s"$old-2") // 使わないフィールドの値ではリンクしない
+      r <- env.post(
+        at,
+        s"/api/projects/$pid/repos",
+        RepoReq("bitbucket", "team/app", base, Some(s"$base/2.0"), None, Some("me@example.com:tok"), None).asJson
+      )
+      repoId = r._2.hcursor.get[UUID]("id").toOption.get
+      _ <- env.post(at, s"/api/repos/$repoId/backfill", RepoBackfillReq(None).asJson)
+      b <- waitDone(env, at, pid, repoId)
+      _ = assertEquals((b.state, b.commits, b.pulls, b.branches), ("done", 1, 0, 1))
+      d1 <- detail(env, at, t1.id)
+      _ = assertEquals(d1.commits.map(_.sha), List("c1"))
+      _ = assertEquals(d1.branches.map(_.name), List(s"feature/${old.toLowerCase}-1-login"))
+      _ <- detail(env, at, t10.id).map(d => assertEquals((d.commits, d.branches), (Nil, Nil)))
+      _ <- detail(env, at, t2.id).map(d => assertEquals((d.commits, d.pulls), (Nil, Nil)))
+      // 値を変えれば次から新しいキーで紐付く（フィールドの設定を外せば紐付かない）
+      _ <- env.put(
+        at,
+        s"/api/projects/$pid/fields/${memo.id}",
+        CustomFieldReq("メモ", FieldKind.Text, Nil, required = false, scmKey = Some(true)).asJson
+      )
+      _ <- env.post(at, s"/api/repos/$repoId/backfill", RepoBackfillReq(None).asJson)
+      b2 <- waitDone(env, at, pid, repoId)
+      _ = assertEquals((b2.commits, b2.pulls), (1, 1))
+      _ <- detail(env, at, t2.id).map(d =>
+        assertEquals((d.commits.map(_.sha), d.pulls.map(_.number)), (List("c3"), List(5)))
+      )
+    } yield ()
+  }
 }
 
 object ScmBackfillSpec {
+  val key2: String = "M" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
   val key: String = "H" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
 }

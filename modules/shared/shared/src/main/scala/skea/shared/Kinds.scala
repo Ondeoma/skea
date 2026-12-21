@@ -141,6 +141,9 @@ object FieldKind {
     case _ => k
   }
   def hasOptions(k: String): Boolean = k == Checkbox || k == Radio || k == Select
+
+  /** 文字を書くフィールド（「コミットのリンクにも使う」を選べる）. */
+  def isText(k: String): Boolean = k == Text || k == Textarea
 }
 
 object LinkKind {

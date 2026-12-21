@@ -209,5 +209,21 @@ final class TaskStore(xa: Transactor[IO])
           .query[(String, UUID)].to[List]
       ).map(_.toMap)
 
+  /**
+   * 「コミットのリンクにも使う」カスタムフィールド（テキスト）の値に、キーのどれかを含むタスク（キー → タスク）。
+   * 値の中のキーは、前後が英数字・-・_ でない所だけを数える（INS-1 で INS-12 を拾わない）。
+   */
+  def idsByFieldKeys(projectId: UUID, keys: List[String]): IO[List[(String, UUID)]] =
+    if keys.isEmpty then IO.pure(Nil)
+    else
+      tx(
+        sql"""select k, t.id from task t
+                join task_field_value v on v.task_id = t.id
+                join custom_field f on f.id = v.field_id and f.scm_key and f.kind in ('text', 'textarea')
+                join unnest(${keys.toArray}) as k on upper(v.value #>> '{}') ~ ('(^|[^A-Z0-9_-])' || k || '($$|[^A-Z0-9_])')
+              where t.project_id = $projectId and f.project_id = $projectId and t.deleted_at is null"""
+          .query[(String, UUID)].to[List]
+      ).map(_.distinct)
+
   // ---------------------------------------------------------------- 変更履歴
 }

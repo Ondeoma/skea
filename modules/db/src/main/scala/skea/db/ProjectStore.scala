@@ -394,17 +394,17 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
   def fields(projectId: UUID): IO[List[CustomFieldDto]] = tx(fieldsC(projectId))
 
   def fieldsC(projectId: UUID): ConnectionIO[List[CustomFieldDto]] =
-    sql"""select id, name, kind, options, required, position, help_form, help_hint from custom_field
+    sql"""select id, name, kind, options, required, position, help_form, help_hint, scm_key from custom_field
           where project_id = $projectId order by position, name"""
-      .query[(UUID, String, String, Json, Boolean, Int, Boolean, String)]
-      .map((id, n, k, o, r, p, hf, hh) => CustomFieldDto(id, n, k, o.as[List[String]].getOrElse(Nil), r, p, hf, hh)).to[
-        List
-      ]
+      .query[(UUID, String, String, Json, Boolean, Int, Boolean, String, Boolean)]
+      .map((id, n, k, o, r, p, hf, hh, sk) =>
+        CustomFieldDto(id, n, k, o.as[List[String]].getOrElse(Nil), r, p, hf, hh, sk && FieldKind.isText(k))
+      ).to[List]
 
   def addField(projectId: UUID, r: CustomFieldReq): IO[Either[AppError, CustomFieldDto]] = tx(
-    sql"""insert into custom_field (id, project_id, name, kind, options, required, help_form, help_hint, position)
+    sql"""insert into custom_field (id, project_id, name, kind, options, required, help_form, help_hint, scm_key, position)
           values (${UUID.randomUUID()}, $projectId, ${r.name.trim}, ${r.kind}, ${r.options.asJson}, ${r.required},
-                  ${r.helpForm.getOrElse(false)}, ${r.helpHint.getOrElse("").trim},
+                  ${r.helpForm.getOrElse(false)}, ${r.helpHint.getOrElse("").trim}, ${r.scmKey.getOrElse(false)},
                   coalesce((select max(position) + 1 from custom_field where project_id = $projectId), 0))
           returning id""".query[UUID].unique.attemptSql.flatMap {
       case Left(_) => fail(AppError(ErrorCode.FieldNameTaken, s"フィールド「${r.name}」はすでにあります"))
@@ -414,7 +414,8 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def updateField(projectId: UUID, id: UUID, r: CustomFieldReq): IO[Either[AppError, Unit]] = tx(updateUniqueC(
     sql"""update custom_field set name = ${r.name.trim}, kind = ${r.kind}, options = ${r.options.asJson}, required = ${r.required},
-          help_form = coalesce(${r.helpForm}, help_form), help_hint = coalesce(${r.helpHint.map(_.trim)}, help_hint)
+          help_form = coalesce(${r.helpForm}, help_form), help_hint = coalesce(${r.helpHint.map(_.trim)}, help_hint),
+          scm_key = coalesce(${r.scmKey}, scm_key)
           where id = $id and project_id = $projectId""",
     "フィールド",
     r.name
