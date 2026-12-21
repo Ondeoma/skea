@@ -393,12 +393,17 @@ object Editor {
           )).recover(_ => Nil)
         )
     }
+    // 上に出す人（タスクの担当・最近コメントした人など. エディタごとに 1 度だけ読む）
+    lazy val near: Future[List[UUID]] =
+      projectId.filter(_ => mentionUrl.isEmpty).fold(Future.successful(List.empty[UUID]))(p =>
+        Api.get[List[UUID]](s"/api/projects/$p/mention-near" + taskId.fold("")(t => s"?task=$t")).recover(_ => Nil)
+      )
     val mentions: js.Function1[String, js.Promise[js.Array[js.Object]]] = (q0: String) => {
       val q = q0.trim
       val people = projectId.filter(_ => mentionUrl.isEmpty).fold(Future.successful(List.empty[UserBrief]))(p =>
         if (q.isEmpty) Store.audience(p)
         else Api.get[List[UserBrief]](withQ(s"/api/projects/$p/audience", q)).recover(_ => Nil)
-      )
+      ).zip(near).map((us, n) => sbirds.shared.MentionRank.sort(us, _.id, _.name, n, Store.me.v.map(_.id), q))
       val groups =
         if (mentionUrl.isDefined) Future.successful(List.empty[MentionGroupDto])
         else

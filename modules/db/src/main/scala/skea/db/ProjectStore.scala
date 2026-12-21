@@ -255,6 +255,28 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
       ).filter(_.count > 0) ++ gs.map((id, n, c) => MentionGroupDto(s"g:$id", n, c)).sortBy(_.name)
     }
 
+  /**
+   * メンションの候補で上に出す人（近い順. 重なりは除く）。タスクを渡すと、担当・そのタスクに最近コメントした人（新しい順）・
+   * 報告者・ウォッチャー。続けて、プロジェクトで 30 日以内にコメントした人（新しい順. 30 人まで）。候補に出すかは audience で決まる。
+   */
+  def mentionNear(projectId: UUID, taskId: Option[UUID]): IO[List[UUID]] = tx(
+    sql"""with t as (select id, assignee_id, reporter_id from task where id = $taskId and project_id = $projectId)
+          select u from (
+            select assignee_id as u, 0 as g, null::timestamptz as at from t
+            union all
+            select c.author_id, 1, max(c.created_at) from comment c join t on c.task_id = t.id
+              where c.deleted_at is null group by c.author_id
+            union all
+            select reporter_id, 2, null from t
+            union all
+            select w.user_id, 3, null from task_watcher w join t on w.task_id = t.id
+            union all
+            (select c.author_id, 4, max(c.created_at) from comment c join task x on x.id = c.task_id
+              where x.project_id = $projectId and c.deleted_at is null and c.created_at > now() - interval '30 days'
+              group by c.author_id order by max(c.created_at) desc limit 30)
+          ) z where u is not null order by g, at desc nulls last""".query[UUID].to[List]
+  ).map(_.distinct)
+
   /** プロジェクトを閲覧できる有効なユーザー（メンションの候補・通知の宛先の確認）。ヘルプデスクの"ユーザ"は含めない。 */
   /** q を渡すと、名前かメールアドレスに q を含む人だけ（メンションの候補. メールアドレスは返さない）。 */
   def audience(projectId: UUID, adminGroups: Set[String], q: Option[String] = None): IO[List[UserBrief]] =

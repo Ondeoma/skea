@@ -48,6 +48,7 @@ final class ProjectRoutes(projects: ProjectStore,
       deleteProjectGroup(req, pid, gid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "mention-groups" => getProjectMentionGroups(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "audience" => getProjectAudience(req, pid)
+    case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "mention-near" => getProjectMentionNear(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "requesters" => getProjectRequesters(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "statuses" => getProjectStatuses(req, pid)
     case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "statuses" => postProjectStatuses(req, pid)
@@ -264,6 +265,15 @@ final class ProjectRoutes(projects: ProjectStore,
 
   private def getProjectAudience(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.View)((_, _) => projects.audience(pid, cfg.adminGroups, param(req, "q")).flatMap(Ok(_)))
+
+  /** メンションの候補で上に出す人（task を渡すと、そのタスクの担当・コメントした人など）。 */
+  private def getProjectMentionNear(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    withProject(req, pid, Role.View)((_, _) =>
+      projects.mentionNear(
+        pid,
+        param(req, "task").flatMap(s => scala.util.Try(UUID.fromString(s)).toOption)
+      ).flatMap(Ok(_))
+    )
 
   /** ヘルプデスクの"ユーザ"だけの人（取り込みの人の対応で、報告者・コメントの作成者にする）. 管理者だけ. */
   private def getProjectRequesters(req: Request[IO], pid: UUID): IO[Response[IO]] =
