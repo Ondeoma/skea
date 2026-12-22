@@ -80,7 +80,11 @@ def removeAvatar(): Unit = Dialog.confirm("アイコンの画像を外します�
 }
 
 def meBrief = Store.me.mapC(_.map(m => Person(m.id.toString, m.name, m.avatarUrl)))
-def hasAvatar = Store.me.mapC(_.exists(_.avatarUrl.exists(_.startsWith("/api/users/"))))
+// sruru と連携中は sruru のアイコン（IdP の URL）が出ているあいだ外せる
+def hasAvatar = Store.me.mapC(_.exists(m =>
+  if (m.avatarSynced) m.avatarUrl.nonEmpty else m.avatarUrl.exists(_.startsWith("/api/users/"))
+))
+def avatarSynced = Store.me.mapC(_.exists(_.avatarSynced))
 
 def loadKeys(s: State): Unit = Api.get[List[ApiKeyDto]]("/api/me/api-keys").foreach(s.keys := _)
 
@@ -131,6 +135,7 @@ val personalNote: String = "自分だけが使うタスクのテンプレート�
           <button v-if="hasAvatar" class="ghost small" @click="removeAvatar()">外す</button>
           <span v-if="s.upload.busy" class="muted small">アップロード中…</span>
           <div class="muted small">PNG・JPEG・GIF・WebP（正方形に切り取って縮めます）</div>
+          <div v-if="avatarSynced" class="muted small">このアイコンは sruru と連携しています。変えると sruru とほかのサービスのアイコンも変わります。</div>
         </div>
       </div>
       <div class="row">

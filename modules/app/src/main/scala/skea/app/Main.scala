@@ -142,6 +142,8 @@ object Main extends IOApp.Simple {
         // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）
         idpEvents = new IdpUserEvents(users)
         directory = new IdpDirectory(http, cfg.oidc)
+        // アイコンの sruru との連携（sruru のアプリの設定を 1 分ごとに読む. 切り替わったら登録したアイコンの表示の URL を書き換える）
+        avatarSync = new sbirds.http.AvatarSync(directory)
         loops = List[IO[Unit]](
           notifier.mailLoop(mailer),
           hooks.loop,
@@ -160,7 +162,8 @@ object Main extends IOApp.Simple {
             cfg.api.linkServices.map(c => new sbirds.links.LinkClient(c.config, http, tokens, box)),
             tokens.subOf(_),
             Some(lock)
-          )
+          ),
+          avatarSync.poll()(on => users.applyAvatarSync(on).void)
         ) :+ UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs)
         _ <- loops.traverse_(_.background)
         rest =
@@ -180,7 +183,8 @@ object Main extends IOApp.Simple {
               emojis,
               directory,
               sess,
-              access
+              access,
+              avatarSync
             ).routes <+>
             new ProjectRoutes(
               projects,
