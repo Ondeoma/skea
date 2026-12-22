@@ -119,6 +119,48 @@ class TransferSpec extends ApiDbSuite {
     } yield ()
   }
 
+  // 画面（TaskView）は、タスクの API が 404 のとき、窓口の API で見られれば窓口の画面へ移す
+  withEnv("タスクの画面で見られない\"ユーザ\"は、窓口の API でなら前のキーでも見られる. 見られない人には、無いタスクと同じ答えを返す") { env =>
+    for {
+      a <- env.user("切替 一郎")
+      (me, tk) = a
+      r <- env.user("切替 ユーザ")
+      (rq, rt) = r
+      o <- env.user("切替 ほかの人")
+      (other, ot) = o
+      ps <- List("窓口A", "窓口B").traverse(n => env.projects.create(keyOf(), n, "", me.id).map(_.toOption.get))
+      _ <- ps.traverse_(p => env.put(tk, s"/api/projects/$p/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson))
+      _ <- ps.traverse_(p =>
+        List(rq, other).traverse_(u =>
+          env.put(tk, s"/api/projects/$p/members", SetMemberReq(u.id, Roles.Requester).asJson)
+        )
+      )
+      // ほかのプロジェクトではエージェント（窓口だけの人ではない）
+      dev <- env.projects.create(keyOf(), "開発", "", me.id).map(_.toOption.get)
+      _ <- env.put(tk, s"/api/projects/$dev/members", SetMemberReq(rq.id, Roles.Edit).asJson)
+      h <- env.post(rt, s"/api/help/projects/${ps.head}/tasks", HelpRequestReq("質問", None).asJson)
+      key = h._2.hcursor.get[String]("key").toOption.get
+      m <- env.post(tk, s"/api/tasks/$key/transfer", TransferTaskReq(ps(1)).asJson).map(task)
+      _ <- List(key, m.key).traverse_(k =>
+        for {
+          t <- env.get(rt, s"/api/tasks/$k")
+          _ = assertEquals(t._1, Status.NotFound)
+          v <- env.get(rt, s"/api/help/tasks/$k")
+          _ = assertEquals(v._2.hcursor.downField("task").get[String]("key"), Right(m.key))
+          t2 <- env.get(ot, s"/api/tasks/$k")
+          v2 <- env.get(ot, s"/api/help/tasks/$k")
+          none <- env.get(ot, s"/api/tasks/${keyOf()}-1")
+          none2 <- env.get(ot, s"/api/help/tasks/${keyOf()}-1")
+          _ = assertEquals((t2, v2), (none, none2))
+          _ = assertEquals((t2._1, v2._1), (Status.NotFound, Status.NotFound))
+          // エージェントは、今までどおりタスクの API で見られる
+          ag <- env.get(tk, s"/api/tasks/$k")
+          _ = assertEquals(ag._1, Status.Ok)
+        } yield ()
+      )
+    } yield ()
+  }
+
   withEnv("窓口から、ふつうのプロジェクトへ移すと、共有と問い合わせの印が外れる. 窓口へ移すと自動のスプリントに入る") { env =>
     for {
       a <- env.user("窓口 一郎")

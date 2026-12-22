@@ -45,8 +45,8 @@ def start(s: State, me: MeDto): Unit = {
   Store.loadAll().onComplete { r =>
     val path = dom.window.location.pathname
     if (r.toOption.contains(true)) {
-      if (path == "/") Router.go("/help")
-      else if (path.startsWith("/tasks/")) Router.go("/help/t/" + path.stripPrefix("/tasks/") + dom.window.location.hash)
+      if (path == "/") Router.replace("/help")
+      else if (path.startsWith("/tasks/")) Router.replace("/help/t/" + path.stripPrefix("/tasks/") + dom.window.location.hash)
     }
     s.ready := true
   }

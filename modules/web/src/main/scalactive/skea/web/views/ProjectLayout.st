@@ -12,7 +12,11 @@ def initState() = State()
 
 def mounted(s: State, props: Props): Unit = {
   Store.meta := Store.meta.v.filter(_.project.key == props.key)
-  Store.openProject(props.key).failed.foreach(e => s.error := e.getMessage)(scala.scalajs.concurrent.JSExecutionContext.Implicits.queue)
+  Store.openProject(props.key).failed.foreach { e =>
+    // "ユーザ"としてだけ参加している窓口なら、問い合わせの画面を開く
+    if (Store.portalOnly.v.exists(_.key == props.key.toUpperCase)) Router.replace("/help/" + props.key.toUpperCase)
+    else s.error := e.getMessage
+  }(scala.scalajs.concurrent.JSExecutionContext.Implicits.queue)
 }
 
 val routes: PathPatternRoutes = List(

@@ -59,7 +59,21 @@ def load(s: State, props: Props): Unit =
       if (!s.ident.v.contains(id)) s.ident := Some(id)
       s.stale := false
       if (!props.modal) pageTitle(s"${d.task.key} ${d.task.title}")
+    case Failure(e: ApiError) if e.status == 404 || e.status == 403 => toHelp(s, props, e)
     case Failure(e) => s.error := e.getMessage
+  }
+
+/**
+ * タスクの画面では開けないが、窓口（問い合わせ側）でなら見られるときは、そちらを開く.
+ * 窓口でも見られなければ、元のエラーのまま（タスクがあるかどうかは知らせない）.
+ */
+def toHelp(s: State, props: Props, e: ApiError): Unit =
+  Api.helpTask(props.taskKey).onComplete {
+    case Success(d) =>
+      val url = "/help/t/" + d.task.key
+      if (props.modal) { props.onClose(()); Router.go(url) }
+      else Router.replace(url + dom.window.location.hash)
+    case Failure(_) => s.error := e.getMessage
   }
 
 /**
