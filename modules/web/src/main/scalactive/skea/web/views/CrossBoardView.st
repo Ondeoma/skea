@@ -27,13 +27,27 @@ private def prefList(name: String, fallback: String = ""): List[String] =
   Prefs.get(name, fallback).split("\n").toList.filter(_.nonEmpty)
 private def savePref(name: String, l: List[String]): Unit = Prefs.set(name, l.mkString("\n"))
 
-def initState() = State()
+/**
+ * 絞り込み（文字・担当者・プロジェクト）は URL のクエリ（q・who・p）に持ち、リロードで同じ状態に戻す.
+ * URL に無いものは、この端末に覚えた値（担当者・プロジェクト）を使う.
+ */
+def initState() = State(
+  q = RV(UrlState.getOr("q", "")),
+  who = RV(UrlState.getOr("who", Prefs.get("xboard.who", "me"))),
+  projects = RV(UrlState.get("p").fold(prefList("xboard.projects", Prefs.get("xboard.project", "")))(_.split(",").toList.filter(_.nonEmpty)))
+)
+
+/** 担当者の「全員」は空なので、空でも書く（書かないと、覚えた値に戻るため）. */
+private def syncUrl(q: String, who: String, ps: List[String]): Unit =
+  UrlState.set(List("q" -> q, "who" -> who, "p" -> ps.mkString(",")), keepEmpty = Set("who"))
 
 def load(s: State): Unit = Api.crossBoard().foreach(b => s.board := Some(b))
 
 def mounted(s: State): Unit = {
   pageTitle("全体ボード")
   load(s)
+  syncUrl(s.q.v, s.who.v, s.projects.v)
+  watch(computed { (s.q.v, s.who.v, s.projects.v) }, false)((_, v) => syncUrl(v._1, v._2, v._3))
   watch(Store.tick, false)((_, _) => if (Dnd.drag.v.isEmpty) load(s))
 }
 
