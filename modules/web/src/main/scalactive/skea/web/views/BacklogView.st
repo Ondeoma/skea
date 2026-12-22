@@ -74,6 +74,18 @@ def drop(s: State, sprint: Option[UUID], e: dom.Event): Unit = {
   }
 }
 
+/** 行のメニュー: 区分（スプリント・バックログ）の中で一番上（top）・一番下へ動かす. */
+def toEdge(s: State, t: TaskDto, top: Boolean): Unit = {
+  val others = s.data.v.toList.flatMap(_.tasks).filter(x => x.sprintId == t.sprintId && x.id != t.id)
+  val (after, before) = if (top) (None, others.headOption.map(_.id)) else (others.lastOption.map(_.id), None)
+  if (after.isDefined || before.isDefined) {
+    Flip.animate(s.data.v.foreach(b => s.data := Some(b.copy(tasks = Dnd.reinsert(b.tasks, t.id, after, before)(identity)))))
+    Api.moveTask(t.id, MoveTaskReq(None, t.sprintId, Option.when(t.sprintId.isEmpty)(true), after, before)).failed.foreach { err =>
+      Toasts.error(err); load(s)
+    }
+  }
+}
+
 /** 選んだタスクを、画面の並び（スプリント → バックログ、区分の中は順に）で. */
 def picked(s: State): List[UUID] = {
   val sel = s.selected.v
@@ -253,7 +265,7 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
             @dragend="Dnd.end()" @click="open(r)">
             <div v-if="r.task.isDefined" class="brow">
               <span v-if="Store.canEdit" class="selcell" @click.stop="noop()"><input type="checkbox" class="sel" :checked="isSel(s, r.task.get).v" @click.stop="pick(s, zoneId(z), r.task.get, event)"></span>
-              <TaskRow :task="r.task.get" :editable="Store.canEdit.v" />
+              <TaskRow :task="r.task.get" :editable="Store.canEdit.v" :reorder="Some(top => toEdge(s, r.task.get, top))" />
             </div>
           </div>
           <div v-if="tasksOf(s, zoneId(z)).mapC(_.isEmpty)" class="muted small hint">{{ if (z.isDefined) "タスクをここへドラッグして計画します" else "バックログは空です" }}</div>

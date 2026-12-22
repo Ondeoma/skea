@@ -152,6 +152,18 @@ private def reinsert[A](rest: List[A], x: A, after: Option[UUID], before: Option
   rest.take(i) ++ List(x) ++ rest.drop(i)
 }
 
+/** カードのメニュー: 列の中（出ているカード）で一番上（top）・一番下へ動かす（並びは全員で共有する優先順位）. */
+def toEdge(s: State, c: CrossCardDto, top: Boolean): Unit = {
+  val others = column(s, CrossBoard.key(c.statusName)).v.map(_.task.id).filterNot(_ == c.task.id)
+  if (others.nonEmpty) {
+    val order = if (top) c.task.id :: others else others :+ c.task.id
+    val (after, before) = if (top) (None, others.headOption) else (others.lastOption, None)
+    Flip.animate(s.board.v.foreach(b => s.board := Some(b.copy(cards =
+      reinsert(b.cards.filterNot(_.task.id == c.task.id), c, after, before)(_.task.id)))))
+    Api.crossMove(CrossMoveReq(c.task.id, None, order)).failed.foreach { err => Toasts.error(err); load(s) }
+  }
+}
+
 def dragAttr(s: State, r: DndRow): String = if (card(s, r).exists(_.editable)) "true" else "false"
 
 /** カードのクリック: エージェントは詳細をモーダルで、"ユーザ"は窓口の画面で開く（ドラッグの直後は無視）. */
@@ -210,7 +222,8 @@ def colClass(key: String) = Dnd.zoneClass(key, "col")
               :draggable="dragAttr(s, r)" @dragstart="startDrag(s, r, c.key, event)" @dragend="Dnd.end()" @click="open(s, r)">
               <template v-for="c in card(s, r).toList" :key="c.task.id">
                 <div class="pline small"><span class="pkey">{{ c.projectKey }}</span><span class="muted">{{ c.statusName }}</span><span v-if="!c.agent" class="muted">· 問い合わせ</span></div>
-                <TaskCard :task="c.task" :meta="None" :editable="c.editable && c.agent" :onChanged="_ => load(s)" />
+                <TaskCard :task="c.task" :meta="None" :editable="c.editable && c.agent" :onChanged="_ => load(s)"
+                  :reorder="Option.when(c.editable && c.agent)(top => toEdge(s, c, top))" />
               </template>
             </div>
           </div>

@@ -3,7 +3,10 @@ import skea.web.*
 import skea.shared.*
 
 // カードの「⋯」ボタン（押すとメニューを開く. 本体は CardMenuHost）
-case class Props(task: TaskDto, editable: Boolean = true, onChanged: Unit => Unit = _ => ())
+case class Props(task: TaskDto,
+                 editable: Boolean = true,
+                 onChanged: Unit => Unit = _ => (),
+                 reorder: Option[Boolean => Unit] = None)
 
 def btnClass(props: Props) = CardMenus.isOpen(props.task.id).mapC(o => if (o) "cm-btn open" else "cm-btn")
 def stop(e: org.scalajs.dom.Event): Unit = e.stopPropagation()
@@ -11,7 +14,7 @@ def stop(e: org.scalajs.dom.Event): Unit = e.stopPropagation()
 
 <template>
   <button type="button" :class="btnClass(props)" draggable="false" title="メニュー（移動・ステータス・ラベルなど）"
-    @click="CardMenus.toggle(props.task, props.editable, props.onChanged, event)" @mousedown="stop(event)">⋯</button>
+    @click="CardMenus.toggle(props.task, props.editable, props.onChanged, props.reorder, event)" @mousedown="stop(event)">⋯</button>
 </template>
 
 <style scoped>

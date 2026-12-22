@@ -223,6 +223,16 @@ def drop(s: State, st: StatusDto, ln: Lane, e: dom.Event): Unit = {
   }
 }
 
+/** カードのメニュー: 列（ステータス）の中で一番上（top）・一番下へ動かす（並び順は列の全タスクの中で決める）. */
+def toEdge(s: State, t: TaskDto, top: Boolean): Unit = {
+  val others = s.board.v.toList.flatMap(_.tasks).filter(x => x.statusId == t.statusId && x.id != t.id)
+  val (after, before) = if (top) (None, others.headOption.map(_.id)) else (others.lastOption.map(_.id), None)
+  if (after.isDefined || before.isDefined) {
+    Flip.animate(s.board.v.foreach(b => s.board := Some(b.copy(tasks = Dnd.reinsert(b.tasks, t.id, after, before)(identity)))))
+    Api.moveTask(t.id, MoveTaskReq(None, None, None, after, before)).failed.foreach { err => Toasts.error(err); load(s) }
+  }
+}
+
 /** カードのクリック: 詳細をモーダルで出す（ドラッグの直後は無視）. */
 def open(s: State, r: DndRow): Unit = if (!Dnd.recentlyDropped) r.task.foreach(t => s.opened := Some(t.key))
 
@@ -306,7 +316,8 @@ def backlogLink: String = Store.meta.v.map(m => "/p/" + m.project.key + "/backlo
               <div v-for="r in rows(s, st, ln)" :key="r.key" :class="Dnd.cls(r)" :data-task="r.id" :style="Dnd.gapStyle(r)"
                 :draggable='if (r.task.isDefined) "true" else "false"' @dragstart="r.task.foreach(t => Dnd.start(t, zone(st, ln), column(s, st, ln).v, event))"
                 @dragend="Dnd.end()" @click="open(s, r)">
-                <TaskCard v-if="r.task.isDefined" :task="r.task.get" :meta="Store.meta.v" :editable="Store.canEdit.v" :onChanged="_ => load(s)" />
+                <TaskCard v-if="r.task.isDefined" :task="r.task.get" :meta="Store.meta.v" :editable="Store.canEdit.v" :onChanged="_ => load(s)"
+                  :reorder="Some(top => toEdge(s, r.task.get, top))" />
               </div>
             </div>
           </section>

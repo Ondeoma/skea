@@ -62,7 +62,9 @@ def setStatus(s: State, props: Props, st: StatusDto): Unit =
   if (st.id != props.task.statusId) patch(s, props, s"「${st.name}」にしました", "statusId" -> st.id.toString.asJson) else close(s, props)
 
 /** 移動の先（スプリントを自動で管理する窓口では出さない）: 完了していないスプリントとバックログ. */
-def canMove(s: State) = s.meta.mapC(_.exists(m => !m.project.fixedSprint))
+def canMove(s: State, props: Props) = s.meta.mapC(m => props.reorder.isDefined || m.exists(!_.project.fixedSprint))
+def sprintMove(s: State) = s.meta.mapC(_.exists(m => !m.project.fixedSprint))
+def reorder(s: State, props: Props, top: Boolean): Unit = { props.reorder.foreach(_(top)); close(s, props) }
 def sprints(s: State) = s.meta.mapC(_.toList.flatMap(_.sprints).filter(_.state != "closed"))
 def moveTo(s: State, props: Props, sp: Option[SprintDto]): Unit =
   if (sp.map(_.id) == props.task.sprintId) close(s, props)
@@ -116,7 +118,7 @@ def remove(s: State, props: Props): Unit = {
     <div class="cm-menu" :style="props.pos" @click="stop(event)" @mousedown="stop(event)">
       <template v-if='s.page.mapC(_ == "main")'>
         <template v-if="props.editable">
-          <button v-if="canMove(s)" class="item" @click='go(s, "move", event)'>作業項目を移動<span>›</span></button>
+          <button v-if="canMove(s, props)" class="item" @click='go(s, "move", event)'>作業項目を移動<span>›</span></button>
           <button class="item" @click='go(s, "status", event)'>ステータスを変更<span>›</span></button>
           <hr>
         </template>
@@ -136,8 +138,15 @@ def remove(s: State, props: Props): Unit = {
         <hr>
         <p v-if="s.meta.mapC(_.isEmpty)" class="muted small pad">読み込み中…</p>
         <template v-if='s.page.mapC(_ == "move")'>
+          <template v-if="props.reorder.isDefined">
+            <button class="item" @click="reorder(s, props, true)">一番上に移動</button>
+            <button class="item" @click="reorder(s, props, false)">一番下に移動</button>
+            <hr v-if="sprintMove(s)">
+          </template>
+          <template v-if="sprintMove(s)">
           <button v-for="sp in sprints(s)" :key="sp.id" class="item" @click="moveTo(s, props, Some(sp))">{{ here(props, Some(sp.id)) }}{{ sp.name }}<span class="muted small">{{ if (sp.state == "active") "進行中" else "" }}</span></button>
           <button class="item" @click="moveTo(s, props, None)">{{ here(props, None) }}バックログ</button>
+          </template>
         </template>
         <template v-if='s.page.mapC(_ == "status")'>
           <button v-for="st in statuses(s)" :key="st.id" class="item" @click="setStatus(s, props, st)">

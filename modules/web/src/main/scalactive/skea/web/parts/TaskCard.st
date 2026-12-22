@@ -8,7 +8,8 @@ case class Props(task: TaskDto,
                  compact: Boolean = false,
                  menu: Boolean = true,
                  editable: Boolean = true,
-                 onChanged: Unit => Unit = _ => ())
+                 onChanged: Unit => Unit = _ => (),
+                 reorder: Option[Boolean => Unit] = None)
 
 def labels(props: Props): List[LabelDto] = props.meta.toList.flatMap(_.labels).filter(l => props.task.labelIds.contains(l.id))
 def done(props: Props): Boolean = Fmt.statusCat(props.meta, props.task.statusId) == StatusCategory.Done
@@ -28,7 +29,7 @@ def keyClick(e: org.scalajs.dom.Event): Unit = {
 
 <template>
   <div :class='(if (props.compact) "tcard compact" else "tcard") + " prio-" + props.task.priority' :title='"優先度: " + Priority.label(props.task.priority)'>
-    <span v-if="props.menu" class="t-menu"><CardMenu :task="props.task" :editable="props.editable" :onChanged="props.onChanged" /></span>
+    <span v-if="props.menu" class="t-menu"><CardMenu :task="props.task" :editable="props.editable" :onChanged="props.onChanged" :reorder="props.reorder" /></span>
     <div class="t-title"><span class="ttype" :title="TaskType.label(props.task.taskType)">{{ TaskType.icon(props.task.taskType) }}</span>{{ props.task.title }}</div>
     <div v-if="labels(props).nonEmpty" class="t-labels">
       <span v-for="l in labels(props)" :key="l.id" class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span>
