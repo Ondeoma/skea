@@ -104,6 +104,8 @@ def loggedIn = Store.me.mapC(_.isDefined)
 /** エージェントとしての画面（プロジェクトの切り替え・検索）を出すか. */
 def agentUi = computed { Store.me.v.isDefined && !Store.helpOnly.v }
 def hasPortals = Store.helpProjects.mapC(_.nonEmpty)
+/** 全体ボード（すべてのプロジェクトのタスク）へのリンク. 開いているときは強調する. */
+def boardClass = Router.href.mapC(h => if (new dom.URL(h).pathname == "/board") "nav-link active" else "nav-link")
 /** 問い合わせする"ユーザ"だけの人の画面（ヘッダに問い合わせの検索を出す）. */
 def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
 </script>
@@ -116,6 +118,7 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
       <Combo :live="Some(Store.projectChoices)" :shows="Some(Router.href.mapC(currentKey))"
         placeholder="プロジェクト…" :small="true" :onChange="k => openProject(k)" />
     </div>
+    <span v-if="agentUi" :class="boardClass" title="全体ボード（すべてのプロジェクトのタスク）"><RouterLink to="/board"><span class="nav-icon">▦</span><span class="hide-sp">全体ボード</span></RouterLink></span>
     <div class="spacer"></div>
     <form v-if="agentUi" class="search hide-sp" @submit.prevent="search(s)">
       <input type="search" v-model="s.q" placeholder="タスクを検索（例: ログイン assignee:me）">
@@ -163,6 +166,13 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
 /* プロジェクトの切り替え（オートコンプリート） */
 .psel { width: 16rem; max-width: 45vw; flex: 0 1 auto; }
 .spacer { flex: 1; }
+.nav-link { flex: none; border-radius: 7px; }
+.nav-link a { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .55rem; color: var(--fg); white-space: nowrap;
+  font-size: .92rem; text-decoration: none; }
+.nav-link.active a { color: var(--accent); font-weight: 600; }
+.nav-link:hover { background: var(--hover); }
+.nav-link.active { background: var(--hover); }
+.nav-icon { font-size: 1.05rem; line-height: 1; }
 .search input { width: 300px; }
 .icon { display: inline-block; font-size: 1.1rem; padding: .2rem .4rem; border-radius: 7px; color: var(--fg); position: relative; line-height: 1.2; }
 .icon:hover { background: var(--hover); }
@@ -178,6 +188,7 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
   .psel { flex: 1 1 auto; width: auto; max-width: none; min-width: 0; margin-left: .2rem; }
   .spacer { display: none; }
   .icon { padding: .2rem .3rem; }
+  .nav-link a { padding: .2rem .35rem; }
   .me-btn { padding: .2rem .3rem; }
 }
 </style>
