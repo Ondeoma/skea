@@ -105,6 +105,19 @@ final case class AdminScmProjectDto(projectId: UUID, key: String, name: String, 
 final case class AdminScmDto(repos: List[AdminRepoDto], projects: List[AdminScmProjectDto]) derives Encoder.AsObject,
     Decoder
 
+/**
+ * 取得が止まっているリポジトリ連携（システム管理者の画面の帯）. projectKey が無ければ全プロジェクト共通の接続.
+ * auth は、待っても直らない認証・権限の失敗（トークンの期限切れなど）か. lastPolledAt は最後に取得できた日時.
+ */
+final case class ScmAlertDto(id: UUID,
+                             provider: String,
+                             name: String,
+                             allRepos: Boolean,
+                             projectKey: Option[String],
+                             reason: String,
+                             auth: Boolean,
+                             lastPolledAt: Option[Timestamp]) derives Encoder.AsObject, Decoder
+
 final case class ProjectScmReq(projectId: UUID, usage: ScmUsage) derives Encoder.AsObject, Decoder
 
 /** 共通の接続を、プロジェクトの連携に戻す先. */

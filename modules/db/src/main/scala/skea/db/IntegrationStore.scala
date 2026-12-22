@@ -478,12 +478,14 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
       .as(id)
   }
 
-  /** token が None のときはトークンを変えない。clearToken なら消す。 */
+  /** token が None のときはトークンを変えない。clearToken なら消す。トークンを変えたら、前の失敗は消して、すぐ次の回で読む。 */
   def updateRepo(id: UUID, r: RepoReq, token: Option[String], clearToken: Boolean): IO[Unit] = tx {
     val enc = token.map(seal("scm_repo", "token_enc", id, _))
     sql"""update scm_repo set provider = ${r.provider}, name = ${r.name}, web_url = ${r.webUrl}, api_url = ${r.apiUrl},
           branch = ${r.branch}, all_repos = ${r.allRepos.getOrElse(false)},
-          token_enc = case when $clearToken then null else coalesce($enc, token_enc) end where id = $id""".update.run.void
+          token_enc = case when $clearToken then null else coalesce($enc, token_enc) end where id = $id""".update.run *>
+      sql"""update scm_repo set last_error = null, last_error_at = null, last_error_auth = false, next_poll_at = null
+            where id = $id""".update.run.void.whenA(clearToken || token.isDefined)
   }
 
   /** 署名の秘密を作り直す. */
@@ -517,12 +519,13 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
 
   def markPolled(id: UUID, lastSha: Option[String]): IO[Unit] = tx(
     sql"""update scm_repo set last_polled_at = now(), last_sha = coalesce($lastSha, last_sha), last_error = null,
-          last_error_at = null, next_poll_at = null where id = $id""".update.run.void
+          last_error_at = null, last_error_auth = false, next_poll_at = null where id = $id""".update.run.void
   )
 
-  /** 定期の取り込みの失敗を残す. next があれば、その時まで読まない（回数の上限）. */
-  def markPollError(id: UUID, error: String, next: Option[Instant] = None): IO[Unit] = tx(
-    sql"""update scm_repo set last_error = ${error.take(500)}, last_error_at = now(), next_poll_at = $next
+  /** 定期の取り込みの失敗を残す. auth は認証・権限の失敗（待っても直らない）. next があれば、その時まで読まない（回数の上限）. */
+  def markPollError(id: UUID, error: String, auth: Boolean = false, next: Option[Instant] = None): IO[Unit] = tx(
+    sql"""update scm_repo set last_error = ${error.take(500)}, last_error_at = now(), last_error_auth = $auth,
+          next_poll_at = $next
           where id = $id""".update.run.void
   )
 }

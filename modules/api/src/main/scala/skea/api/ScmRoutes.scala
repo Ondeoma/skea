@@ -38,6 +38,7 @@ final class ScmRoutes(integ: IntegrationStore,
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "scm" => getProjectScm(req, pid)
     case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "scm" => putProjectScm(req, pid)
     case req @ GET -> Root / "api" / "admin" / "scm" => getAdminScm(req)
+    case req @ GET -> Root / "api" / "admin" / "scm" / "alerts" => getAdminAlerts(req)
     case req @ POST -> Root / "api" / "admin" / "scm" / "repos" => postAdminRepos(req)
     case req @ PUT -> Root / "api" / "admin" / "scm" / "projects" => putAdminProjects(req)
     case req @ POST -> Root / "api" / "admin" / "scm" / "repos" / UuidVar(id) / "share" => postShare(req, id)
@@ -262,6 +263,9 @@ final class ScmRoutes(integ: IntegrationStore,
           ))
         }
     )
+
+  /** 取得が止まっている連携（プロジェクトごとの連携も. 管理者の画面の帯）. */
+  private def getAdminAlerts(req: Request[IO]): IO[Response[IO]] = admin(req)(_ => store.alerts.flatMap(Ok(_)))
 
   private def postAdminRepos(req: Request[IO]): IO[Response[IO]] = admin(req)(s => create(req, s, None))
 

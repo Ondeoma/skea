@@ -224,6 +224,7 @@ object ApiCatalog {
       "/api/projects/{projectId}/scm",
       "共通のリポジトリ連携の使い方を変える（プロジェクト管理者） {mode: on|off|selected, repos: [owner/repo]}"
     ),
+    Endpoint("GET", "/api/admin/scm/alerts", "取得が止まっているリポジトリ連携（トークンの期限切れなど. 管理者）"),
     Endpoint("GET", "/api/admin/scm", "全プロジェクト共通のリポジトリ連携と、プロジェクトごとの使い方（管理者）"),
     Endpoint(
       "POST",

@@ -149,6 +149,7 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
       </div>
     </div>
   </header>
+  <ScmAlertBar />
   <main>
     <RouterComponent v-if="s.ready" :routes="routes" />
   </main>

@@ -267,4 +267,45 @@ class ScmSharedSpec extends ApiDbSuite {
       _ <- polls.map(assert(_))
     } yield ()
   }
+
+  withWorld("止まった連携の知らせ: 認証の失敗はすぐ、ほかは 1 時間続いたら出し、直れば消える. 管理者だけが読める") { w =>
+    import doobie.implicits.*
+    import doobie.postgres.implicits.*
+    import sbirds.db.*
+    for {
+      a <- w.project("A")
+      now <- IO.realTimeInstant
+      _ = repos.set(Map(s"${w.owner}/app" -> Repo(now)))
+      id <- w.connect(s"/api/projects/$a/repos")
+      alert = w.env.get(w.admin, "/api/admin/scm/alerts").map(
+        _._2.as[List[ScmAlertDto]].toOption.get.find(_.id == id)
+      )
+      fail = (st: Status) => {
+        failure.set(Some(st))
+        w.env.post(w.admin, s"/api/repos/$id/poll", Json.obj()).map(x => assert(!x._1.isSuccess, x.toString))
+      }
+      _ <- w.poll(id)
+      _ <- alert.map(assertEquals(_, None))
+      // トークンの期限切れ
+      _ <- fail(Status.Unauthorized)
+      _ <- alert.map(x => assertEquals(x.map(y => (y.auth, y.projectKey.isDefined)), Some((true, true))))
+      m <- w.env.user("一般 三郎")
+      _ <- w.env.get(m._2, "/api/admin/scm/alerts").map(x => assertEquals(x._1, Status.Forbidden))
+      // トークンを入れ直すと、次の取り込みを待たずに消える
+      _ <- w.env.put(w.admin, s"/api/repos/$id", w.req.copy(token = Some("new")).asJson).map(x =>
+        assertEquals(x._1, Status.NoContent)
+      )
+      _ <- alert.map(assertEquals(_, None))
+      // 相手の一時の失敗は、1 時間続くまで出さない
+      _ <- fail(Status.InternalServerError)
+      _ <- alert.map(assertEquals(_, None))
+      _ <- sql"update scm_repo set last_polled_at = now() - interval '61 minutes' where id = $id".update.run.transact(
+        w.env.xa
+      )
+      _ <- alert.map(x => assertEquals(x.map(_.auth), Some(false)))
+      _ = failure.set(None)
+      _ <- w.poll(id)
+      _ <- alert.map(assertEquals(_, None))
+    } yield ()
+  }
 }

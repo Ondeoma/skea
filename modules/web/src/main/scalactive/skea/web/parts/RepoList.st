@@ -41,6 +41,8 @@ def load(s: State, props: Props): Unit = {
       d.repos.map(_.repo)
     }
     else Api.get[List[RepoDto]](s"/api/projects/${Store.pid}/repos")
+  // 直した・取得し直した結果を、画面の上の帯にも反映する
+  Store.loadScmAlerts()
   repos.foreach { rs =>
     s.repos := rs
     // 取り込み中のものがあれば、終わるまで読み直す

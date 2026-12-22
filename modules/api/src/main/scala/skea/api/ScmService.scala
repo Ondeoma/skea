@@ -225,13 +225,20 @@ final class ScmService(integ: IntegrationStore,
           NetGuard.check(r.webUrl),
           r.apiUrl.filter(_.trim.nonEmpty).fold(IO.pure(Right(()): Either[String, Unit]))(NetGuard.check)
         ).tupled.flatMap {
-          case (Left(m), _) => IO.pure(Left(AppError(ErrorCode.InvalidInput, m)))
-          case (_, Left(m)) => IO.pure(Left(AppError(ErrorCode.InvalidInput, m)))
+          case (Left(m), _) => rejected(r, AppError(ErrorCode.InvalidInput, m))
+          case (_, Left(m)) => rejected(r, AppError(ErrorCode.InvalidInput, m))
           case _ => pollWith(r, p, token)
         }
-      case (None, _) => IO.pure(Left(AppError(ErrorCode.ScmProviderUnknown)))
+      case (None, _) => rejected(r, AppError(ErrorCode.ScmProviderUnknown))
+      // 保存してあるのに開けない（APP_SECRET を変えたなど）. 待っても直らない
+      case (_, None) if r.hasToken =>
+        integ.markPollError(r.id, "保存してあるトークンを読めません（入れ直してください）", auth = true)
+          .as(Left(AppError(ErrorCode.ScmTokenMissing)))
       case (_, None) => IO.pure(Left(AppError(ErrorCode.ScmTokenMissing)))
     }
+
+  /** 相手に送る前に断ったもの（内部のアドレスなど）も、最後の失敗に残す. */
+  private def rejected(r: RepoRow, e: AppError): Res[Int] = integ.markPollError(r.id, e.message).as(Left(e))
 
   private def pollWith(r: RepoRow, p: ScmProvider, token: String): Res[Int] =
     sbirds.observe.Telemetry.span("scm.poll", "scm.provider" -> r.provider)(
@@ -260,6 +267,7 @@ final class ScmService(integ: IntegrationStore,
       _ <- integ.markPollError(
         r.id,
         ScmService.explain(e),
+        ScmService.unauthorized(r, e),
         Option.when(limited)(now.plusSeconds(ScmService.RateLimitWait.toSeconds))
       )
       _ <- Log.report(code, s"${r.id}: ${e.getMessage}", e)
@@ -269,8 +277,11 @@ final class ScmService(integ: IntegrationStore,
   private def pullsFailed(r: RepoRow, failed: List[(String, Throwable)]): IO[Unit] =
     failed.headOption.traverse_ { (_, e) =>
       val which = failed.take(5).map((n, x) => s"$n: ${ScmService.explain(x)}").mkString(" / ")
+      // 一括監視では、一部のリポジトリだけ権限が無いこともあるので、続けて断られたときだけトークンの問題とみなす
+      val denied = failed.count((_, x) => ScmService.unauthorized(r, x))
+      val auth = denied >= (if r.allRepos then ScmService.DeniedPulls else 1)
       Integrations.called("scm.poll.pulls", "error") *>
-        integ.markPollError(r.id, s"プルリクエストを読めないリポジトリが ${failed.size} 件あります（$which）") *>
+        integ.markPollError(r.id, s"プルリクエストを読めないリポジトリが ${failed.size} 件あります（$which）", auth) *>
         Log.report(ErrorCode.ScmPullsPollFailed, s"${r.id}: ${failed.size} リポジトリ（$which）", e)
     }
 
@@ -354,7 +365,7 @@ final class ScmService(integ: IntegrationStore,
       counted.flatMap {
         case Left(e) => IO.pure(st.copy(stop = Some(e)))
         // トークンにプルリクエストを読む権限が無いときは、残りを試さない（回数を使い切らないように）
-        case Right(n) if st.failed.count((_, e) => ScmService.status(e).contains(403)) >= 3 =>
+        case Right(n) if st.failed.count((_, e) => ScmService.status(e).contains(403)) >= ScmService.DeniedPulls =>
           IO.pure(st.copy(linked = st.linked + n))
         case Right(n) =>
           pulls.flatMap {
@@ -469,6 +480,9 @@ object ScmService {
   val ReposPerPoll = 100
   val StalestPerPoll = 10
 
+  /** 一括監視で、プルリクエストを続けて断られたら（403）、残りを試さず、トークンの権限の問題とみなす数。 */
+  val DeniedPulls = 3
+
   /** 相手の API の回数の上限に当たったとき、次に読むまでの時間。 */
   val RateLimitWait: FiniteDuration = 15.minutes
 
@@ -476,6 +490,13 @@ object ScmService {
   private def status(e: Throwable): Option[Int] = e match {
     case UnexpectedStatus(s, _, _) => Some(s.code)
     case _ => None
+  }
+
+  /** 待っても直らない、認証・権限の失敗か. GitHub の 403 は回数の上限でも返るので、除く（続けば、時間で知らせる）. */
+  private def unauthorized(r: RepoRow, e: Throwable): Boolean = status(e) match {
+    case Some(401) => true
+    case Some(403) => !ScmProvider.parse(r.provider).contains(ScmProvider.GitHub)
+    case _ => false
   }
 
   /** 画面に出す失敗のわけ. */

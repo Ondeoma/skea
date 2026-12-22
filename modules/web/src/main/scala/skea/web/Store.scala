@@ -78,7 +78,17 @@ object Store {
   /** システム管理者か. */
   def isAdmin = me.mapC(_.exists(_.isAdmin))
 
+  /** 取得が止まっているリポジトリ連携（システム管理者だけが読む. 画面の上の帯に出す）. */
+  val scmAlerts: RV[List[ScmAlertDto]] = RV(Nil)
+  private var scmAlertsAt = 0.0
+
   // ---------------------------------------------------------------- 読み込み
+
+  /** 止まっている連携を読み直す（失敗しても、帯は前のまま）. */
+  def loadScmAlerts(): Unit = if (me.v.exists(_.isAdmin)) {
+    scmAlertsAt = js.Date.now()
+    Api.get[List[ScmAlertDto]]("/api/admin/scm/alerts").foreach(as => if (as != scmAlerts.v) scmAlerts := as)
+  }
 
   def loadProjects(): Future[List[ProjectDto]] = Api.projects().map { ps => projects := ps; ps }
 
@@ -172,6 +182,8 @@ object Store {
         }
       }
     }
+    // 取り込みは 5 分ごとなので、それより細かくは確かめない
+    if (js.Date.now() - scmAlertsAt > 300000) loadScmAlerts()
     Api.unread().foreach { u =>
       if (u != unread.v) { unread := u; helpTick := helpTick.v + 1 }; sbirds.web.Badge.set(u.unread)
     }

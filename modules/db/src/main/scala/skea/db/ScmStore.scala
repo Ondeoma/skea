@@ -34,6 +34,18 @@ final class ScmStore(xa: Transactor[IO]) extends TxStore(xa) {
           on conflict (project_id) do update set mode = excluded.mode, repos = excluded.repos""".update.run.void
   )
 
+  /**
+   * 取得が止まっている連携（アーカイブしたプロジェクトのものは除く）. 認証・権限の失敗はすぐに、ほかの失敗（つながらない・回数の上限など、
+   * 待てば直ることがあるもの）は、最後に取得できてから 1 時間たったら入れる.
+   */
+  def alerts: IO[List[ScmAlertDto]] = tx(
+    sql"""select r.id, r.provider, r.name, r.all_repos, p.key, r.last_error, r.last_error_auth, r.last_polled_at
+          from scm_repo r left join project p on p.id = r.project_id
+          where r.token_enc is not null and r.last_error is not null and not coalesce(p.archived, false)
+            and (r.last_error_auth or r.last_polled_at is null or r.last_polled_at < now() - interval '1 hour')
+          order by p.key nulls first, r.provider, r.name""".query[ScmAlertDto].to[List]
+  )
+
   /** 共通の接続ごとの、結び付いているタスクの数とプロジェクトの数. */
   def linkCounts: IO[Map[UUID, (Int, Int)]] = tx(
     sql"""select x.repo_id, count(distinct t.id)::int, count(distinct t.project_id)::int from (
