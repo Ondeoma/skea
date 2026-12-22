@@ -200,14 +200,14 @@ def colClass(key: String) = Dnd.zoneClass(key, "col")
       <button :class='if (s.colsOpen.v) "small colbtn active" else "small colbtn"' @click="s.colsOpen := !s.colsOpen.v">⚙ 列の設定<span class="muted">{{ hiddenNote(s) }}</span></button>
     </div>
     <div v-if="s.colsOpen" class="card colset">
-      <div class="row"><b>列の並びと表示</b><span class="muted small grow">この端末に覚えます。同じ名前のステータスは 1 つの列にまとめます。</span>
+      <div class="row chead"><b class="small">列の並びと表示</b><span class="muted small">‹ › で並べ替え、チェックで表示（この端末に覚えます）</span>
         <button class="ghost small" @click="resetColumns(s)">既定に戻す</button></div>
       <ol>
-        <li v-for="ci in orderedColumns(s).mapC(_.zipWithIndex)" :key="ci._1.key" class="row">
-          <label class="check grow"><input type="checkbox" :checked="isShown(s, ci._1.key)" @change="toggleColumn(s, ci._1.key, Dom.checked(event))">
+        <li v-for="ci in orderedColumns(s).mapC(_.zipWithIndex)" :key="ci._1.key" :class='if (s.hidden.v.contains(ci._1.key)) "cpill off" else "cpill"'>
+          <button class="mv" @click="moveColumn(s, ci._2, -1)" title="左へ">‹</button>
+          <label class="check"><input type="checkbox" :checked="isShown(s, ci._1.key)" @change="toggleColumn(s, ci._1.key, Dom.checked(event))">
             <span class="swatch" :style='"background:" + ci._1.color'></span>{{ ci._1.name }}</label>
-          <button class="ghost small" @click="moveColumn(s, ci._2, -1)" title="左へ">↑</button>
-          <button class="ghost small" @click="moveColumn(s, ci._2, 1)" title="右へ">↓</button>
+          <button class="mv" @click="moveColumn(s, ci._2, 1)" title="右へ">›</button>
         </li>
       </ol>
     </div>
@@ -257,9 +257,15 @@ def colClass(key: String) = Dnd.zoneClass(key, "col")
 .pchip .x { all: unset; cursor: pointer; padding: 0 .15rem; opacity: .7; }
 .pchip .x:hover { opacity: 1; }
 .colbtn { white-space: nowrap; }
-.colset { margin-bottom: .8rem; padding: .7rem .9rem; }
-.colset ol { list-style: decimal; padding-left: 1.6rem; margin: .4rem 0 0; columns: 2 16rem; }
-.colset li { break-inside: avoid; padding: .1rem 0; }
+.colset { width: fit-content; max-width: 100%; margin: 0 0 .8rem auto; padding: .5rem .7rem; }
+.chead { gap: .6rem; align-items: baseline; flex-wrap: wrap; }
+.colset ol { list-style: none; padding: 0; margin: .4rem 0 0; display: flex; flex-wrap: wrap; gap: .3rem; }
+.cpill { display: inline-flex; align-items: center; gap: .1rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .2rem;
+  font-size: .85rem; background: var(--bg); }
+.cpill.off { opacity: .55; }
+.cpill .check { padding: 0 .2rem; }
+.mv { all: unset; cursor: pointer; padding: 0 .3rem; border-radius: 999px; color: var(--muted); line-height: 1.4; }
+.mv:hover { background: var(--hover); color: var(--fg); }
 .check { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
 .swatch { width: .7rem; height: .7rem; border-radius: 3px; display: inline-block; }
 @media (max-width: 720px) { .cols { grid-auto-columns: 82vw; } .fq { width: 100%; } .projs .combo { min-width: 0; flex: 1 1 12rem; } }
