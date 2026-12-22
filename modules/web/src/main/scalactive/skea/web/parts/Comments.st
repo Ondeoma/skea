@@ -23,7 +23,8 @@ case class State(list: RV[List[CommentDto]] = RV(Nil),
                  draftNote: RV[String] = RV(""),
                  pending: RV[Option[(Int, Json)]] = RV(None),
                  internal: RV[Boolean] = RV(false),
-                 newestFirst: RV[Boolean] = RV(Prefs.get("comments.order", "asc") == "desc"))
+                 newestFirst: RV[Boolean] = RV(Prefs.get("comments.order", "asc") == "desc"),
+                 showAll: RV[Boolean] = RV(false))
 
 def initState() = State(act = useAction())
 
@@ -35,6 +36,14 @@ def flipOrder(s: State): Unit = {
 def orderLabel(s: State) = s.newestFirst.mapC(d => if (d) "↓ 新しい順" else "↑ 古い順")
 def listClass(s: State) = s.newestFirst.mapC(d => if (d) "comments newest" else "comments")
 
+// ---------------------------------------------------------------- 古いコメントを畳む（数はプロジェクトの設定. 0 なら畳まない）
+
+def foldAt: Int = Store.meta.v.map(_.project.commentFold).getOrElse(5)
+/** 畳んでいる古いコメントの数. */
+def hiddenCount(s: State) = computed { if (s.showAll.v || foldAt <= 0) 0 else (s.list.v.size - foldAt).max(0) }
+def shown(s: State) = computed { s.list.v.drop(hiddenCount(s).v) }
+def hiddenLabel(s: State) = hiddenCount(s).mapC(n => s"⋯ 古いコメントを表示（$n 件）")
+
 def load(s: State, props: Props, scroll: Boolean = false): Unit =
   Api.comments(props.taskId).foreach { cs =>
     s.list := cs
@@ -44,9 +53,15 @@ def load(s: State, props: Props, scroll: Boolean = false): Unit =
 def scrollToHash(s: State): Unit = {
   val h = dom.window.location.hash
   if (h.startsWith("#comment-")) {
-    s.highlight := h.drop(1)
-    Option(dom.document.getElementById(h.drop(1))).foreach(_.scrollIntoView(true))
-    dom.window.scrollBy(0, -120)
+    // リンクで開いたコメントが畳んだ中にあれば、全部を出してから動く
+    if (s.list.v.take(hiddenCount(s).v).exists(c => h == s"#comment-${c.id}")) {
+      s.showAll := true
+      dom.window.setTimeout(() => scrollToHash(s), 50)
+    } else {
+      s.highlight := h.drop(1)
+      Option(dom.document.getElementById(h.drop(1))).foreach(_.scrollIntoView(true))
+      dom.window.scrollBy(0, -120)
+    }
   }
 }
 
@@ -118,7 +133,8 @@ def newClass(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "new in
     <button v-if="s.list.mapC(_.size > 1)" class="ghost small" title="コメントの並びを切り替える" @click="flipOrder(s)">{{ orderLabel(s) }}</button>
   </div>
   <div :class="listClass(s)">
-    <CommentItem v-for="c in s.list" :key="c.id" :c="c" :taskId="props.taskId" :taskKey="props.taskKey" :projectId="props.projectId"
+    <button v-if="hiddenCount(s).mapC(_ > 0)" class="ghost small more" @click="s.showAll := true">{{ hiddenLabel(s) }}</button>
+    <CommentItem v-for="c in shown(s)" :key="c.id" :c="c" :taskId="props.taskId" :taskKey="props.taskKey" :projectId="props.projectId"
       :canEdit="props.canEdit" :isAdmin="props.isAdmin" :highlight="s.highlight.v" :editing="isEditing(s, c)" :onEdit="e => s.editing := e"
       :onChanged="n => replace(s, n)" :onRemoved="id => drop(s, id)" />
     <p v-if="s.list.mapC(_.isEmpty)" class="muted small">コメントはまだありません</p>
@@ -143,6 +159,9 @@ def newClass(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "new in
 .comments.newest { flex-direction: column-reverse; }
 .comments.newest .new { margin-top: 0; margin-bottom: 1rem; }
 .order { margin-bottom: .3rem; }
+.more { width: 100%; justify-content: center; border: 1px dashed var(--line); border-radius: 8px; padding: .35rem; margin: .2rem 0 .6rem; color: var(--muted); }
+.more:hover { color: var(--text); border-color: var(--muted); }
+.comments.newest .more { margin: .6rem 0 .2rem; }
 .new { margin-top: 1rem; }
 .new.internal { background: var(--internal-bg); border-radius: 8px; padding: .4rem; }
 .internal-toggle { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }

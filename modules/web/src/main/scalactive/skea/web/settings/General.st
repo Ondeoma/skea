@@ -6,17 +6,18 @@ import skea.shared.*
 
 import java.util.UUID
 
-// 一般: 名前・説明・リーダー
-case class State(name: RV[String] = RV(""), desc: RV[String] = RV(""), lead: RV[String] = RV(""))
+// 一般: 名前・説明・リーダー・コメントを畳む数
+case class State(name: RV[String] = RV(""), desc: RV[String] = RV(""), lead: RV[String] = RV(""), fold: RV[String] = RV("5"))
 
 def initState() = Store.meta.v.fold(State())(m =>
-  State(RV(m.project.name), RV(m.project.description), RV(m.project.lead.map(_.id.toString).getOrElse(""))))
+  State(RV(m.project.name), RV(m.project.description), RV(m.project.lead.map(_.id.toString).getOrElse("")), RV(m.project.commentFold.toString)))
 
 def pid = Store.meta.v.map(_.project.id)
 
 def save(s: State): Unit = pid.foreach { p =>
   Toasts.report(Api.patchUnit(s"/api/projects/$p",
-    UpdateProjectReq(Some(s.name.v), Some(s.desc.v), Option(s.lead.v).filter(_.nonEmpty).map(UUID.fromString), None).asJson)) { _ =>
+    UpdateProjectReq(Some(s.name.v), Some(s.desc.v), Option(s.lead.v).filter(_.nonEmpty).map(UUID.fromString), None,
+      s.fold.v.trim.toIntOption.map(_.max(0))).asJson)) { _ =>
     Toasts.show("保存しました")
     Store.loadProjects()
     Store.reloadMeta()
@@ -36,7 +37,14 @@ def key = Store.meta.mapC(_.map(_.project.key).getOrElse(""))
     <label class="field"><span>説明</span><textarea v-model="s.desc"></textarea></label>
     <div class="field"><span>リーダー</span><Combo :bind="Some(s.lead)" :live="Some(members.mapC(Opts.users))" clearLabel="なし" /></div>
     <p class="muted small">ヘルプデスクの窓口からの問い合わせは、リーダーが担当者になります（問い合わせる人は担当者を選べません）。</p>
+    <label class="field fold"><span>コメントの省略</span>
+      <span class="row"><input type="number" min="0" max="1000" step="1" v-model="s.fold"> 件を超えたら、古いコメントを畳む</span></label>
+    <p class="muted small">タスクを開いたときは、最新のこの件数のコメントだけを出します（「古いコメントを表示」で全部を出せます）。0 なら畳みません。</p>
     <div class="savebar"><button type="submit" class="primary">保存</button></div>
     </form>
   </section>
 </template>
+
+<style scoped>
+.fold input { width: 6em; }
+</style>
