@@ -2,8 +2,13 @@
 import skea.web.*
 import skea.shared.*
 
-// カンバン・バックログのタスクのカード
-case class Props(task: TaskDto, meta: Option[ProjectMetaDto], compact: Boolean = false)
+// カンバン・全体ボードのタスクのカード. menu なら右上に「⋯」のメニュー（CardMenu）を出す（editable でなければコピーだけ）
+case class Props(task: TaskDto,
+                 meta: Option[ProjectMetaDto],
+                 compact: Boolean = false,
+                 menu: Boolean = true,
+                 editable: Boolean = true,
+                 onChanged: Unit => Unit = _ => ())
 
 def labels(props: Props): List[LabelDto] = props.meta.toList.flatMap(_.labels).filter(l => props.task.labelIds.contains(l.id))
 def done(props: Props): Boolean = Fmt.statusCat(props.meta, props.task.statusId) == StatusCategory.Done
@@ -23,6 +28,7 @@ def keyClick(e: org.scalajs.dom.Event): Unit = {
 
 <template>
   <div :class='(if (props.compact) "tcard compact" else "tcard") + " prio-" + props.task.priority' :title='"優先度: " + Priority.label(props.task.priority)'>
+    <span v-if="props.menu" class="t-menu"><CardMenu :task="props.task" :editable="props.editable" :onChanged="props.onChanged" /></span>
     <div class="t-title"><span class="ttype" :title="TaskType.label(props.task.taskType)">{{ TaskType.icon(props.task.taskType) }}</span>{{ props.task.title }}</div>
     <div v-if="labels(props).nonEmpty" class="t-labels">
       <span v-for="l in labels(props)" :key="l.id" class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span>
@@ -43,6 +49,12 @@ def keyClick(e: org.scalajs.dom.Event): Unit = {
 <style scoped>
 .tcard { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .55rem .65rem; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .tcard:hover { border-color: var(--accent); }
+/* 右上のメニュー（触れる端末では常に、マウスでは重ねたときに出す） */
+.tcard { position: relative; }
+.t-menu { position: absolute; top: .3rem; right: .3rem; opacity: 0; transition: opacity .1s; }
+.tcard:hover .t-menu, .t-menu:focus-within, .t-menu:has(.open) { opacity: 1; }
+@media (hover: none) { .t-menu { opacity: 1; } }
+.tcard .t-title { padding-right: 1.3rem; }
 a.key { text-decoration: none; }
 a.key:hover { text-decoration: underline; color: var(--accent); }
 /* 優先度を左端の色で表す（中は色なし） */

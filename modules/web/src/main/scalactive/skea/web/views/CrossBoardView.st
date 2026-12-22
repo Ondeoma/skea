@@ -210,7 +210,7 @@ def colClass(key: String) = Dnd.zoneClass(key, "col")
               :draggable="dragAttr(s, r)" @dragstart="startDrag(s, r, c.key, event)" @dragend="Dnd.end()" @click="open(s, r)">
               <template v-for="c in card(s, r).toList" :key="c.task.id">
                 <div class="pline small"><span class="pkey">{{ c.projectKey }}</span><span class="muted">{{ c.statusName }}</span><span v-if="!c.agent" class="muted">· 問い合わせ</span></div>
-                <TaskCard :task="c.task" :meta="None" />
+                <TaskCard :task="c.task" :meta="None" :editable="c.editable && c.agent" :onChanged="_ => load(s)" />
               </template>
             </div>
           </div>

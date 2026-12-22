@@ -2,8 +2,8 @@
 import skea.web.*
 import skea.shared.*
 
-// バックログのタスクの行（ID・問い合わせの印・タイトル・ラベル・ステータス・担当者）
-case class Props(task: TaskDto)
+// バックログのタスクの行（ID・問い合わせの印・タイトル・ラベル・ステータス・担当者・「⋯」のメニュー）
+case class Props(task: TaskDto, editable: Boolean = true)
 
 def labels(props: Props): List[LabelDto] = Store.meta.v.toList.flatMap(_.labels).filter(l => props.task.labelIds.contains(l.id))
 def badge(props: Props): String = "badge cat-" + Fmt.statusCat(Store.meta.v, props.task.statusId)
@@ -20,6 +20,7 @@ def status(props: Props): String = Fmt.statusName(Store.meta.v, props.task.statu
     <span class="ic" :title='"優先度: " + Priority.label(props.task.priority)'>{{ Priority.icon(props.task.priority) }}</span>
     <span :class="badge(props)">{{ status(props) }}</span>
     <Avatar :user="props.task.assignee.map(person)" :size="22" />
+    <CardMenu :task="props.task" :editable="props.editable" />
   </div>
 </template>
 

@@ -306,7 +306,7 @@ def backlogLink: String = Store.meta.v.map(m => "/p/" + m.project.key + "/backlo
               <div v-for="r in rows(s, st, ln)" :key="r.key" :class="Dnd.cls(r)" :data-task="r.id" :style="Dnd.gapStyle(r)"
                 :draggable='if (r.task.isDefined) "true" else "false"' @dragstart="r.task.foreach(t => Dnd.start(t, zone(st, ln), column(s, st, ln).v, event))"
                 @dragend="Dnd.end()" @click="open(s, r)">
-                <TaskCard v-if="r.task.isDefined" :task="r.task.get" :meta="Store.meta.v" />
+                <TaskCard v-if="r.task.isDefined" :task="r.task.get" :meta="Store.meta.v" :editable="Store.canEdit.v" :onChanged="_ => load(s)" />
               </div>
             </div>
           </section>

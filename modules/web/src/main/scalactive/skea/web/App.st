@@ -154,6 +154,7 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
   </main>
   <CreateTaskDialog />
   <DialogHost />
+  <CardMenuHost />
   <ToastHost />
 </template>
 

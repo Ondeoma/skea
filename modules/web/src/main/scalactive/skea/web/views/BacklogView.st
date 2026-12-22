@@ -253,7 +253,7 @@ def editTitle(s: State) = s.editing.mapC(e => if (e.flatten.isDefined) "スプ�
             @dragend="Dnd.end()" @click="open(r)">
             <div v-if="r.task.isDefined" class="brow">
               <span v-if="Store.canEdit" class="selcell" @click.stop="noop()"><input type="checkbox" class="sel" :checked="isSel(s, r.task.get).v" @click.stop="pick(s, zoneId(z), r.task.get, event)"></span>
-              <TaskRow :task="r.task.get" />
+              <TaskRow :task="r.task.get" :editable="Store.canEdit.v" />
             </div>
           </div>
           <div v-if="tasksOf(s, zoneId(z)).mapC(_.isEmpty)" class="muted small hint">{{ if (z.isDefined) "タスクをここへドラッグして計画します" else "バックログは空です" }}</div>
