@@ -61,7 +61,7 @@ def empty(s: State) = s.shares.mapC(x => x.groups.isEmpty && x.users.isEmpty)
 </script>
 
 <template>
-  <div class="field share"><span>共有（問い合わせ側）</span>
+  <div class="field share"><h4 class="grp-title">共有（問い合わせ側）</h4>
     <div v-for="g in s.shares.mapC(_.groups)" :key="g.id" class="row small">
       <span class="grow ell">👥 {{ groupName(s, g) }}</span>
       <button v-if="props.canEdit" class="ghost small" @click="removeGroup(s, props, g.id)" title="共有をやめる">×</button>

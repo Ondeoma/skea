@@ -410,82 +410,101 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
       <aside class="side">
         <!-- ヘルプデスク: 問い合わせする"ユーザ"への共有（詳細を読み直しても作り直さない） -->
         <template v-for="i in s.ident.mapC(_.toList)">
-          <SharePanel v-if="Store.helpdesk" :taskId="i.id" :projectId="i.projectId" :canEdit="i.canEdit" :onChanged="_ => load(s, props)" />
-          <p v-if="Store.helpdesk" class="small"><RouterLink :to='"/help/t/" + i.key'>窓口での見え方を確認 →</RouterLink></p>
+          <div v-if="Store.helpdesk" class="grp">
+            <SharePanel :taskId="i.id" :projectId="i.projectId" :canEdit="i.canEdit" :onChanged="_ => load(s, props)" />
+            <RouterLink :to='"/help/t/" + i.key' class="small">窓口での見え方を確認 →</RouterLink>
+          </div>
         </template>
         <template v-for="d in s.detail.mapC(_.toList)">
-          <div class="field"><span>ステータス</span>
-            <Combo :options="Opts.statuses(statuses.v)" :value="d.task.statusId.toString" :disabled="!canEdit(s).v"
-              :onChange='v => patch(s, props, "statusId" -> Json.fromString(v))' />
-          </div>
-          <DevPanel :branches="d.branches" :commits="d.commits" :pulls="d.pulls" />
-          <div class="two">
-            <div class="field"><span>種類</span>
-              <Combo :options="Opts.types" :value="d.task.taskType" :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "taskType" -> Json.fromString(v))' />
+          <div class="grp">
+            <h4 class="grp-title">ステータス</h4>
+            <div :class='"field status cat-" + catOf(d.task.statusId)'>
+              <Combo :options="Opts.statuses(statuses.v)" :value="d.task.statusId.toString" :disabled="!canEdit(s).v"
+                :onChange='v => patch(s, props, "statusId" -> Json.fromString(v))' />
             </div>
-            <div class="field"><span>優先度</span>
-              <Combo :options="Opts.priorities" :value="d.task.priority" :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "priority" -> Json.fromString(v))' />
+            <DevPanel :branches="d.branches" :commits="d.commits" :pulls="d.pulls" />
+          </div>
+          <div class="grp">
+            <h4 class="grp-title">詳細</h4>
+            <div class="two">
+              <div class="field"><span>種類</span>
+                <Combo :options="Opts.types" :value="d.task.taskType" :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "taskType" -> Json.fromString(v))' />
+              </div>
+              <div class="field"><span>優先度</span>
+                <Combo :options="Opts.priorities" :value="d.task.priority" :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "priority" -> Json.fromString(v))' />
+              </div>
+            </div>
+            <div class="field"><span>担当者</span>
+              <Combo :options="Opts.users(withCurrent(s.audience.v, d.task.assignee))" :value='d.task.assignee.map(_.id.toString).getOrElse("")' clearLabel="未割り当て"
+                :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "assigneeId" -> opt(v))' />
+            </div>
+            <div class="field"><span>報告者</span>
+              <Combo :options="Opts.users(withCurrent(s.audience.v ++ s.requesters.v, d.task.reporter))" :value='d.task.reporter.map(_.id.toString).getOrElse("")' clearLabel="なし"
+                :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "reporterId" -> opt(v))' />
             </div>
           </div>
-          <div class="field"><span>担当者</span>
-            <Combo :options="Opts.users(withCurrent(s.audience.v, d.task.assignee))" :value='d.task.assignee.map(_.id.toString).getOrElse("")' clearLabel="未割り当て"
-              :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "assigneeId" -> opt(v))' />
-          </div>
-          <div class="field"><span>報告者</span>
-            <Combo :options="Opts.users(withCurrent(s.audience.v ++ s.requesters.v, d.task.reporter))" :value='d.task.reporter.map(_.id.toString).getOrElse("")' clearLabel="なし"
-              :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "reporterId" -> opt(v))' />
-          </div>
-          <div v-if="Store.fixedSprint.mapC(!_)" class="field"><span>スプリント</span>
-            <Combo :options="sprintOpts.v" :value='d.task.sprintId.map(_.toString).getOrElse("")' clearLabel="バックログ"
-              :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "sprintId" -> opt(v))' />
-          </div>
-          <div class="dates">
-            <label class="field"><span>開始日</span>
-              <input type="date" :value='d.task.startDate.getOrElse("")' :disabled="canEdit(s).mapC(!_)" @change='patch(s, props, "startDate" -> opt(Dom.value(event)))'>
-            </label>
-            <label class="field"><span>期日</span>
-              <input type="date" :class='overdue(s).mapC(o => if (o) "overdue" else "")' :value='d.task.dueDate.getOrElse("")' :disabled="canEdit(s).mapC(!_)"
-                @change='patch(s, props, "dueDate" -> opt(Dom.value(event)))'>
-            </label>
-          </div>
-          <div class="field"><span>作業時間</span>
-            <div class="small">{{ spent(s) }}</div>
-          </div>
-          <div class="field"><span>ラベル</span>
-            <div class="chips">
-              <label v-for="l in labels" :key="l.id" class="lab">
-                <input type="checkbox" :checked="d.task.labelIds.contains(l.id)" :disabled="canEdit(s).mapC(!_)" @change="toggleLabel(s, props, l, Dom.checked(event))">
-                <span class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span>
+          <div class="grp">
+            <h4 class="grp-title">予定・実績</h4>
+            <div v-if="Store.fixedSprint.mapC(!_)" class="field"><span>スプリント</span>
+              <Combo :options="sprintOpts.v" :value='d.task.sprintId.map(_.toString).getOrElse("")' clearLabel="バックログ"
+                :disabled="!canEdit(s).v" :onChange='v => patch(s, props, "sprintId" -> opt(v))' />
+            </div>
+            <div class="dates">
+              <label class="field"><span>開始日</span>
+                <input type="date" :value='d.task.startDate.getOrElse("")' :disabled="canEdit(s).mapC(!_)" @change='patch(s, props, "startDate" -> opt(Dom.value(event)))'>
+              </label>
+              <label class="field"><span>期日</span>
+                <input type="date" :class='overdue(s).mapC(o => if (o) "overdue" else "")' :value='d.task.dueDate.getOrElse("")' :disabled="canEdit(s).mapC(!_)"
+                  @change='patch(s, props, "dueDate" -> opt(Dom.value(event)))'>
               </label>
             </div>
-            <form v-if="canEdit(s)" class="row" @submit.prevent="addLabel(s, props)"><input type="text" v-model="s.newLabel" placeholder="新しいラベル" class="grow small"></form>
-          </div>
-          <div class="field"><span>先行タスク（ガント）</span>
-            <div v-for="p in d.predecessors" :key="p.id" class="row small">
-              <RouterLink :to='"/tasks/" + p.key' class="key">{{ p.key }}</RouterLink><span class="grow ell">{{ p.title }}</span>
-              <button v-if="canEdit(s)" class="ghost small" @click="removeDep(s, props, p)">×</button>
+            <div class="field"><span>作業時間</span>
+              <div class="small">{{ spent(s) }}</div>
             </div>
-            <form v-if="canEdit(s)" class="row" @submit.prevent="addDep(s, props)"><input type="text" v-model="s.depKey" placeholder="タスクID" class="grow small"></form>
-            <div v-for="p in d.successors" :key="p.id" class="small muted">後続: <RouterLink :to='"/tasks/" + p.key'>{{ p.key }}</RouterLink> {{ p.title }}</div>
           </div>
-          <div class="field"><span>ウォッチャー（{{ d.watchers.size }}）</span>
-            <div v-for="w in d.watchers" :key="w.id" class="row small watcher">
-              <Avatar :user="Some(person(w))" :size="20" /><span class="grow ell">{{ w.name }}</span>
-              <button v-if="canEdit(s)" class="ghost small" @click="removeWatcher(s, props, w)" title="ウォッチャーから外す">×</button>
+          <div class="grp">
+            <h4 class="grp-title">ラベル・関連</h4>
+            <div class="field"><span>ラベル</span>
+              <div class="chips">
+                <label v-for="l in labels" :key="l.id" class="lab">
+                  <input type="checkbox" :checked="d.task.labelIds.contains(l.id)" :disabled="canEdit(s).mapC(!_)" @change="toggleLabel(s, props, l, Dom.checked(event))">
+                  <span class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span>
+                </label>
+              </div>
+              <form v-if="canEdit(s)" class="row" @submit.prevent="addLabel(s, props)"><input type="text" v-model="s.newLabel" placeholder="新しいラベル" class="grow small"></form>
             </div>
-            <Combo v-if="canEdit(s)" :options="Opts.users(watcherCandidates(s).v)" :small="true" :keep="false"
-              placeholder="＋ ウォッチャーを追加（名前で検索）" :onChange="v => addWatcher(s, props, v)" />
-            <button class="small" @click="watchToggle(s, props)">{{ if (d.watching) "👁 自分のウォッチをやめる" else "👁 自分もウォッチする" }}</button>
+            <div class="field"><span>先行タスク（ガント）</span>
+              <div v-for="p in d.predecessors" :key="p.id" class="row small">
+                <RouterLink :to='"/tasks/" + p.key' class="key">{{ p.key }}</RouterLink><span class="grow ell">{{ p.title }}</span>
+                <button v-if="canEdit(s)" class="ghost small" @click="removeDep(s, props, p)">×</button>
+              </div>
+              <form v-if="canEdit(s)" class="row" @submit.prevent="addDep(s, props)"><input type="text" v-model="s.depKey" placeholder="タスクID" class="grow small"></form>
+              <div v-for="p in d.successors" :key="p.id" class="small muted">後続: <RouterLink :to='"/tasks/" + p.key'>{{ p.key }}</RouterLink> {{ p.title }}</div>
+            </div>
           </div>
-          <div v-if="computed { s.rules.v.nonEmpty && canEdit(s).v }" class="field"><span>自動化</span>
+          <div class="grp">
+            <h4 class="grp-title">ウォッチャー <span class="count">{{ d.watchers.size }}</span></h4>
+            <div class="field">
+              <div v-for="w in d.watchers" :key="w.id" class="row small watcher">
+                <Avatar :user="Some(person(w))" :size="20" /><span class="grow ell">{{ w.name }}</span>
+                <button v-if="canEdit(s)" class="ghost small" @click="removeWatcher(s, props, w)" title="ウォッチャーから外す">×</button>
+              </div>
+              <Combo v-if="canEdit(s)" :options="Opts.users(watcherCandidates(s).v)" :small="true" :keep="false"
+                placeholder="＋ ウォッチャーを追加（名前で検索）" :onChange="v => addWatcher(s, props, v)" />
+              <button class="small" @click="watchToggle(s, props)">{{ if (d.watching) "👁 自分のウォッチをやめる" else "👁 自分もウォッチする" }}</button>
+            </div>
+          </div>
+          <div v-if="computed { s.rules.v.nonEmpty && canEdit(s).v }" class="grp field"><h4 class="grp-title">自動化</h4>
             <button v-for="r in s.rules" :key="r.id" class="small" @click="runRule(s, r)">⚡ {{ r.name }}</button>
           </div>
-          <div class="muted small meta">
-            作成 {{ Fmt.dateTime(d.task.createdAt) }}<br>更新 {{ Fmt.dateTime(d.task.updatedAt) }}
-            <template v-if="d.task.resolvedAt.isDefined"><br>完了 {{ d.task.resolvedAt.map(Fmt.dateTime).getOrElse("") }}</template>
+          <div class="grp">
+            <div class="muted small meta">
+              作成 {{ Fmt.dateTime(d.task.createdAt) }}<br>更新 {{ Fmt.dateTime(d.task.updatedAt) }}
+              <template v-if="d.task.resolvedAt.isDefined"><br>完了 {{ d.task.resolvedAt.map(Fmt.dateTime).getOrElse("") }}</template>
+            </div>
+            <button v-if="canEdit(s)" class="small transfer" @click="transfer(s, props)">別のプロジェクトに移動</button>
+            <button v-if="canEdit(s)" class="danger small" @click="deleteTask(s, props)">タスクを削除</button>
           </div>
-          <button v-if="canEdit(s)" class="small transfer" @click="transfer(s, props)">別のプロジェクトに移動</button>
-          <button v-if="canEdit(s)" class="danger small" @click="deleteTask(s, props)">タスクを削除</button>
         </template>
       </aside>
     </div>
@@ -522,7 +541,17 @@ section { margin-bottom: 1.2rem; }
 .att-row { display: flex; gap: .6rem; align-items: center; padding: .25rem 0; border-bottom: 1px solid var(--line); }
 .att-row .thumb { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; }
 .att-row .thumb img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; display: block; }
-.side { background: var(--side); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; position: sticky; top: calc(var(--header) + 1rem); }
+.side { background: var(--side); border: 1px solid var(--line); border-radius: 10px; position: sticky; top: calc(var(--header) + 1rem); }
+/* 右の欄は、まとまりごとに線で区切り、見出しを付ける */
+.grp { padding: .85rem 1rem; }
+.grp + .grp { border-top: 1px solid var(--line); }
+.grp > .field:last-child, .grp.field { margin-bottom: 0; }
+.count { margin-left: .2rem; padding: 0 .45rem; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: .72rem; font-weight: 600; }
+/* ステータスは、区分の色の帯で目立たせる */
+.status { --cat: var(--muted); border-left: 4px solid var(--cat); border-radius: 8px; background: color-mix(in srgb, var(--cat) 14%, transparent); padding: .35rem .35rem .35rem .45rem; font-weight: 600; }
+.status.cat-in_progress { --cat: var(--accent); }
+.status.cat-waiting { --cat: var(--warn); }
+.status.cat-done { --cat: var(--ok); }
 @media (max-width: 900px) { .side { position: static; } }
 .side select, .side input[type="text"], .side input[type="date"], .side textarea { width: 100%; min-width: 0; }
 .side .field { min-width: 0; }
@@ -545,7 +574,7 @@ section { margin-bottom: 1.2rem; }
 @media (max-width: 900px) { .tv.in-modal .layout { grid-template-columns: minmax(0, 1fr); } }
 .lab { display: inline-flex; align-items: center; gap: .2rem; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meta { margin: 1rem 0; }
+.meta { margin: 0 0 .7rem; }
 .transfer { margin-right: .4rem; }
 .status-sel.cat-done { color: var(--ok); } .status-sel.cat-in_progress { color: var(--accent); } .status-sel.cat-waiting { color: var(--warn); }
 </style>

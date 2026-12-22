@@ -122,6 +122,8 @@ textarea.code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, mono
 label { font-size: .88rem; }
 .field { display: flex; flex-direction: column; gap: .25rem; margin-bottom: .8rem; }
 .field > span { font-size: .8rem; color: var(--muted); }
+/* 右の欄のまとまりの見出し */
+.grp-title { margin: 0 0 .5rem; font-size: .84rem; font-weight: 700; color: var(--fg); }
 .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
 .muted { color: var(--muted); }
