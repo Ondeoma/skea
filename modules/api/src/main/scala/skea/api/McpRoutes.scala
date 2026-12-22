@@ -531,7 +531,7 @@ final class McpRoutes(api: HttpRoutes[IO],
     },
     Tool(
       "get_help_form",
-      "窓口の新しい問い合わせのフォーム（入力するカスタムフィールドと必須か・選択肢）と、共有できるグループ・人。",
+      "窓口の新しい問い合わせのフォーム（入力するカスタムフィールドと必須か・選択肢、入力できる標準の項目（priority・dueDate））と、共有できるグループ・人。",
       schema(List("projectKey"), "projectKey" -> str("窓口のキー")),
       readOnly = true
     ) {
@@ -539,8 +539,14 @@ final class McpRoutes(api: HttpRoutes[IO],
         need(a, "projectKey").withArgs(k =>
           helpProjectId(call, k).flatMap {
             case Left(e) => IO.pure(Left(e))
-            case Right(pid) => helpForm(call, pid).map(_.map((f, g, u) =>
+            case Right(pid) => (helpForm(call, pid), call(Method.GET, path("api", "help", "projects", pid, "form-layout"))).mapN(
+                (form, layout) => (form, layout).tupled
+              ).map(_.map { case ((f, g, u), l) =>
+                val keys = l.asArray.toList.flatten.flatMap(_.asString)
                 Json.obj(
+                  "standard" -> Json.fromValues(
+                    (Option.when(keys.contains("priority"))("priority") ++ Option.when(keys.contains("due"))("dueDate")).map(_.asJson)
+                  ),
                   "fields" -> Json.fromValues(f.asArray.toList.flatten.map(x =>
                     Json.obj(
                       "name" -> s(x, "name").asJson,
@@ -553,7 +559,7 @@ final class McpRoutes(api: HttpRoutes[IO],
                   "groups" -> Json.fromValues(g.asArray.toList.flatten.map(x => s(x, "name").asJson)),
                   "users" -> Json.fromValues(u.asArray.toList.flatten.map(x => s(x, "name").asJson))
                 ).spaces2
-              ))
+              })
           }
         )
     },
@@ -570,7 +576,9 @@ final class McpRoutes(api: HttpRoutes[IO],
         "fields" -> obj("カスタムフィールド {名前: 値}"),
         "groups" -> strs("共有するグループの名前"),
         "users" -> strs("共有する人の名前（同じグループの人）"),
-        "requester" -> str("代理で起票するときの依頼者（メールか ID）")
+        "requester" -> str("代理で起票するときの依頼者（メールか ID）"),
+        "priority" -> str(s"優先度（${Priority.all.mkString(" / ")}。窓口のフォームに出しているときだけ。get_help_form の standard を参照）"),
+        "dueDate" -> str("希望の期日（YYYY-MM-DD。窓口のフォームに出しているときだけ）")
       ),
       readOnly = false
     ) {
@@ -609,6 +617,8 @@ final class McpRoutes(api: HttpRoutes[IO],
                             Option(g).filter(_.nonEmpty).map("groupIds" -> _.asJson),
                             Option(u).filter(_.nonEmpty).map("userIds" -> _.asJson),
                             Option(fs).filter(_.nonEmpty).map(x => "fields" -> Json.fromFields(x)),
+                            opt(a, "priority").filter(_.nonEmpty).map("priority" -> _.asJson),
+                            opt(a, "dueDate").filter(_.nonEmpty).map("dueDate" -> _.asJson),
                             behalf.flatMap(_.toOption)
                           ).flatten)
                           call(Method.POST, path("api", "help", "projects", pid, "tasks"), Some(body)).map(_.map(t =>

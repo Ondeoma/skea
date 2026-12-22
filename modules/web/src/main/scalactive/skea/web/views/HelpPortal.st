@@ -29,6 +29,9 @@ case class State(portal: RV[Option[HelpPortalDto]] = RV(None),
                  // フォームの項目の値. 画面の描き直しのきっかけにしない（入力のたびに入力欄が作り直されてフォーカスが外れるため）.
                  // 値は入力欄（FieldInput）自身が持っていて、ここは送信に使うだけ
                  values: scala.collection.mutable.Map[String, io.circe.Json] = scala.collection.mutable.Map.empty,
+                 // 設定で窓口のフォームに出しているときの、優先度と希望の期日
+                 priority: RV[String] = RV(""),
+                 due: RV[String] = RV(""),
                  error: RV[String] = RV(""),
                  // 問い合わせの見せ方（一覧・カンバン. この端末に覚える）
                  view: RV[String] = RV(Prefs.get("help.view", "list")))
@@ -75,13 +78,16 @@ def join(s: State, props: Props): Unit =
 def submit(s: State): Unit = (s.portal.v, s.editor.v) match {
   case (Some(p), Some(ed)) if s.title.v.trim.nonEmpty && !s.act.busy.v =>
     val desc = if (ed.isEmpty()) None else Some(Editor.fromJs(ed.getJSON()))
-    s.act.run(Api.createRequest(p.projectId, HelpRequestReq(s.title.v.trim, desc, groupIds = Option(s.shareSel.v).filter(_.nonEmpty), userIds = Option(s.shareUserSel.v).filter(_.nonEmpty), fields = Option(s.values.toMap).filter(_.nonEmpty)))).onComplete {
+    s.act.run(Api.createRequest(p.projectId, HelpRequestReq(s.title.v.trim, desc, groupIds = Option(s.shareSel.v).filter(_.nonEmpty), userIds = Option(s.shareUserSel.v).filter(_.nonEmpty), fields = Option(s.values.toMap).filter(_.nonEmpty),
+      priority = Option(s.priority.v).filter(_.nonEmpty), dueDate = Option(s.due.v).filter(_.nonEmpty)))).onComplete {
       case Success(t) =>
         s.asking := false
         s.title := ""
         s.shareSel := Nil
         s.shareUserSel := Nil
         s.values.clear()
+        s.priority := ""
+        s.due := ""
         Toasts.show(s"${t.key} で受け付けました")
         Router.go(s"/help/t/${t.key}")
       case Failure(e) =>
@@ -174,6 +180,10 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
                 :uploadUrl='s.portal.v.map(p => "/api/help/projects/" + p.projectId + "/uploads")'
                 :mentionUrl='s.portal.v.map(p => "/api/help/projects/" + p.projectId + "/mention-options")' :onReady="h => s.editor := Some(h)" :onSubmit="_ => submit(s)" />
             </div>
+            <div v-else-if='k == "priority"' class="field"><span>優先度</span>
+              <Combo :bind="Some(s.priority)" :options="Opts.priorities" clearLabel="指定しない" />
+            </div>
+            <label v-else-if='k == "due"' class="field"><span>希望の期日</span><input type="date" v-model="s.due" class="date"></label>
             <template v-else>
               <div v-for="f in formField(s, k)" :key="f.id" class="field">
                 <span>{{ f.name }}<b v-if="f.required" class="req"> *</b></span>
@@ -211,6 +221,7 @@ def desc(s: State) = s.portal.mapC(_.map(_.description).getOrElse(""))
 
 <style scoped>
 .help h1 { margin-bottom: .3rem; }
+.ask .date { max-width: 12rem; }
 .pre { white-space: pre-wrap; }
 .welcome { padding: 1.2rem; margin: 1rem 0; }
 .ask { padding: 1rem; margin: 1rem 0; }

@@ -192,10 +192,10 @@ final class HelpRoutes(help: HelpStore,
   private def getHelpProjectForm(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withHelpProject(req, pid)((_, _, _) => formFields(pid).flatMap(Ok(_)))
 
-  /** 新しい問い合わせの項目の並び（title・description と field:<ID>. 窓口のフォームに出す項目だけ）. */
+  /** 新しい問い合わせの項目の並び（title・description、設定で出す priority・due と field:<ID>. 窓口のフォームに出す項目だけ）. */
   private def getHelpProjectFormLayout(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withHelpProject(req, pid)((_, _, _) =>
-      (projects.layout(pid), formFields(pid)).mapN((l, fs) => FormLayout.help(l.help, fs)).flatMap(Ok(_))
+      (projects.layout(pid), formFields(pid)).mapN((l, fs) => FormLayout.help(l.help, fs, l.helpExtras)).flatMap(Ok(_))
     )
 
   private def postHelpProjectUploads(req: Request[IO], pid: UUID): IO[Response[IO]] =
@@ -471,8 +471,10 @@ final class HelpRoutes(help: HelpStore,
     val groups = r.groupIds.getOrElse(Nil).distinct
     val users = r.userIds.getOrElse(Nil).distinct
     // 共有先とフォームの入力を先に確かめる（だめなら作らない）
-    (shareables(s, pid), formFields(pid)).tupled.flatMap {
-      case ((_, os, mates), form) =>
+    (shareables(s, pid), formFields(pid), projects.layout(pid)).tupled.flatMap {
+      case ((_, os, mates), form, layout) =>
+        // 優先度・期日は、窓口のフォームに出しているときだけ受け取る（出していなければ無視する）
+        def extra(k: String, v: Option[String]) = v.map(_.trim).filter(_.nonEmpty).filter(_ => layout.helpExtras.contains(k))
         (if !groups.forall(g => os.exists(_.id == g)) then Left(notSameDomain)
          else if !users.forall(u => mates.exists(_.id == u)) then Left(AppError(ErrorCode.HelpShareUserNotMate))
          else formInput(form, r.fields.getOrElse(Map.empty))) match {
@@ -490,7 +492,15 @@ final class HelpRoutes(help: HelpStore,
                   svc.create(
                     op,
                     pid,
-                    CreateTaskReq(r.title.trim.take(300), desc, assigneeId = lead, sprintId = sprint, fields = values),
+                    CreateTaskReq(
+                      r.title.trim.take(300),
+                      desc,
+                      assigneeId = lead,
+                      sprintId = sprint,
+                      fields = values,
+                      priority = extra("priority", r.priority),
+                      dueDate = extra("due", r.dueDate)
+                    ),
                     need = Role.Requester,
                     inquiry = true,
                     mentionDescription = !requester

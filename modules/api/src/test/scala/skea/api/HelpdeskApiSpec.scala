@@ -937,6 +937,37 @@ class HelpdeskApiSpec extends ApiDbSuite {
     } yield ()
   }
 
+  withEnv("窓口のフォームの標準の項目: 設定で出した優先度・期日だけを受け取り、出していなければ無視する") { env =>
+    val req = HelpRequestReq("急ぎ", None, priority = Some(Priority.Highest), dueDate = Some("2027-01-15"))
+    def made(t: String, k: String) = env.get(t, s"/api/tasks/$k").map(_._2.as[TaskDetailDto].toOption.get.task)
+    for {
+      a <- env.user("エージェント")
+      (agent, at) = a
+      r <- env.user("ユーザ")
+      (u, rt) = r
+      pid <- env.projects.create(TestKeys.project("Q"), "標準の項目", "", agent.id).map(_.toOption.get)
+      _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
+      _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
+      // 出していなければ、優先度・期日は無視する（既定の優先度・期日なし）
+      off <- env.post(rt, s"/api/help/projects/$pid/tasks", req.asJson).map(_._2.hcursor.get[String]("key").toOption.get)
+      t0 <- made(at, off)
+      _ = assertEquals((t0.priority, t0.dueDate), (Priority.Medium, None))
+      // 知らない標準の項目は設定できない
+      bad <- env.put(at, s"/api/projects/$pid/form-layout", FormLayoutDto(helpExtras = List("assignee")).asJson)
+      _ = assertEquals(bad._1, Status.BadRequest)
+      ok <- env.put(at, s"/api/projects/$pid/form-layout", FormLayoutDto(helpExtras = List("due", "priority")).asJson)
+      _ = assertEquals(ok._1, Status.NoContent)
+      h <- env.get(rt, s"/api/help/projects/$pid/form-layout").map(_._2.as[List[String]].toOption.get)
+      _ = assertEquals(h, List("title", "description", "priority", "due"))
+      on <- env.post(rt, s"/api/help/projects/$pid/tasks", req.asJson).map(_._2.hcursor.get[String]("key").toOption.get)
+      t1 <- made(at, on)
+      _ = assertEquals((t1.priority, t1.dueDate), (Priority.Highest, Some("2027-01-15")))
+      // 正しくない優先度は断る
+      wrong <- env.post(rt, s"/api/help/projects/$pid/tasks", req.copy(priority = Some("urgent")).asJson)
+      _ = assertEquals(wrong._1, Status.BadRequest)
+    } yield ()
+  }
+
   withEnv("新しい問い合わせの内容に貼った画像: 送信前は本人だけが見られ、送信すると問い合わせの添付になる") { env =>
     val png = Array[Byte](-119, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3)
     def imgDoc(src: String) = Json.obj(

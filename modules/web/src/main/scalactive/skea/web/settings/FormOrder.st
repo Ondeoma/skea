@@ -16,7 +16,14 @@ def taskItems = Store.meta.mapC(_.map(m =>
 ).getOrElse(Nil))
 
 /** 窓口の新しい問い合わせの今の並び（窓口のフォームに出すフィールドだけ）. */
-def helpItems = Store.meta.mapC(_.map(m => FormLayout.help(m.layout.help, m.fields.filter(_.helpForm))).getOrElse(Nil))
+def helpItems = Store.meta.mapC(_.map(m => FormLayout.help(m.layout.help, m.fields.filter(_.helpForm), m.layout.helpExtras)).getOrElse(Nil))
+
+/** 窓口のフォームにも出す標準の項目（優先度・期日）を切り替える. */
+def extraOn(k: String) = Store.meta.mapC(_.exists(_.layout.helpExtras.contains(k)))
+def setExtra(k: String, on: Boolean): Unit = {
+  val cur = saved.helpExtras.filterNot(_ == k)
+  store(saved.copy(helpExtras = FormLayout.helpOptional.filter(x => if (x == k) on else cur.contains(x))))
+}
 
 def label(k: String, help: Boolean): String = FormLayout.label(k, fields, help)
 
@@ -71,6 +78,12 @@ def isMore(k: String): Boolean = k == FormLayout.More
       <div class="row"><h3>窓口の新しい問い合わせ</h3><span class="grow"></span>
         <button v-if="Store.isProjectAdmin" class="ghost small" @click="reset(true)">既定に戻す</button></div>
       <p class="muted small">カスタムフィールドは「窓口のフォームに出す」にしたものだけが出ます。</p>
+      <div class="extras">
+        <span class="small">標準の項目も出す:</span>
+        <label v-for="k in FormLayout.helpOptional" :key="k" class="small check">
+          <input type="checkbox" :checked="extraOn(k)" :disabled="!Store.isProjectAdmin.v" @change="setExtra(k, Dom.checked(event))"> {{ label(k, true) }}
+        </label>
+      </div>
       <ol class="order">
         <li v-for="ki in helpItems.mapC(_.zipWithIndex)" :key="ki._1" class="row">
           <span class="grow">{{ label(ki._1, true) }}</span>
@@ -88,4 +101,6 @@ def isMore(k: String): Boolean = k == FormLayout.More
 .order li { padding: .25rem 0; border-bottom: 1px solid var(--line); }
 .order li.more { color: var(--muted); }
 h3 { margin: 1rem 0 .2rem; }
+.extras { display: flex; flex-wrap: wrap; gap: .3rem 1rem; align-items: center; margin: .3rem 0 .2rem; }
+.check { display: inline-flex; align-items: center; gap: .3rem; cursor: pointer; }
 </style>

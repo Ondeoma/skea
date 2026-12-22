@@ -364,7 +364,9 @@ final class ProjectRoutes(projects: ProjectStore,
           def ok(l: List[String], standard: List[String]) =
             l.size <= FormLayout.MaxItems && l.distinct.size == l.size &&
               l.forall(k => standard.contains(k) || ids.contains(k))
-          if ok(r.task, FormLayout.taskStandard) && ok(r.help, FormLayout.helpStandard) then
+          if ok(r.task, FormLayout.taskStandard) && ok(r.help, FormLayout.helpStandard ++ FormLayout.helpOptional) &&
+            r.helpExtras.forall(FormLayout.helpOptional.contains)
+          then
             projects.setLayout(pid, r) *> NoContent()
           else err(ErrorCode.ProjectFormLayoutInvalid)
         }
