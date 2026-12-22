@@ -28,7 +28,18 @@ case class State(board: RV[Option[BoardDto]] = RV(None),
                  completing: RV[Boolean] = RV(false),
                  moveTo: RV[String] = RV(""))
 
-def initState() = State()
+/** 絞り込みは URL のクエリに持つ（リロードで同じ状態に戻す）. */
+private val condKeys = List("q", "who", "label", "priority", "type", "due", "origin")
+
+def initState() = {
+  val s = State()
+  applyCond(s, BoardCond(UrlState.getOr("q", ""), UrlState.getOr("who", ""), UrlState.getOr("label", ""),
+    UrlState.getOr("priority", ""), UrlState.getOr("type", ""), UrlState.getOr("due", ""), UrlState.getOr("origin", "")))
+  s
+}
+
+private def syncUrl(c: BoardCond): Unit =
+  UrlState.set(condKeys.zip(List(c.q, c.who, c.label, c.priority, c.taskType, c.due, c.origin)))
 
 def load(s: State): Unit = Store.meta.v.foreach(m => Api.board(m.project.id).foreach(b => s.board := Some(b)))
 
@@ -39,6 +50,7 @@ def mounted(s: State): Unit = {
   load(s)
   loadSaved(s)
   watch(Store.tick, false)((_, _) => load(s))
+  watch(cond(s), false)((_, c) => syncUrl(c))
   // ヘルプデスク: 完了したタスクをボードに出す日数（案内に出す）
   if (Store.helpdesk.v) Api.get[HelpdeskSettingsDto](s"/api/projects/${Store.pid}/helpdesk").foreach(h => s.doneDays := Some(h.doneHideDays))
 }

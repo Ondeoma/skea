@@ -22,7 +22,8 @@ case class State(data: RV[Option[BacklogDto]] = RV(None),
                  q: RV[String] = RV(""),
                  origin: RV[String] = RV(""))
 
-def initState() = State()
+// 絞り込みは URL のクエリに持つ（リロードで同じ状態に戻す）
+def initState() = State(q = RV(UrlState.getOr("q", "")), origin = RV(UrlState.getOr("origin", "")))
 
 def pid: Option[UUID] = Store.meta.v.map(_.project.id)
 
@@ -33,6 +34,7 @@ def mounted(s: State): Unit = {
   s.folded := pid.map(p => Prefs.get(s"backlog.folded.$p", "").split(",").filter(_.nonEmpty).toSet).getOrElse(Set.empty)
   load(s)
   watch(Store.tick, false)((_, _) => load(s))
+  watch(computed { (s.q.v, s.origin.v) }, false)((_, v) => UrlState.set(List("q" -> v._1, "origin" -> v._2)))
 }
 
 /** 区分（スプリント、None はバックログ）ごとのタスク. */

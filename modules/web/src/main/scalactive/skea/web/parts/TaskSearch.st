@@ -2,7 +2,6 @@
 import skea.web.*
 import io.circe.Json
 import io.circe.syntax.*
-import org.scalajs.dom
 import skea.shared.*
 
 import java.util.UUID
@@ -46,7 +45,8 @@ def run(s: State, props: Props): Unit = {
     case Success(r) => s.result := Some(r); s.loading := false; s.selected := Set.empty; loadStatuses(s); syncMeta(s, props)
     case Failure(e) => Toasts.error(e); s.loading := false
   }
-  if (props.projectKey.isEmpty) dom.window.history.replaceState(null, "", "/search?q=" + Api.enc(s.q.v))
+  // 条件を URL に持たせる（リロードで戻す. 一覧では空の条件も書いて、既定の条件に戻らないようにする）
+  UrlState.set(List("q" -> s.q.v), keepEmpty = Set("q"))
 }
 
 def mounted(s: State, props: Props): Unit = {

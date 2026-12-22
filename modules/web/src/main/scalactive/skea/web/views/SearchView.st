@@ -7,7 +7,7 @@ case class State(q: RV[String] = RV(""))
 
 def initState() = State()
 
-def initial(): String = Router.queryParam("q").v.getOrElse("")
+def initial(): String = UrlState.getOr("q", "")
 
 def mounted(): Unit = pageTitle("検索")
 </script>
