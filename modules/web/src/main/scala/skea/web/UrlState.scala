@@ -2,8 +2,10 @@ package skea.web
 
 import org.scalajs.dom
 
-/** 画面の絞り込みを URL のクエリに持たせる（リロード・ブックマーク・共有で同じ状態に戻すため）.
-  * 書き換えは replaceState（履歴を増やさない）. 空の値は書かない. */
+/**
+ * 画面の絞り込みを URL のクエリに持たせる（リロード・ブックマーク・共有で同じ状態に戻すため）.
+ * 書き換えは replaceState（履歴を増やさない）. 空の値は書かない.
+ */
 object UrlState {
 
   private def params = new dom.URLSearchParams(dom.window.location.search)
@@ -20,6 +22,7 @@ object UrlState {
     val qs = p.toString
     val loc = dom.window.location
     val next = loc.pathname + (if (qs.isEmpty) "" else "?" + qs) + loc.hash
-    if (next != loc.pathname + loc.search + loc.hash) dom.window.history.replaceState(dom.window.history.state, "", next)
+    if (next != loc.pathname + loc.search + loc.hash)
+      dom.window.history.replaceState(dom.window.history.state, "", next)
   }
 }

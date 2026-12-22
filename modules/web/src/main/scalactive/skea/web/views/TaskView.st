@@ -38,6 +38,7 @@ case class State(detail: RV[Option[TaskDetailDto]] = RV(None),
                  rules: RV[List[ManualRuleDto]] = RV(Nil),
                  attView: RV[String] = RV(Prefs.get("task.attView", "tile")),
                  attOpen: RV[Boolean] = RV(Prefs.get("task.attOpen", "true") == "true"),
+                 showEmpty: RV[Boolean] = RV(Prefs.get("task.showEmptyFields", "false") == "true"),
                  upload: ActionState)
 
 def initState() = State(upload = useAction())
@@ -204,6 +205,20 @@ def sprintOpts = sprints.mapC(_.map(sp => Opt(sp.id.toString, sp.name, hint = if
 val linkKinds: List[Opt] = LinkKind.taskKinds.map(k => Opt(k, LinkKind.label(k))) :+ Opt(LinkKind.Web, "Webリンク（URL）")
 def labels = Store.meta.mapC(_.map(_.labels).getOrElse(Nil))
 def fields = Store.meta.mapC(_.map(_.fields).getOrElse(Nil))
+
+// ---------------------------------------------------------------- カスタムフィールド（説明の下に並べる. 未入力は既定で隠す）
+
+private def blank(v: Option[Json]): Boolean =
+  v.forall(j => j.isNull || j.asString.exists(_.trim.isEmpty) || j.asArray.exists(_.isEmpty))
+def emptyCount(s: State) = computed { s.detail.v.fold(0)(d => fields.v.count(f => blank(d.fields.get(f.id.toString)))) }
+def shownFields(s: State) = computed {
+  s.detail.v.fold(List.empty[CustomFieldDto])(d => fields.v.filter(f => s.showEmpty.v || !blank(d.fields.get(f.id.toString))))
+}
+/** 未入力のフィールドを出すかは、この端末で覚えておく. */
+def setShowEmpty(s: State, on: Boolean): Unit = { s.showEmpty := on; Prefs.set("task.showEmptyFields", on.toString) }
+/** 複数行の文字・選択肢の多いものは、横いっぱいに使う. */
+def fieldClass(f: CustomFieldDto): String =
+  if (f.kind == "textarea" || ((f.kind == "radio" || f.kind == "checkbox") && f.options.size > 4)) "field cf wide" else "field cf"
 def statusOf(s: State) = computed { s.detail.v.flatMap(d => Store.meta.v.flatMap(_.statuses.find(_.id == d.task.statusId))) }
 def overdue(s: State) = computed { s.detail.v.exists(d => Fmt.isOverdue(d.task.dueDate, statusOf(s).v.exists(_.category == StatusCategory.Done))) }
 /** 添付ファイルの見せ方（tile / list）と開閉は、この端末で覚えておく. */
@@ -266,6 +281,23 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
         </section>
 
         <template v-for="d in s.detail.mapC(_.toList)">
+
+          <section v-if="fields.mapC(_.nonEmpty)" class="cfs">
+            <div class="row cf-head">
+              <h3>フィールド</h3>
+              <span class="grow"></span>
+              <label v-if="emptyCount(s).mapC(_ > 0)" class="small muted check">
+                <input type="checkbox" :checked="s.showEmpty" @change="setShowEmpty(s, Dom.checked(event))"> 未入力のフィールドも表示（{{ emptyCount(s) }}）
+              </label>
+            </div>
+            <div v-if="shownFields(s).mapC(_.nonEmpty)" class="cf-grid">
+              <div v-for="f in shownFields(s)" :key="f.id" :class="fieldClass(f)">
+                <span>{{ f.name }}<b v-if="f.required" class="req" title="必須"> *</b></span>
+                <FieldInput :field="f" :value="d.fields.get(f.id.toString)" :disabled="!canEdit(s).v" :onChange="v => setField(s, props, f, v)" />
+              </div>
+            </div>
+            <p v-else class="muted small">入力済みのフィールドはありません</p>
+          </section>
 
           <section v-if="d.subtasks.nonEmpty">
             <h3>サブタスク <span class="muted small">{{ d.task.doneSubtaskCount }}/{{ d.task.subtaskCount }}</span></h3>
@@ -401,10 +433,6 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
             </div>
             <form v-if="canEdit(s)" class="row" @submit.prevent="addLabel(s, props)"><input type="text" v-model="s.newLabel" placeholder="新しいラベル" class="grow small"></form>
           </div>
-          <div v-for="f in fields" :key="f.id" class="field">
-            <span>{{ f.name }}</span>
-            <FieldInput :field="f" :value="d.fields.get(f.id.toString)" :disabled="!canEdit(s).v" :onChange="v => setField(s, props, f, v)" />
-          </div>
           <div class="field"><span>先行タスク（ガント）</span>
             <div v-for="p in d.predecessors" :key="p.id" class="row small">
               <RouterLink :to='"/tasks/" + p.key' class="key">{{ p.key }}</RouterLink><span class="grow ell">{{ p.title }}</span>
@@ -473,6 +501,16 @@ section { margin-bottom: 1.2rem; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .5rem; }
 .two .combo { min-width: 0; }
 .dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 0 .5rem; }
+.cf-head { align-items: center; margin-bottom: .3rem; }
+.cf-head h3 { margin: 0; }
+.check { display: inline-flex; align-items: center; gap: .3rem; cursor: pointer; white-space: nowrap; }
+.cf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: .2rem 1rem;
+  padding: .7rem .9rem; border: 1px solid var(--line); border-radius: 10px; background: var(--side); }
+.cf { min-width: 0; margin: 0; }
+.cf.wide { grid-column: 1 / -1; }
+.cf input[type="text"], .cf input[type="url"], .cf input[type="datetime-local"], .cf textarea { width: 100%; min-width: 0; }
+.cf .combo { min-width: 0; width: 100%; }
+.req { color: var(--danger, #d33); font-weight: 600; }
 .watcher { padding: .1rem 0; flex-wrap: nowrap; }
 .tv.in-modal .layout { grid-template-columns: minmax(0, 1fr) 260px; gap: 1.2rem; }
 .tv.in-modal .side { position: static; }
