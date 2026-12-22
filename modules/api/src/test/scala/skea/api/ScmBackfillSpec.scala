@@ -169,6 +169,6 @@ class ScmBackfillSpec extends ApiDbSuite {
 }
 
 object ScmBackfillSpec {
-  val key2: String = "M" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
-  val key: String = "H" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+  val key2: String = TestKeys.project("M")
+  val key: String = TestKeys.project("H")
 }

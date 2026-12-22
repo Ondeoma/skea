@@ -46,7 +46,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("Jira の課題リンクを、取り込んだタスクへのリンクに差し替える（後から取り込んだ課題の分も）") { env =>
-    val pkey = "I" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("I")
     val site = "https://example.atlassian.net/browse"
     def detail(t: String, key: String) = env.get(t, s"/api/tasks/$key").map(_._2.as[TaskDetailDto].toOption.get)
     for {
@@ -143,7 +143,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("コメントを元の日時で取り込み、課題リンクを差し替え、課題キーをカスタムフィールドに残す") { env =>
-    val pkey = "I" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("I")
     for {
       a <- env.user("取り込み 花子")
       (adm, at) = a
@@ -192,7 +192,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("画面で対応付けた人を、担当者・報告者・コメントの作成者にする") { env =>
-    val pkey = "P" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("P")
     for {
       a <- env.user("取り込み 四郎")
       (adm, at) = a
@@ -227,7 +227,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("ユーザ（問い合わせ）は、報告者・コメントの作成者にはなるが、担当者にはならない") { env =>
-    val pkey = "U" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("U")
     for {
       a <- env.user("取り込み 六郎")
       (adm, at) = a
@@ -265,7 +265,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("ここにいない人は、名前を入れるとログインできない利用者として作り、取り込み直しても同じ人を使う") { env =>
-    val pkey = "N" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("N")
     val leaver = "退職 太郎 " + UUID.randomUUID().toString.take(6)
     for {
       a <- env.user("取り込み 八郎")
@@ -307,7 +307,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("ないスプリントは完了済みで作り、終わっていないタスクはバックログに入れる") { env =>
-    val pkey = "S" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("S")
     for {
       a <- env.user("取り込み 三郎")
       (adm, at) = a
@@ -404,7 +404,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("作成・更新・解決の日時を元の日時にし、添付ファイルを Jira から取って元の日時で付ける") { env =>
-    val pkey = "I" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("I")
     val site = "https://example.atlassian.net"
     val zone = java.time.ZoneId.of(apiCfg.timezone)
     def at(s: String) = ImportService.dateTime(s, zone).get
@@ -514,7 +514,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("本体を先に、添付をあとから取り込み直しても、説明・コメントの画像と添付へのリンクを埋め込む") { env =>
-    val pkey = "E" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("E")
     val site = "https://example.atlassian.net"
     val zone = java.time.ZoneId.of(apiCfg.timezone)
     def at(s: String) = ImportService.dateTime(s, zone).get
@@ -598,7 +598,7 @@ class ImportSpec extends ApiDbSuite {
   }
 
   withEnv("元の課題キーの番号をそのまま使う（keepNumbers）: 欠番を空け、ぶつかる行は作らず、削除したタスクの番号は使える") { env =>
-    val pkey = "N" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("N")
     val site = "https://example.atlassian.net/browse"
     def detail(t: String, key: String) = env.get(t, s"/api/tasks/$key").map(_._2.as[TaskDetailDto].toOption.get)
     def keyOf(r: (Status, Json)) = r._2.hcursor.get[String]("key").toOption.get

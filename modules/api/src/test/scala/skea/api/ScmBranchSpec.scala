@@ -14,7 +14,7 @@ class ScmBranchSpec extends ApiDbSuite {
 
   /** プロジェクト・タスク・リポジトリを作り、(管理者のトークン, タスク, Webhook を送る関数) を返す。 */
   private def setup(env: Env, provider: String) = {
-    val pkey = "B" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("B")
     for {
       a <- env.user("連携 二郎")
       (adm, at) = a

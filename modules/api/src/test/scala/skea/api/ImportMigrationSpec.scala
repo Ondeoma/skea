@@ -29,7 +29,7 @@ class ImportMigrationSpec extends ApiDbSuite {
   private val auth = Some(JiraAuth(site, Some("me@example.com"), "tok"))
 
   withEnv("移行: 内部のコメント・添付、カスタムフィールド、共有先を取り込み、取り込み直しでは足りないものだけを足す") { env =>
-    val pkey = "M" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("M")
     def result(r: (Status, Json)) = r._2.as[ImportResultDto].toOption.getOrElse(fail(r._2.noSpaces))
     def comments(t: String, key: String) =
       env.get(t, s"/api/tasks/$key/comments").map(_._2.as[List[CommentDto]].toOption.get)
@@ -146,7 +146,7 @@ class ImportMigrationSpec extends ApiDbSuite {
   }
 
   withEnv("コメントの日時・作成者の指定と、通知しない投稿は、プロジェクトの管理者だけ（監査ログに残す）") { env =>
-    val pkey = "C" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("C")
     for {
       a <- env.user("管理 花子")
       (adm, at) = a

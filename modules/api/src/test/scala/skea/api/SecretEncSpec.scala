@@ -33,7 +33,7 @@ class SecretEncSpec extends ApiDbSuite {
   }
 
   private def project(env: Env, prefix: String) = {
-    val pkey = prefix + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project(prefix)
     for {
       a <- env.user(s"$prefix 管理者")
       (adm, at) = a

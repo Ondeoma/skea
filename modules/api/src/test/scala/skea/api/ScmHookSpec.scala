@@ -68,7 +68,7 @@ class ScmHookSpec extends ApiDbSuite {
       a <- env.user("連携 四郎")
       (adm, at) = a
       _ <- env.users.update(adm.id, Some(true), None)
-      key = "H" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+      key = TestKeys.project("H")
       p <- env.post(at, "/api/projects", CreateProjectReq(key, "Webhook", None).asJson)
       pid = p._2.hcursor.get[UUID]("id").toOption.get
       // Bitbucket のワークスペース（一括監視）

@@ -11,7 +11,7 @@ import java.util.UUID
 class ReactionSpec extends ApiDbSuite {
 
   withEnv("リアクション: 分類にない絵文字（🙇 など）も 1 つなら付けられ、文字や 2 つ並べたもの・無いカスタム絵文字は断る") { env =>
-    val pkey = "R" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("R")
     for {
       a <- env.user("反応 花子")
       (adm, at) = a

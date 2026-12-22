@@ -12,7 +12,7 @@ import java.util.UUID
 class BulkSpec extends ApiDbSuite {
 
   withEnv("一括編集: 優先度を変え、ラベルを足す・外す（ほかのラベルは残す）. 一括削除: 編集できるタスクだけ、子タスクも消す") { env =>
-    val pkey = "B" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("B")
     for {
       a <- env.user("一括 一郎")
       (adm, at) = a

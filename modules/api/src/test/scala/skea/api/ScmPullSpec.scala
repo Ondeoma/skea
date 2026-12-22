@@ -13,7 +13,7 @@ import java.util.UUID
 class ScmPullSpec extends ApiDbSuite {
 
   withEnv("pull_request でタスクにリンクし、workflow_run で CI を付け、マージで pull.merged を出す") { env =>
-    val pkey = "P" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("P")
     def hook(repoId: UUID, secret: String, event: String, body: Json) = {
       val bytes = body.noSpaces.getBytes("UTF-8")
       env.send(

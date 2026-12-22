@@ -10,7 +10,7 @@ import java.util.UUID
 class MentionNearSpec extends ApiDbSuite {
 
   withEnv("メンションの候補: タスクの担当・最近コメントした人・報告者の順、タスクが無ければプロジェクトで最近コメントした人") { env =>
-    val pkey = "N" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("N")
     for {
       a <- env.user("近く 一郎")
       (adm, at) = a

@@ -11,7 +11,7 @@ import java.util.UUID
 class AutomationSpec extends ApiDbSuite {
 
   withEnv("スケジュールの次の 10 回を返し、スケジュールのルールだけ今すぐ実行できる") { env =>
-    val pkey = "A" + UUID.randomUUID().toString.filter(_.isLetter).toUpperCase.take(6)
+    val pkey = TestKeys.project("A")
     for {
       a <- env.user("自動化 一郎")
       (adm, at) = a
