@@ -23,8 +23,22 @@ class CrossBoardSpec extends ApiDbSuite {
       ph <- env.projects.create(keyOf(), "窓口", "", agent.id).map(_.toOption.get)
       _ <- env.put(at, s"/api/projects/$ph/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
       _ <- env.put(at, s"/api/projects/$ph/members", SetMemberReq(req1.id, Roles.Requester).asJson)
+      mkSprint = (name: String) =>
+        env.post(at, s"/api/projects/$pa/sprints", SprintReq(name, None, None, None).asJson)
+          .map(_._2.hcursor.get[UUID]("id").toOption.get)
+      sprint <- mkSprint("今")
+      planned <- mkSprint("次")
+      st <- env.post(at, s"/api/projects/$pa/sprints/$sprint/start", io.circe.Json.obj())
+      _ = assert(st._1.isSuccess, st.toString)
+      // バックログ（スプリントなし・計画中のスプリント）のタスクは出ない
+      _ <- env.post(at, s"/api/projects/$pa/tasks", CreateTaskReq("バックログ").asJson)
+      _ <- env.post(at, s"/api/projects/$pa/tasks", CreateTaskReq("次の分", sprintId = Some(planned)).asJson)
       mk = (t: String) =>
-        env.post(at, s"/api/projects/$pa/tasks", CreateTaskReq(t, assigneeId = Some(agent.id)).asJson)
+        env.post(
+          at,
+          s"/api/projects/$pa/tasks",
+          CreateTaskReq(t, sprintId = Some(sprint), assigneeId = Some(agent.id)).asJson
+        )
           .map(_._2.as[TaskDto].toOption.get)
       t1 <- mk("一つ目")
       t2 <- mk("二つ目")
@@ -69,7 +83,9 @@ class CrossBoardSpec extends ApiDbSuite {
       _ = assertEquals(nost._1, Status.BadRequest)
       // 参加しているプロジェクトのステータス（列の元）
       _ = assertEquals(
-        ab5.projects.filter(p => ab5.cards.exists(c => c.projectKey == p.key && ps.contains(c.task.projectId))).map(_.statuses.map(_.name)),
+        ab5.projects.filter(p => ab5.cards.exists(c => c.projectKey == p.key && ps.contains(c.task.projectId))).map(
+          _.statuses.map(_.name)
+        ),
         List.fill(2)(List("作業前", "進行中", "待機中", "完了"))
       )
       // 誤った並び・"ユーザ"の移動は断る

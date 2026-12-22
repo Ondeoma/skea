@@ -193,7 +193,7 @@ def colClass(key: String) = Dnd.zoneClass(key, "col")
   <div class="page wide xboard">
     <div class="row head">
       <h1>全体ボード</h1>
-      <span class="muted small">参加しているすべてのプロジェクトのタスク。列の中の並びは優先順位として全員で共有されます。</span>
+      <span class="muted small">参加しているすべてのプロジェクトのタスク（バックログは除く）。列の中の並びは優先順位として全員で共有されます。</span>
     </div>
     <div class="filters">
       <input type="search" v-model="s.q" placeholder="絞り込み" class="fq">
