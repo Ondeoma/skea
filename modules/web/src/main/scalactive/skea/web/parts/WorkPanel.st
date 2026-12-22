@@ -53,6 +53,13 @@ def changes(e: EventDto): List[String] =
     val to = c.hcursor.downField("to").focus.filterNot(_.isNull).map(j => j.asString.getOrElse(j.noSpaces))
     if (Set("title", "startDate", "dueDate")(f)) List(s"${TaskPatch.label(f)}: ${from.getOrElse("なし")} → ${to.getOrElse("なし")}") else Nil
   }
+
+/** 別のプロジェクトへ移したときに引き継げず、外れたフィールドの値. */
+def lost(e: EventDto): List[String] =
+  e.detail.hcursor.downField("lost").as[List[io.circe.Json]].getOrElse(Nil).map { c =>
+    val v = c.hcursor.downField("value")
+    s"外れた値 ${c.hcursor.get[String]("name").getOrElse("")}: ${v.as[String].orElse(v.as[List[String]].map(_.mkString("、"))).getOrElse("")}"
+  }
 def isHistory(props: Props): Boolean = props.tab == "history"
 </script>
 
@@ -62,7 +69,7 @@ def isHistory(props: Props): Boolean = props.tab == "history"
       <Avatar :user="e.actor.map(person)" :size="22" />
       <div>
         <b>{{ Store.actorName(e) }}</b> さんが {{ EventText.describe(e.kind, e.detail, None) }}
-        <div v-for="c in changes(e)" class="muted small">{{ c }}</div>
+        <div v-for="c in changes(e) ++ lost(e)" class="muted small">{{ c }}</div>
         <div class="muted small">{{ Fmt.dateTime(e.at) }} {{ if (e.via == "web") "" else "（" + e.via + "）" }}</div>
       </div>
     </div>

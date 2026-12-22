@@ -70,6 +70,9 @@ object ChatMessage {
         task("✏️", s"$actor がタスクを更新しました" + (if fields.isEmpty then "" else fields.mkString("（", "・", "）")))
       case EventKind.TaskDeleted =>
         proj("🗑", s"${str(d, "key")} ${str(d, "title")}".trim, s"$actor がタスクを削除しました")
+      case EventKind.TaskTransferred if tKey.isEmpty =>
+        proj("📦", s"${str(d, "from")} ${str(d, "title")}".trim, s"$actor がタスクを別のプロジェクトに移しました")
+      case EventKind.TaskTransferred => task("📦", s"$actor が ${str(d, "from")} をこのプロジェクトに移しました")
       case EventKind.StatusChanged =>
         task("🔄", s"$actor がステータスを「${str(d, "from")}」から「${str(d, "to")}」に変えました")
       case EventKind.CommentAdded => task("💬", s"$actor がコメントしました\n${quote(str(d, "text"))}")

@@ -20,6 +20,7 @@ import java.util.UUID
 final class TaskStore(xa: Transactor[IO])
   extends TxStore(xa)
   with TaskWriteStore
+  with TaskTransferStore
   with TaskRelationStore
   with TaskImportStore
   with TaskCommentStore
@@ -38,11 +39,14 @@ final class TaskStore(xa: Transactor[IO])
 
   def core(id: UUID): IO[Option[TaskCore]] = tx(coreC(id))
 
-  def coreByKey(key: String): IO[Option[TaskCore]] = tx(
-    (fr"select" ++ coreCols ++ fr"from task t where t.key = ${key.trim.toUpperCase} and t.deleted_at is null").query[
-      TaskCore
-    ].option
-  )
+  /** キーのタスク。別のプロジェクトへ移したタスクは、前のキーでも引ける（今そのキーのタスクがあれば、そちら）。 */
+  def coreByKey(key: String): IO[Option[TaskCore]] = {
+    val k = key.trim.toUpperCase
+    tx((fr"select" ++ coreCols ++
+      fr"""from task t where t.deleted_at is null
+             and (t.key = $k or t.id = (select a.task_id from task_key_alias a where a.key = $k))
+           order by (t.key = $k) desc limit 1""").query[TaskCore].option)
+  }
 
   /** TaskDto の列。 */
   private[db] val dtoSelect: Fragment =
@@ -193,19 +197,28 @@ final class TaskStore(xa: Transactor[IO])
 
   // ---------------------------------------------------------------- 外部のサービスからの参照（skiwi）
 
-  /** タスクIDから (プロジェクト, キー, タイトル, ステータス名, 区分, 色)。 */
+  /** タスクIDから (プロジェクト, 渡されたキー, タイトル, ステータス名, 区分, 色)。移したタスクは前のキーでも引ける。 */
   def lookup(keys: List[String]): IO[List[(UUID, String, String, String, String, String)]] =
     if keys.isEmpty then IO.pure(Nil)
     else
-      tx(sql"""select t.project_id, t.key, t.title, s.name, s.category, s.color from task t join status s on s.id = t.status_id
-                  where t.key = any(${keys.map(_.trim.toUpperCase).distinct.toArray}) and t.deleted_at is null"""
+      tx(sql"""select distinct on (k) t.project_id, k, t.title, s.name, s.category, s.color
+                  from unnest(${keys.map(_.trim.toUpperCase).distinct.toArray}) as k
+                  left join task_key_alias a on a.key = k
+                  join task t on (t.key = k or t.id = a.task_id) and t.deleted_at is null
+                  join status s on s.id = t.status_id
+                  order by k, (t.key = k) desc"""
         .query[(UUID, String, String, String, String, String)].to[List])
 
+  /** そのプロジェクトのキーのタスク。前にそのプロジェクトにいて、別のプロジェクトへ移したタスクも前のキーで引ける。 */
   def idsByKeys(projectId: UUID, keys: List[String]): IO[Map[String, UUID]] =
     if keys.isEmpty then IO.pure(Map.empty)
     else
       tx(
-        sql"select key, id from task where project_id = $projectId and key = any(${keys.toArray}) and deleted_at is null"
+        sql"""select a.key, t.id from task_key_alias a join task t on t.id = a.task_id
+              where a.project_id = $projectId and a.key = any(${keys.toArray}) and t.deleted_at is null
+              and not exists(select 1 from task l where l.key = a.key and l.deleted_at is null)
+              union all select key, id from task
+              where project_id = $projectId and key = any(${keys.toArray}) and deleted_at is null"""
           .query[(String, UUID)].to[List]
       ).map(_.toMap)
 

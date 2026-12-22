@@ -92,12 +92,14 @@ final class ScmService(integ: IntegrationStore,
 
   /**
    * 文章に含まれるキーのタスク。プロジェクトのキーのもの（SKEA-12）と、「コミットのリンクにも使う」カスタムフィールドの値に
-   * 含まれるもの（移行元の Jira の課題キーなど）。重複は除く。
+   * 含まれるもの（移行元の Jira の課題キーなど）。重複は除く。返すのは (タスク, 今のプロジェクト)
+   * （別のプロジェクトへ移したタスクも、前のキーで見つかる. 出来事は今のプロジェクトに出す）。
    */
-  private def taskIds(p: Project, text: String): IO[List[UUID]] = {
+  private def taskIds(p: Project, text: String): IO[List[(UUID, UUID)]] = {
     val keys = TaskKeys.extract(text)
     (tasks.idsByKeys(p.id, keys.filter(_.startsWith(p.key + "-"))), tasks.idsByFieldKeys(p.id, keys))
       .mapN((own, byField) => (own.values.toList ++ byField.map(_._2)).distinct)
+      .flatMap(ids => tasks.projectsOf(ids).map(ps => ids.flatMap(id => ps.get(id).map(id -> _))))
   }
 
   /**
@@ -112,7 +114,7 @@ final class ScmService(integ: IntegrationStore,
           val repo = b.repo.getOrElse(r.name)
           if b.deleted then tasks.markBranchDeleted(r.id, repo, b.name).as(0)
           else {
-            taskIds(p, b.name.toUpperCase).flatMap(_.traverse(tid =>
+            taskIds(p, b.name.toUpperCase).flatMap(_.traverse((tid, _) =>
               tasks.linkBranch(tid, r.id, repo, b.name, safeUrl(b.url)).map(n => if n then 1 else 0)
             )).map(_.sum)
           }
@@ -126,14 +128,14 @@ final class ScmService(integ: IntegrationStore,
       case Some(p) =>
         commits.filter(c => inScope(r, c.repo)).traverse { c =>
           val repo = c.repo.getOrElse(r.name)
-          taskIds(p, c.message).flatMap(_.traverse { tid =>
+          taskIds(p, c.message).flatMap(_.traverse { (tid, pid) =>
             tasks.linkCommit(tid, r.id, repo, c.sha, c.message, safeUrl(c.url), c.author, c.branch, c.at).flatMap {
               isNew =>
                 if !isNew then IO.pure(0)
                 else if !emit then IO.pure(1)
                 else
                   hub.emitSystem(
-                    p.id,
+                    pid,
                     Some(tid),
                     "scm",
                     EventKind.CommitLinked,
@@ -168,33 +170,34 @@ final class ScmService(integ: IntegrationStore,
         val repo = pr.repo.getOrElse(r.name)
         if !inScope(r, Some(repo)) then IO.pure(0)
         else {
-          taskIds(p, pr.title + "\n" + pr.body + "\n" + pr.branch.getOrElse("").toUpperCase).flatMap(_.traverse { tid =>
-            tasks.linkPull(
-              tid,
-              r.id,
-              repo,
-              pr.number,
-              pr.title.take(300),
-              safeUrl(pr.url),
-              pr.state,
-              pr.branch,
-              pr.headSha
-            )
-              .flatMap { prev =>
-                val detail = Json.obj(
-                  "number" -> pr.number.asJson,
-                  "title" -> pr.title.take(300).asJson,
-                  "url" -> safeUrl(pr.url).asJson,
-                  "repo" -> repo.asJson,
-                  "branch" -> pr.branch.asJson,
-                  "state" -> pr.state.asJson
-                )
-                val linked = hub.emitSystem(p.id, Some(tid), "scm", EventKind.PullLinked, detail).whenA(prev.isEmpty)
-                val merged = hub.emitSystem(p.id, Some(tid), "scm", EventKind.PullMerged, detail)
-                  .whenA(pr.state == "merged" && !prev.contains("merged"))
-                // 過去の分の取り込み（emit なし）では、新しく紐付けたものだけを数える（すでにあれば状態を書き直すだけ）
-                (linked *> merged).whenA(emit).as(if !emit && prev.isDefined then 0 else 1)
-              }
+          taskIds(p, pr.title + "\n" + pr.body + "\n" + pr.branch.getOrElse("").toUpperCase).flatMap(_.traverse {
+            (tid, pid) =>
+              tasks.linkPull(
+                tid,
+                r.id,
+                repo,
+                pr.number,
+                pr.title.take(300),
+                safeUrl(pr.url),
+                pr.state,
+                pr.branch,
+                pr.headSha
+              )
+                .flatMap { prev =>
+                  val detail = Json.obj(
+                    "number" -> pr.number.asJson,
+                    "title" -> pr.title.take(300).asJson,
+                    "url" -> safeUrl(pr.url).asJson,
+                    "repo" -> repo.asJson,
+                    "branch" -> pr.branch.asJson,
+                    "state" -> pr.state.asJson
+                  )
+                  val linked = hub.emitSystem(pid, Some(tid), "scm", EventKind.PullLinked, detail).whenA(prev.isEmpty)
+                  val merged = hub.emitSystem(pid, Some(tid), "scm", EventKind.PullMerged, detail)
+                    .whenA(pr.state == "merged" && !prev.contains("merged"))
+                  // 過去の分の取り込み（emit なし）では、新しく紐付けたものだけを数える（すでにあれば状態を書き直すだけ）
+                  (linked *> merged).whenA(emit).as(if !emit && prev.isDefined then 0 else 1)
+                }
           }).map(_.sum)
         }
     }

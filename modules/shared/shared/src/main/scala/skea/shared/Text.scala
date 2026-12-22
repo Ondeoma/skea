@@ -51,6 +51,10 @@ object EventText {
     kind match {
       case EventKind.TaskCreated => s"${subj}を作成しました"
       case EventKind.TaskDeleted => s"${Option(str(detail, "key")).filter(_.nonEmpty).getOrElse(key)} を削除しました"
+      // 移した先では新しいキーも分かる. 元のプロジェクトには、前のキーだけを出す（移した先を見られない人もいるため）
+      case EventKind.TaskTransferred =>
+        val (from, to) = (str(detail, "from"), str(detail, "to"))
+        if (to.isEmpty) s"$from を別のプロジェクトに移しました" else s"$from を別のプロジェクトから移しました（今は $to）"
       case EventKind.StatusChanged => s"${subj}を「${str(detail, "to")}」にしました"
       case EventKind.CommentAdded => s"${subj}にコメントしました"
       case EventKind.CommentUpdated => s"${subj}のコメントを編集しました"

@@ -65,6 +65,12 @@ skea はチーム向けのタスク管理システムです（プロジェクト
         assignee_id, reporter_id, start_date, due_date, rank, created_at, updated_at, deleted_at, version)`
   - `rank` は fractional index（カンバン・バックログでの並び順）。`version` は楽観ロック用。
   - `description` は Tiptap(ProseMirror) の JSON、`description_text` は検索用の平文。
+- `task_key_alias(key, task_id, project_id, number)` … 別のプロジェクトへ移したタスクの、前のキー。
+  - 移動（`POST /api/tasks/{id}/transfer`）は両方のプロジェクトの編集権限が要る。サブタスクも移り、タスクの ID は変わらないので、コメント・添付・リンク・作業時間・履歴は付いてくる。
+  - キーは移動先で新しく採番する。前のキーでもタスクを開け、検索の `key:`・`/api/tasks/lookup`・コミットのリンクでも引ける。元のプロジェクトへ戻すと前のキーに戻る。
+  - ステータスは同じ名前（無ければ同じ区分）、ラベルは同じ名前（無ければ作る）、カスタムフィールドは同じ名前・種類（選択肢にある値だけ）のものに付け替える。
+    引き継げないフィールドの値は外し、履歴（`task.transferred` の `lost`）に残す。
+  - スプリント・親タスク・移さないタスクとの依存関係・"ユーザ"のグループへの共有は外す。移動先を見られない担当者・ウォッチャーも外す。
 - `task_label(task_id, label_id)`, `task_watcher(task_id, user_id)`
 - `task_link(id, task_id, kind, target_task_id, url, title, created_by)` … タスク間（`relates`/`blocks`/`duplicates` 等）または任意URL
 - `task_dependency(predecessor_id, successor_id, kind)` … ガント用（`fs`: 終了→開始）。循環は作成時に拒否。

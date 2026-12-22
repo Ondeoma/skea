@@ -50,7 +50,13 @@ object Store {
   /** タスクの作成ダイアログ（開いているときは作成先のプロジェクトと親タスク）. */
   val createDialog: RV[Option[(UUID, Option[UUID])]] = RV(None)
 
+  /** 別のプロジェクトへ移すダイアログ（開いているときは移すタスク）. */
+  val transfer: RV[Option[TransferReq]] = RV(None)
+
   private var since: Long = 0L
+
+  /** 最後に開こうとしたプロジェクトのキー. */
+  private var opening = ""
   private var audienceCache: Map[UUID, List[UserBrief]] = Map.empty
   private var groupCache: Map[UUID, List[MentionGroupDto]] = Map.empty
 
@@ -92,17 +98,22 @@ object Store {
   }
 
   /** プロジェクトを表示する（設定を読み、変更の監視を始める）. */
-  def openProject(key: String): Future[ProjectMetaDto] =
+  def openProject(key: String): Future[ProjectMetaDto] = {
+    opening = key
     meta.v.filter(_.project.key == key) match {
       case Some(m) => Future.successful(m)
       case None =>
         Api.projectByKey(key).flatMap(p => Api.meta(p.id)).map { m =>
-          meta := Some(m)
-          since = m.latestEventId
-          connect()
+          // 読んでいる間に別のプロジェクトを開いていたら、表示は替えない
+          if (opening == key) {
+            meta := Some(m)
+            since = m.latestEventId
+            connect()
+          }
           m
         }
     }
+  }
 
   /** 設定を読み直す（ステータスやスプリントを変えたとき）. */
   def reloadMeta(): Future[Unit] = meta.v match {
@@ -554,6 +565,9 @@ object Opts {
   val priorities: List[Opt] = Priority.all.map(p => Opt(p, Priority.label(p), Priority.icon(p)))
   val types: List[Opt] = TaskType.all.map(t => Opt(t, TaskType.label(t), TaskType.icon(t)))
 }
+
+/** 別のプロジェクトへ移すタスクと、移した後にすること（移した後のタスクを渡す）. */
+final case class TransferReq(task: TaskDto, onDone: TaskDto => Unit)
 
 /** カスタム絵文字（リアクション用. sbirds-lib の CustomEmojis）. */
 object Emojis {

@@ -177,6 +177,25 @@ final case class MoveTaskReq(statusId: Option[UUID],
                              afterId: Option[UUID],
                              beforeId: Option[UUID]) derives Encoder.AsObject, Decoder
 
+/** 別のプロジェクトへの移動（サブタスクも一緒に移る）. statusId を省くと、同じ名前か同じ区分のステータスになる. */
+final case class TransferTaskReq(projectId: UUID, statusId: Option[UUID] = None, version: Option[Int] = None)
+  derives Encoder.AsObject, Decoder
+
+/**
+ * 別のプロジェクトへ移すと変わること（移す前の確認）. subtasks は一緒に移るサブタスクの数, statusId は移した後のステータス,
+ * newLabels は移す先に作るラベル, lostFields は値を引き継げないフィールド, lostAssignees は担当から外れる人,
+ * parent は親タスクから外れるか, dependencies は消える依存関係, watchers・shares は外れるウォッチャー・共有の数.
+ */
+final case class TransferPreviewDto(subtasks: Int,
+                                    statusId: UUID,
+                                    newLabels: List[String],
+                                    lostFields: List[String],
+                                    lostAssignees: List[String],
+                                    parent: Boolean,
+                                    dependencies: Int,
+                                    watchers: Int,
+                                    shares: Int) derives Encoder.AsObject, Decoder
+
 /** 一括更新. patch は全タスクに同じ変更（TaskPatch）. addLabelIds・removeLabelIds は、各タスクのラベルに足す・外す（ほかのラベルは残す） */
 final case class BulkUpdateReq(taskIds: List[UUID],
                                patch: Json = Json.obj(),

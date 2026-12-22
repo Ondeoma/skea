@@ -262,6 +262,79 @@ final class TaskService(tasks: TaskStore,
         }
     }
 
+  // ---------------------------------------------------------------- 別のプロジェクトへの移動
+
+  /** 移す先を編集できるかを確かめ、担当者にできる人と参加している人を引く。 */
+  private def transferTo[A](op: Op, dest: UUID)(f: TaskTransferStore.People => Res[A]): Res[A] =
+    needWrite(op) match {
+      case Left(e) => IO.pure(Left(e))
+      case Right(_) => access.project(op.s, dest, Role.Edit).flatMap {
+          case Left(e) => IO.pure(Left(e))
+          case Right(_) => projects.find(dest).flatMap {
+              case None => IO.pure(Left(AppError(ErrorCode.ProjectNotFound)))
+              case Some(p) if p.archived => IO.pure(Left(AppError(ErrorCode.TaskTransferArchived)))
+              case Some(_) =>
+                (projects.audience(dest, adminGroups), projects.requesters(dest, adminGroups)).flatMapN { (a, rq) =>
+                  val agents = a.map(_.id).toSet
+                  f(TaskTransferStore.People(agents, agents ++ rq.map(_.id)))
+                }
+            }
+        }
+    }
+
+  def transferPreview(op: Op, task: TaskCore, dest: UUID): Res[TransferPreviewDto] =
+    transferTo(op, dest)(tasks.transferPreview(task.id, dest, _))
+
+  /** 別のプロジェクトへ移す（サブタスクも）。元と先の両方のプロジェクトに履歴・Webhook を出し、ウォッチしている人に知らせる。 */
+  def transfer(op: Op, task: TaskCore, r: TransferTaskReq): Res[TaskDto] =
+    transferTo(op, r.projectId)(tasks.transfer(task.id, r.projectId, r.statusId, r.version, _)).flatMap {
+      case Left(e) => IO.pure(Left(e))
+      case Right(res) =>
+        val a = res.after
+        for {
+          _ <- hub.emit(
+            op,
+            res.before.projectId,
+            None,
+            EventKind.TaskTransferred,
+            Json.obj(
+              "taskId" -> a.id.asJson,
+              "from" -> res.before.key.asJson,
+              "title" -> a.title.asJson,
+              "moved" -> res.moved.map(_.id).asJson
+            )
+          )
+          _ <- res.moved.traverse_(m =>
+            hub.emit(
+              op,
+              a.projectId,
+              Some(m.id),
+              EventKind.TaskTransferred,
+              Json.obj(
+                "from" -> m.from.asJson,
+                "to" -> m.to.asJson,
+                // 引き継げなかったフィールドの値は、後から見られるように履歴に残す
+                "lost" -> m.lost.map(v => Json.obj("name" -> v.name.asJson, "value" -> v.value)).asJson
+              )
+            )
+          )
+          watchers <- tasks.watchers(a.id)
+          _ <- notifier.send(
+            NotificationKind.Updated,
+            watchers.toSet,
+            Some(op.userId),
+            a.projectId,
+            Some(a.id),
+            None,
+            s"${res.before.key} が別のプロジェクトに移り、${a.key} になりました",
+            a.title,
+            link(a.key),
+            mail = taskMail(a)
+          )
+          dto <- tasks.dto(a.id)
+        } yield dto.toRight(AppError(ErrorCode.TaskNotFound))
+    }
+
   /** 変更履歴・通知・Webhook・自動化。並び順だけの変更は履歴に残さない。 */
   private def afterUpdate(op: Op, r: UpdateResult): IO[Unit] = {
     val a = r.after

@@ -93,7 +93,11 @@ object SearchSql {
       ) ++ fr")"
   }
 
-  def key(v: String): Fragment = fr"t.key = any(${values(v).map(_.toUpperCase).toArray})"
+  /** キー（別のプロジェクトへ移したタスクは、前のキーでも）。 */
+  def key(v: String): Fragment = {
+    val ks = values(v).map(_.toUpperCase).toArray
+    fr"(t.key = any($ks) or t.id in (select a.task_id from task_key_alias a where a.key = any($ks)))"
+  }
 
   private def commentScope(publicOnly: Boolean): Fragment =
     if publicOnly then fr"c.deleted_at is null and not c.internal" else fr"c.deleted_at is null"

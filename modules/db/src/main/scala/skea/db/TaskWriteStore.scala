@@ -107,7 +107,7 @@ trait TaskWriteStore extends TxStore {
    * number があれば、その番号（task_seq は大きいほうにする. 次の新しいタスクがその次の番号になるように）. 削除していないタスクが
    * その番号なら誤り. 削除したタスク（論理削除）がその番号なら、そのタスクの番号を負の数に、キーを「キー~ID の先頭」に付け替えて空ける.
    */
-  private def numbered(projectId: UUID, number: Option[Long]): ConnectionIO[Either[AppError, (Long, String)]] =
+  private[db] def numbered(projectId: UUID, number: Option[Long]): ConnectionIO[Either[AppError, (Long, String)]] =
     number match {
       case None =>
         sql"update project set task_seq = task_seq + 1 where id = $projectId returning task_seq, key".query[(

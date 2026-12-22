@@ -57,6 +57,10 @@ object Api extends sbirds.web.ApiBase {
   def updateTask(id: UUID, patch: Json): Future[TaskDto] = this.patch[TaskDto](s"/api/tasks/$id", patch)
   def moveTask(id: UUID, r: MoveTaskReq): Future[TaskDto] =
     post[TaskDto](s"/api/tasks/$id/move", r.asJson.dropNullValues)
+  def transferPreview(id: UUID, dest: UUID): Future[TransferPreviewDto] =
+    get[TransferPreviewDto](s"/api/tasks/$id/transfer?projectId=$dest")
+  def transferTask(id: UUID, r: TransferTaskReq): Future[TaskDto] =
+    post[TaskDto](s"/api/tasks/$id/transfer", r.asJson.dropNullValues)
   def deleteTask(id: UUID): Future[Unit] = delete(s"/api/tasks/$id")
   def comments(id: UUID): Future[List[CommentDto]] = get[List[CommentDto]](s"/api/tasks/$id/comments")
   def addComment(id: UUID, body: Json, internal: Boolean = false): Future[CommentDto] =

@@ -33,6 +33,8 @@ final class TaskRoutes(tasks: TaskStore,
     case req @ PATCH -> Root / "api" / "tasks" / id => patchTask(req, id)
     case req @ DELETE -> Root / "api" / "tasks" / id => deleteTask(req, id)
     case req @ POST -> Root / "api" / "tasks" / id / "move" => postTaskMove(req, id)
+    case req @ GET -> Root / "api" / "tasks" / id / "transfer" => getTaskTransfer(req, id)
+    case req @ POST -> Root / "api" / "tasks" / id / "transfer" => postTaskTransfer(req, id)
     case req @ POST -> Root / "api" / "tasks" / "bulk" => postTasksBulk(req)
     case req @ POST -> Root / "api" / "tasks" / "bulk-delete" => postTasksBulkDelete(req)
     case req @ GET -> Root / "api" / "tasks" / id / "history" => getTaskHistory(req, id)
@@ -157,6 +159,19 @@ final class TaskRoutes(tasks: TaskStore,
 
   private def postTaskMove(req: Request[IO], id: String): IO[Response[IO]] =
     withTask(req, id, Role.Edit)((s, t, _) => body[MoveTaskReq](req)(r => respond(svc.move(Op(s), t, r))(Ok(_))))
+
+  private def getTaskTransfer(req: Request[IO], id: String): IO[Response[IO]] =
+    withTask(req, id, Role.Edit)((s, t, _) =>
+      param(req, "projectId").flatMap(uuidOpt) match {
+        case None => err(ErrorCode.ProjectNotFound)
+        case Some(pid) => respond(svc.transferPreview(Op(s), t, pid))(Ok(_))
+      }
+    )
+
+  private def postTaskTransfer(req: Request[IO], id: String): IO[Response[IO]] =
+    withTask(req, id, Role.Edit)((s, t, _) =>
+      body[TransferTaskReq](req)(r => respond(svc.transfer(Op(s), t, r))(Ok(_)))
+    )
 
   private def postTasksBulk(req: Request[IO]): IO[Response[IO]] =
     authed(req)(s =>

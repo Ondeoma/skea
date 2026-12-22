@@ -103,6 +103,12 @@ def setParent(s: State, props: Props): Unit = {
 }
 def clearParent(s: State, props: Props): Unit = patch(s, props, "親を外しました", "parentId" -> Json.Null)
 
+/** 別のプロジェクトへ移すダイアログを開く. */
+def transfer(s: State, props: Props): Unit = {
+  close(s, props)
+  Store.transfer := Some(TransferReq(props.task, _ => props.onChanged(())))
+}
+
 def remove(s: State, props: Props): Unit = {
   close(s, props)
   Dialog.confirm(s"${props.task.key}「${props.task.title}」を削除しますか？サブタスクも削除されます。", "削除する") {
@@ -129,6 +135,7 @@ def remove(s: State, props: Props): Unit = {
           <button class="item" @click='go(s, "link", event)'>作業項目をリンク<span>›</span></button>
           <button class="item" @click='go(s, "parent", event)'>親を変更<span>›</span></button>
           <button class="item" @click='go(s, "labels", event)'>ラベルを編集<span>›</span></button>
+          <button class="item" @click="transfer(s, props)">別のプロジェクトに移動</button>
           <hr>
           <button class="item danger" @click="remove(s, props)">削除</button>
         </template>

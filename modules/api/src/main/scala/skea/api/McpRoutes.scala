@@ -333,6 +333,37 @@ final class McpRoutes(api: HttpRoutes[IO],
         )
     },
     Tool(
+      "move_task",
+      "タスクを別のプロジェクトへ移す（サブタスクも。タスクIDは新しくなり、前のIDでも引ける。移す先に無いフィールドの値は外れる）。",
+      schema(
+        List("key", "projectKey"),
+        "key" -> str("タスクID"),
+        "projectKey" -> str("移す先のプロジェクトのキー"),
+        "status" -> str("移した後のステータス名（省くと同じ名前か同じ区分のもの）")
+      ),
+      readOnly = false
+    ) {
+      (call, a) =>
+        (need(a, "key"), need(a, "projectKey")).tupled.withArgs((k, pk) =>
+          meta(call, pk).flatMap {
+            case Left(e) => IO.pure(Left(e))
+            case Right(m) =>
+              val status = opt(a, "status").traverse(n =>
+                find(m.hcursor.downField("statuses").focus.getOrElse(Json.Null), "name", n)
+                  .toRight(s"ステータス「$n」がありません")
+              )
+              status match {
+                case Left(e) => IO.pure(Left(e))
+                case Right(st) =>
+                  val pid = m.hcursor.downField("project").get[String]("id").getOrElse("")
+                  val b = Json.obj("projectId" -> pid.asJson, "statusId" -> st.asJson).dropNullValues
+                  call(Method.POST, path("api", "tasks", k, "transfer"), Some(b))
+                    .map(_.map(t => s"$k を移しました。新しいIDは ${s(t, "key")} です: $base/tasks/${s(t, "key")}"))
+              }
+          }
+        )
+    },
+    Tool(
       "delete_task",
       "タスクを削除する（サブタスクも）。",
       schema(List("key"), "key" -> str("タスクID")),
@@ -539,13 +570,15 @@ final class McpRoutes(api: HttpRoutes[IO],
         need(a, "projectKey").withArgs(k =>
           helpProjectId(call, k).flatMap {
             case Left(e) => IO.pure(Left(e))
-            case Right(pid) => (helpForm(call, pid), call(Method.GET, path("api", "help", "projects", pid, "form-layout"))).mapN(
+            case Right(pid) =>
+              (helpForm(call, pid), call(Method.GET, path("api", "help", "projects", pid, "form-layout"))).mapN(
                 (form, layout) => (form, layout).tupled
               ).map(_.map { case ((f, g, u), l) =>
                 val keys = l.asArray.toList.flatten.flatMap(_.asString)
                 Json.obj(
                   "standard" -> Json.fromValues(
-                    (Option.when(keys.contains("priority"))("priority") ++ Option.when(keys.contains("due"))("dueDate")).map(_.asJson)
+                    (Option.when(keys.contains("priority"))("priority") ++
+                      Option.when(keys.contains("due"))("dueDate")).map(_.asJson)
                   ),
                   "fields" -> Json.fromValues(f.asArray.toList.flatten.map(x =>
                     Json.obj(

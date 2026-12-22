@@ -43,8 +43,16 @@ case class State(detail: RV[Option[TaskDetailDto]] = RV(None),
 
 def initState() = State(upload = useAction())
 
+/** 別のプロジェクトへ移って、キーが変わった. */
+def relocated(props: Props, key: String): Unit =
+  if (props.modal) props.onClose(()) else Router.replace(s"/tasks/$key" + dom.window.location.hash)
+
 def load(s: State, props: Props): Unit =
   Api.task(props.taskKey).onComplete {
+    // 前のキーで開いた（移したタスクのリンク）か、開いている間に別のプロジェクトへ移った
+    case Success(d) if d.task.key != props.taskKey.trim.toUpperCase =>
+      if (props.modal) Toasts.show(s"${props.taskKey} は ${d.task.key} に移りました", Some(s"/tasks/${d.task.key}"))
+      relocated(props, d.task.key)
     case Success(d) =>
       s.detail := Some(d)
       val id = Ident(d.task.id, d.task.key, d.task.projectId, Roles.rank(d.role) >= 2, d.role == Roles.Admin)
@@ -188,6 +196,11 @@ def deleteTask(s: State, props: Props): Unit = t(s).foreach { x =>
       if (props.modal) props.onClose(()) else Router.go(s"/p/${x.key.takeWhile(_ != '-')}/board")
     }
   }
+}
+
+/** 別のプロジェクトへ移す. 移した後は、モーダルなら閉じ、画面なら新しいキーで開き直す. */
+def transfer(s: State, props: Props): Unit = t(s).foreach { x =>
+  Store.transfer := Some(TransferReq(x, n => relocated(props, n.key)))
 }
 
 def addSubtask(s: State): Unit = t(s).foreach(x => Store.createDialog := Some((x.projectId, Some(x.id))))
@@ -457,6 +470,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
             作成 {{ Fmt.dateTime(d.task.createdAt) }}<br>更新 {{ Fmt.dateTime(d.task.updatedAt) }}
             <template v-if="d.task.resolvedAt.isDefined"><br>完了 {{ d.task.resolvedAt.map(Fmt.dateTime).getOrElse("") }}</template>
           </div>
+          <button v-if="canEdit(s)" class="small transfer" @click="transfer(s, props)">別のプロジェクトに移動</button>
           <button v-if="canEdit(s)" class="danger small" @click="deleteTask(s, props)">タスクを削除</button>
         </template>
       </aside>
@@ -518,5 +532,6 @@ section { margin-bottom: 1.2rem; }
 .lab { display: inline-flex; align-items: center; gap: .2rem; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta { margin: 1rem 0; }
+.transfer { margin-right: .4rem; }
 .status-sel.cat-done { color: var(--ok); } .status-sel.cat-in_progress { color: var(--accent); } .status-sel.cat-waiting { color: var(--warn); }
 </style>

@@ -221,6 +221,9 @@ object EventKind {
   val TaskCreated = "task.created"
   val TaskUpdated = "task.updated"
   val TaskDeleted = "task.deleted"
+
+  /** 別のプロジェクトへの移動（元と先の両方のプロジェクトで出す. 元のプロジェクトのものには task が無い）. */
+  val TaskTransferred = "task.transferred"
   val StatusChanged = "task.status_changed"
   val CommentAdded = "comment.added"
   val CommentUpdated = "comment.updated"
@@ -237,6 +240,7 @@ object EventKind {
     TaskCreated,
     TaskUpdated,
     TaskDeleted,
+    TaskTransferred,
     StatusChanged,
     CommentAdded,
     CommentUpdated,
@@ -254,6 +258,7 @@ object EventKind {
     case TaskCreated => "タスクの作成"
     case TaskUpdated => "タスクの更新"
     case TaskDeleted => "タスクの削除"
+    case TaskTransferred => "別のプロジェクトへの移動"
     case StatusChanged => "ステータスの変更"
     case CommentAdded => "コメントの追加"
     case CommentUpdated => "コメントの編集"

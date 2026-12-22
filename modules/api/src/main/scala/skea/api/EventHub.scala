@@ -131,6 +131,8 @@ object EventHub {
           "title" -> task.title.asJson,
           "deleted" -> List(tid).asJson
         )
+      case EventKind.TaskTransferred =>
+        Json.obj("from" -> "OLD-45".asJson, "to" -> key.asJson, "title" -> task.title.asJson)
       case EventKind.StatusChanged => Json.obj(
           "from" -> "作業前".asJson,
           "to" -> "進行中".asJson,

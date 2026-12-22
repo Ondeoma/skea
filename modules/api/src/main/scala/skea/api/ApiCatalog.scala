@@ -110,6 +110,16 @@ object ApiCatalog {
       "/api/tasks/{taskId}/move",
       "カンバン・バックログでの移動 {statusId?, sprintId?, toBacklog?, afterId?, beforeId?}"
     ),
+    Endpoint(
+      "GET",
+      "/api/tasks/{taskId}/transfer?projectId=…",
+      "別のプロジェクトへ移すと変わること（作るラベル・引き継げないフィールドなど）"
+    ),
+    Endpoint(
+      "POST",
+      "/api/tasks/{taskId}/transfer",
+      "別のプロジェクトへ移す {projectId, statusId?, version?}（サブタスクも。キーは新しくなり、前のキーでも開ける）"
+    ),
     Endpoint("POST", "/api/tasks/bulk", "一括更新 {taskIds, patch, addLabelIds?, removeLabelIds?}"),
     Endpoint("POST", "/api/tasks/bulk-delete", "一括削除 {taskIds}（子タスクも消える）"),
     Endpoint("GET", "/api/tasks/{taskId}/history", "変更履歴"),
