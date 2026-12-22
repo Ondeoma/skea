@@ -212,12 +212,27 @@ object ApiCatalog {
     Endpoint("GET", "/api/projects/{projectId}/automation-runs", "自動化の実行結果"),
     Endpoint("GET", "/api/projects/{projectId}/repos", "連携しているリポジトリ"),
     Endpoint("POST", "/api/projects/{projectId}/repos", "リポジトリを追加 {provider, name, webUrl, apiUrl?, branch?, token?}"),
-    Endpoint("POST", "/api/repos/{repoId}/poll", "リポジトリのコミットを今すぐ取得"),
+    Endpoint("POST", "/api/repos/{repoId}/poll", "リポジトリのコミット・プルリクエストを今すぐ取得"),
     Endpoint(
       "POST",
       "/api/repos/{repoId}/hook",
       "相手のサービス（GitHub・GitLab・Bitbucket・spiwakawaka）に Webhook を登録（同じ URL があれば上書き. 管理者）"
     ),
+    Endpoint("GET", "/api/projects/{projectId}/scm", "全プロジェクト共通のリポジトリ連携の、このプロジェクトでの使い方（プロジェクト管理者）"),
+    Endpoint(
+      "PUT",
+      "/api/projects/{projectId}/scm",
+      "共通のリポジトリ連携の使い方を変える（プロジェクト管理者） {mode: on|off|selected, repos: [owner/repo]}"
+    ),
+    Endpoint("GET", "/api/admin/scm", "全プロジェクト共通のリポジトリ連携と、プロジェクトごとの使い方（管理者）"),
+    Endpoint(
+      "POST",
+      "/api/admin/scm/repos",
+      "共通のリポジトリ連携を追加（管理者. 変更・取得などは /api/repos/{repoId} と同じ） {provider, name, webUrl, apiUrl?, token?, allRepos?}"
+    ),
+    Endpoint("PUT", "/api/admin/scm/projects", "使い方をまとめて変える（管理者） [{projectId, usage: {mode, repos}}]"),
+    Endpoint("POST", "/api/admin/scm/repos/{repoId}/share", "プロジェクトのリポジトリ連携を、全プロジェクト共通にする（管理者）"),
+    Endpoint("POST", "/api/admin/scm/repos/{repoId}/unshare", "共通のリポジトリ連携を、プロジェクトの連携に戻す（管理者） {projectId}"),
     Endpoint("GET", "/api/admin/users", "ユーザーの一覧（管理者）"),
     Endpoint("PATCH", "/api/admin/users/{userId}", "ユーザーを変える（管理者） {isAdmin?, disabled?}"),
     Endpoint("GET", "/api/admin/agents", "エージェント専用アカウントとキーの一覧（管理者・画面からのみ）"),

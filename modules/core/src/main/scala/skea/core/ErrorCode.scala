@@ -179,6 +179,9 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case ScmBackfillRunning extends ErrorCode("SKEA-5025", 409, "このリポジトリの過去の分の取り込みは、いま動いています")
   case ScmBackfillSinceInvalid extends ErrorCode("SKEA-5026", 400, "いつ以降の日付（YYYY-MM-DD）を正しく入力してください")
   case ScmHookRegisterFailed extends ErrorCode("SKEA-5027", 400, "Webhook を登録できませんでした（…）")
+  case ScmSharedOverlap extends ErrorCode("SKEA-5028", 409, "同じサービスの同じ範囲を見る、共通の接続がもうあります")
+  case ScmUsageInvalid extends ErrorCode("SKEA-5029", 400, "使うリポジトリを owner/repo の形で 1 つ以上（200 件まで）指定してください")
+  case ScmRateLimited extends ErrorCode("SKEA-5030", 429, "相手のサービスの API の回数の上限に当たりました（しばらくしてから、もう一度取得します）")
   case FilterNameTaken extends ErrorCode("SKEA-6001", 409, "同じ名前の条件があります")
   case SaveRejected extends ErrorCode("SKEA-6002", 400, "保存できませんでした（…）")
   case FilterNameAndQueryRequired extends ErrorCode("SKEA-6003", 400, "名前と条件を入力してください")
@@ -239,6 +242,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case StuiNotifyFailed extends ErrorCode("SKEA-9208", 500, "stui への通知に失敗しました")
   case ScmPollFailed extends ErrorCode("SKEA-9209", 500, "リポジトリのコミットを取得できませんでした")
   case EventFeedFailed extends ErrorCode("SKEA-9210", 500, "イベントの配信（SSE）に失敗しました")
+  case ScmPullsPollFailed extends ErrorCode("SKEA-9211", 500, "リポジトリのプルリクエストを取得できませんでした")
   case DatabaseNotReady extends ErrorCode("SKEA-9301", 500, "データベースに接続できません")
   case HealthCheckFailed extends ErrorCode("SKEA-9302", 500, "ヘルスチェックでデータベースに接続できません")
 }

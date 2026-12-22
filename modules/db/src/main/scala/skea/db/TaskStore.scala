@@ -209,34 +209,42 @@ final class TaskStore(xa: Transactor[IO])
                   order by k, (t.key = k) desc"""
         .query[(UUID, String, String, String, String, String)].to[List])
 
-  /** そのプロジェクトのキーのタスク。前にそのプロジェクトにいて、別のプロジェクトへ移したタスクも前のキーで引ける。 */
-  def idsByKeys(projectId: UUID, keys: List[String]): IO[Map[String, UUID]] =
+  /**
+   * キーのタスク（projectId があれば、そのプロジェクトのキーだけ. 無ければ全プロジェクト）。別のプロジェクトへ移したタスクも前のキーで引ける
+   * （今そのキーのタスクがあれば、そちら）。
+   */
+  def idsByKeys(projectId: Option[UUID], keys: List[String]): IO[Map[String, UUID]] =
     if keys.isEmpty then IO.pure(Map.empty)
-    else
+    else {
+      def in(col: Fragment) = projectId.fold(Fragment.empty)(p => fr"and" ++ col ++ fr"= $p")
       tx(
-        sql"""select a.key, t.id from task_key_alias a join task t on t.id = a.task_id
-              where a.project_id = $projectId and a.key = any(${keys.toArray}) and t.deleted_at is null
-              and not exists(select 1 from task l where l.key = a.key and l.deleted_at is null)
-              union all select key, id from task
-              where project_id = $projectId and key = any(${keys.toArray}) and deleted_at is null"""
+        (fr"""select a.key, t.id from task_key_alias a join task t on t.id = a.task_id
+              where a.key = any(${keys.toArray}) and t.deleted_at is null
+              and not exists(select 1 from task l where l.key = a.key and l.deleted_at is null)""" ++ in(
+          fr0"a.project_id "
+        ) ++ fr"""union all select t.key, t.id from task t
+              where t.key = any(${keys.toArray}) and t.deleted_at is null""" ++ in(fr0"t.project_id "))
           .query[(String, UUID)].to[List]
       ).map(_.toMap)
+    }
 
   /**
-   * 「コミットのリンクにも使う」カスタムフィールド（テキスト）の値に、キーのどれかを含むタスク（キー → タスク）。
+   * 「コミットのリンクにも使う」カスタムフィールド（テキスト）の値に、キーのどれかを含むタスク（キー → タスク. projectId が無ければ全プロジェクト）。
    * 値の中のキーは、前後が英数字・-・_ でない所だけを数える（INS-1 で INS-12 を拾わない）。
    */
-  def idsByFieldKeys(projectId: UUID, keys: List[String]): IO[List[(String, UUID)]] =
+  def idsByFieldKeys(projectId: Option[UUID], keys: List[String]): IO[List[(String, UUID)]] =
     if keys.isEmpty then IO.pure(Nil)
     else
       tx(
-        sql"""select k, t.id from task t
+        (fr"""select distinct k.m[2], t.id from task t
                 join task_field_value v on v.task_id = t.id
                 join custom_field f on f.id = v.field_id and f.scm_key and f.kind in ('text', 'textarea')
-                join unnest(${keys.toArray}) as k on upper(v.value #>> '{}') ~ ('(^|[^A-Z0-9_-])' || k || '($$|[^A-Z0-9_])')
-              where t.project_id = $projectId and f.project_id = $projectId and t.deleted_at is null"""
-          .query[(String, UUID)].to[List]
-      ).map(_.distinct)
+                  and f.project_id = t.project_id
+                cross join lateral regexp_matches(upper(v.value #>> '{}'),
+                  '(^|[^A-Z0-9_-])([A-Z][A-Z0-9]{1,9}-[1-9][0-9]*)(?![A-Z0-9_])', 'g') as k(m)
+              where k.m[2] = any(${keys.toArray}) and t.deleted_at is null""" ++
+          projectId.fold(Fragment.empty)(p => fr"and t.project_id = $p")).query[(String, UUID)].to[List]
+      )
 
   // ---------------------------------------------------------------- 変更履歴
 }

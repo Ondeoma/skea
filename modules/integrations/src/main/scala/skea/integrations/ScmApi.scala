@@ -119,49 +119,6 @@ final class ScmApi(http: Client[IO]) {
     }
   }
 
-  /** 最近更新されたリポジトリ（owner/repo）。owner を指定するとその組織・ユーザー・グループのものだけ（一括監視のポーリング）。 */
-  def recentRepos(p: ScmProvider,
-                  webUrl: String,
-                  apiUrl: Option[String],
-                  owner: Option[String],
-                  token: String,
-                  limit: Int = 20): IO[List[String]] = {
-    val base = apiBase(p, webUrl, apiUrl)
-    val a = auth(p, token)
-    val names: IO[List[String]] = p match {
-      case ScmProvider.GitHub =>
-        get(
-          owner.fold(s"$base/user/repos?sort=pushed&per_page=$limit")(o =>
-            s"$base/orgs/${enc(o)}/repos?sort=pushed&per_page=$limit"
-          ),
-          a
-        )
-          .handleErrorWith(e =>
-            owner.fold(IO.raiseError(e))(o => get(s"$base/users/${enc(o)}/repos?sort=pushed&per_page=$limit", a))
-          )
-          .map(_.asArray.toList.flatten.flatMap(_.hcursor.get[String]("full_name").toOption))
-      case ScmProvider.Spiwakawaka =>
-        get(s"$base/api/repos?limit=$limit" + owner.fold("")(o => s"&namespace=${enc(o)}"), a)
-          .map(_.asArray.toList.flatten.flatMap(_.hcursor.get[String]("fullName").toOption))
-      case ScmProvider.GitLab =>
-        val q =
-          owner.fold(s"$base/projects?membership=true")(o => s"$base/groups/${enc(o)}/projects?include_subgroups=true")
-        get(s"$q&order_by=last_activity_at&per_page=$limit", a)
-          .map(_.asArray.toList.flatten.flatMap(_.hcursor.get[String]("path_with_namespace").toOption))
-      case ScmProvider.Bitbucket =>
-        get(
-          owner.fold(s"$base/repositories?role=member&sort=-updated_on&pagelen=$limit")(o =>
-            s"$base/repositories/${enc(o)}?sort=-updated_on&pagelen=$limit"
-          ),
-          a
-        )
-          .map(_.hcursor.downField(
-            "values"
-          ).as[List[Json]].getOrElse(Nil).flatMap(_.hcursor.get[String]("full_name").toOption))
-    }
-    names.map(_.take(limit))
-  }
-
   // ---------------------------------------------------------------- 過去の分（ページを送って読む）
 
   /** 認証の見出し. Bitbucket で「メールアドレス:トークン」なら Atlassian の API トークン（Basic 認証）、GitLab は PRIVATE-TOKEN、ほかは Bearer. */
@@ -213,38 +170,46 @@ final class ScmApi(http: Client[IO]) {
                apiUrl: Option[String],
                owner: Option[String],
                token: String,
-               max: Int = 500): IO[List[String]] = {
+               max: Int = 500): IO[List[String]] =
+    reposSince(p, webUrl, apiUrl, owner, token, None, max).map(_.map(_._1))
+
+  /** since 以降に更新されたリポジトリ（owner/repo）と更新の日時（新しい順. 分からなければ None）. since が無ければすべて. max まで. */
+  def reposSince(p: ScmProvider,
+                 webUrl: String,
+                 apiUrl: Option[String],
+                 owner: Option[String],
+                 token: String,
+                 since: Option[Instant],
+                 max: Int = 500): IO[List[(String, Option[Instant])]] = {
     val base = apiBase(p, webUrl, apiUrl)
     val a = auth(p, token)
-    def full(j: Json, k: String) = j.hcursor.get[String](k).toOption
+    def item(name: String, at: String)(j: Json): Option[(String, Option[Instant])] =
+      j.hcursor.get[String](name).toOption.map(_ -> j.hcursor.get[String](at).toOption.flatMap(instant))
+    val keep = (x: (String, Option[Instant])) => since.forall(s => x._2.forall(!_.isBefore(s)))
     p match {
       case ScmProvider.GitHub =>
-        val url = owner.fold(s"$base/user/repos?sort=pushed&per_page=100")(o =>
-          s"$base/orgs/${enc(o)}/repos?sort=pushed&per_page=100"
-        )
-        numberedPages(url, 100, max, a)(full(_, "full_name"))(_ => true).handleErrorWith(e =>
-          owner.fold(IO.raiseError(e))(o =>
-            numberedPages(s"$base/users/${enc(o)}/repos?sort=pushed&per_page=100", 100, max, a)(full(_, "full_name"))(
-              _ => true
-            )
-          )
+        def read(url: String) = numberedPages(url, 100, max, a)(item("full_name", "pushed_at"))(keep)
+        owner.fold(read(s"$base/user/repos?sort=pushed&per_page=100"))(o =>
+          read(s"$base/orgs/${enc(o)}/repos?sort=pushed&per_page=100")
+            .handleErrorWith(_ => read(s"$base/users/${enc(o)}/repos?sort=pushed&per_page=100"))
         )
       case ScmProvider.GitLab =>
         val url =
           owner.fold(s"$base/projects?membership=true")(o => s"$base/groups/${enc(o)}/projects?include_subgroups=true")
-        numberedPages(url + "&order_by=last_activity_at&per_page=100", 100, max, a)(full(_, "path_with_namespace"))(_ =>
-          true
-        )
+        numberedPages(url + "&order_by=last_activity_at&per_page=100", 100, max, a)(
+          item("path_with_namespace", "last_activity_at")
+        )(keep)
       case ScmProvider.Bitbucket =>
         val url = owner.fold(s"$base/repositories?role=member&sort=-updated_on&pagelen=100")(o =>
           s"$base/repositories/${enc(o)}?sort=-updated_on&pagelen=100"
         )
         pages(url, max, a) { j =>
-          val (vs, n) = bb(j); (vs.flatMap(full(_, "full_name")), n)
-        }(_ => true)
+          val (vs, n) = bb(j); (vs.flatMap(item("full_name", "updated_on")), n)
+        }(keep)
       case ScmProvider.Spiwakawaka =>
+        // 並びは決まっていないので、すべて読んでから選ぶ（1 回で返る）
         get(s"$base/api/repos?limit=$max" + owner.fold("")(o => s"&namespace=${enc(o)}"), a)
-          .map(_.asArray.toList.flatten.flatMap(full(_, "fullName")).take(max))
+          .map(_.asArray.toList.flatten.flatMap(item("fullName", "pushedAt")).filter(keep).take(max))
     }
   }
 
@@ -389,7 +354,7 @@ final class ScmApi(http: Client[IO]) {
           )
         }.filter(keep).take(max))
     }
-    pulls.map(_.map(_._1))
+    pulls.map(_.map((pr, at) => pr.copy(updatedAt = at)))
   }
 
   /** いまあるブランチ（max まで）. url はブランチを開く画面. */

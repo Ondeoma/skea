@@ -52,7 +52,7 @@ final class ScmHooks(http: Client[IO], api: ScmApi) {
       IO.pure(Left(ScmHooks.ownerRequired(p)))
     else if !allRepos && n.isEmpty then IO.pure(Left("リポジトリの名前を入れてください"))
     else if allRepos && p == ScmProvider.Spiwakawaka then
-      api.recentRepos(p, webUrl, apiUrl, Option(n).filter(_.nonEmpty), token, MaxRepos).attempt.flatMap {
+      api.allRepos(p, webUrl, apiUrl, Option(n).filter(_.nonEmpty), token, MaxRepos).attempt.flatMap {
         case Left(e) => IO.pure(Left(ScmHooks.explain(p, e)))
         case Right(repos) =>
           repos.foldLeftM(ScmHookResult.empty)((acc, r) =>

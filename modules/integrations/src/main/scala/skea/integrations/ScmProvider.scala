@@ -19,7 +19,8 @@ final case class ScmPull(repo: Option[String],
                          url: String,
                          state: String,
                          branch: Option[String],
-                         headSha: Option[String])
+                         headSha: Option[String],
+                         updatedAt: Option[java.time.Instant] = None)
 
 /** ブランチ（push・ブランチの作成・削除の Webhook から）。url はブランチを開く画面（分からなければ空）。deleted は消されたとき。 */
 final case class ScmBranch(repo: Option[String], name: String, url: String, deleted: Boolean)

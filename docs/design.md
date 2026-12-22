@@ -96,7 +96,7 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 - `mail_outbox(id, user_id, subject, body, dedupe_key, not_before, attempts, sent_at, skipped, last_error)`
 - `webhook(id, project_id, name, url_enc, secret_enc, events text[], enabled)`, `webhook_delivery(...)` … 送信のアウトボックス（再試行つき）
 - `automation_rule(id, project_id, name, enabled, trigger jsonb, actions jsonb, run_as, created_by, updated_by, incoming_token_hash, incoming_token_enc)`（run_as が無ければ、最後にトリガー・アクションを保存した人 updated_by の権限で動く）、`automation_run(...)`、`automation_queue(...)`
-- `scm_repo(id, project_id, provider, name, web_url, api_url, secret_enc, token_enc, last_polled_at)`、`task_commit(task_id, repo_id, sha, message, url, author, committed_at)`
+- `scm_repo(id, project_id?, provider, name, web_url, api_url, secret_enc, token_enc, last_polled_at)`、`task_commit(task_id, repo_id, sha, message, url, author, committed_at)`
 - `integration_token(user_id, provider, token_enc)`、`integration_state(...)` … skiwi・skawau の OAuth トークン（暗号化）と認可の途中の state
 - `job_lock(name, holder, expires_at)`, `audit_log(...)`
 - 秘密の値（`*_enc`）は `APP_SECRET` の鍵で暗号化して持つ（lib の `SecretBox` の v2。AES-256-GCM で、文脈 `表.列:id` を AAD にするので、別の行・列に写しても開けない）。
@@ -211,13 +211,25 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 
 ## 10. ソースコード管理（SCM）との連携
 
-- プロジェクトにリポジトリを登録する（GitHub / GitLab / Bitbucket / Forgejo・Gitea）。
+- プロジェクトごと、または全プロジェクト共通でリポジトリを登録する（GitHub / GitLab / Bitbucket / Forgejo・Gitea）。
 - **Webhook**：`POST /hooks/scm/{repoId}`。署名を検証する（GitHub/Forgejo/Gitea/Bitbucket：HMAC-SHA256、GitLab：`X-Gitlab-Token`）。
   push イベントの各コミットのメッセージから `KEY-123` を取り出し、そのプロジェクトのタスクに `task_commit` としてリンクする。
-- **ポーリング**（任意）：アクセストークンを登録したリポジトリは、5分ごとに各サービスの REST API で新しいコミットを取得する（Webhook を設定できない環境向け）。
+- **ポーリング**（任意）：アクセストークンを登録したリポジトリは、5分ごとに各サービスの REST API で新しいコミットと、最近 7 日に更新されたプルリクエスト（新規・マージ・クローズ）を取得する（Webhook を設定できない環境向け）。
+  プルリクエストは毎回 7 日分を読み直すので、読めない回があっても次で拾う（読めなかったリポジトリは SKEA-9211 でログに出す）。イベントを出すのは 1 日以内に更新されたものだけ。
+  ブランチと CI の結果は Webhook だけで届く（ブランチまで読むと、一括監視で API の回数の上限に近づくため）。
 - **一括監視**（`all_repos`）：サービス全体（組織・グループ・サーバー）の Webhook を1つの登録で受ける。リポジトリ名は push の本文
   （`repository.full_name`、GitLab は `project.path_with_namespace`）から取り、`task_commit.repo_name` に保存する。
-  名前に組織名などを入れると、その配下のリポジトリだけを対象にする。ポーリングでは最近更新された20件のリポジトリを確認する。
+  名前に組織名などを入れると、その配下のリポジトリだけを対象にする。ポーリングでは、リポジトリの一覧の更新の日時を見て、前に読んだ後に更新されたものだけ、コミットとプルリクエストを読む
+  （1 回に 100 まで。残りは次の回）。プルリクエストだけの変化を拾うため、ほかのリポジトリも 1 回に 10 件ずつ順番に読む。どこまで読んだかはリポジトリごとに持ち（`scm_repo_cursor`）、
+  読めなかったものは進めない。回数の上限（429）に当たったら 15 分空け、Webhook が 7 日以内に届いていれば 30 分ごとにする。
+- **全プロジェクト共通の接続**（`scm_repo.project_id` が空）：システム管理者が管理画面の「リポジトリ連携」で 1 回つなぐと、全プロジェクトで使われる。
+  - 振り分け：skea のキー（前のキーも）で全プロジェクトのタスクを探し、見つからないキーだけ「コミットのリンクにも使う」カスタムフィールドの値で探す（複数のプロジェクトにあれば、そのすべて）。
+  - プロジェクトごとの使い方（`project_scm`。行が無ければ「使う」）：使う・使わない・選んだリポジトリだけ。プロジェクトの管理者が変えられる。対象外にしたものは、結び付いた行を消さずに見せない。
+  - 重なり：同じリポジトリをプロジェクトの連携も見ていれば（トークンか Webhook が動いているもの）、そのプロジェクトではそちらを優先する。同じタスクの同じコミット・プルリクエスト・ブランチは、
+    どの接続から来ても 1 行にまとめる（同じサービス・ホスト・リポジトリ名で探し、タスクごとに順番に行う）。共通の接続どうしで範囲が重なるものは、登録のときに断る。
+  - プロジェクトの連携と共通の接続は切り替えられる（`project_id` を変えるだけ。ID が変わらないので、Webhook の URL・秘密の値・トークン・結び付いたものは残る）。
+  - 前の版（V44 まで）は `project_id` が空の行を読めない。全ノードを新しい版にしてから共通にし、前の版に戻すときは、先にプロジェクトの連携へ戻す。
+  - トークンには、その持ち主が見られるリポジトリだけが届く。API の回数は持ち主のほかの利用と合わせて数えられる（Bitbucket Cloud は 1 時間に 1,000 回）。持ち主の退職・権限の変更・トークンの期限で止まり、管理画面に最後の失敗が出る。
 - リンクしたときは `commit_linked` イベント（自動化のトリガー）を出す。
 - **プルリクエスト**（GitHub・Forgejo・Gitea・spiwakawaka の `pull_request`）：タイトル・説明・ブランチ名のタスクキーで、
   タスクに `task_pull` としてリンクし、タスクの画面に状態（オープン・マージ済み・クローズ）を出す。新しくリンクしたら `pull.linked`、

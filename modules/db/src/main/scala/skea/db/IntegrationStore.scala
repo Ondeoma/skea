@@ -65,9 +65,9 @@ final case class QueueRow(id: UUID,
                           depth: Int,
                           attempts: Int)
 
-/** secret・token は開いた値（開けなければ None）. hasToken はトークンを保存しているか. */
+/** secret・token は開いた値（開けなければ None）. hasToken はトークンを保存しているか. projectId が空なら、全プロジェクト共通の接続. */
 final case class RepoRow(id: UUID,
-                         projectId: UUID,
+                         projectId: Option[UUID],
                          provider: String,
                          name: String,
                          webUrl: String,
@@ -82,7 +82,11 @@ final case class RepoRow(id: UUID,
                          backfill: Option[Json] = None,
                          hookRegisteredAt: Option[Instant] = None,
                          hookError: Option[String] = None,
-                         lastHookAt: Option[Instant] = None)
+                         lastHookAt: Option[Instant] = None,
+                         lastError: Option[String] = None,
+                         lastErrorAt: Option[Instant] = None) {
+  def shared: Boolean = projectId.isEmpty
+}
 
 /**
  * Webhook（送信）・自動化・SCM の設定と送信待ち。
@@ -384,7 +388,7 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
   // ---------------------------------------------------------------- SCM
 
   private final case class RepoRaw(id: UUID,
-                                   projectId: UUID,
+                                   projectId: Option[UUID],
                                    provider: String,
                                    name: String,
                                    webUrl: String,
@@ -399,7 +403,9 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
                                    backfill: Option[String],
                                    hookRegisteredAt: Option[Instant],
                                    hookError: Option[String],
-                                   lastHookAt: Option[Instant]) {
+                                   lastHookAt: Option[Instant],
+                                   lastError: Option[String],
+                                   lastErrorAt: Option[Instant]) {
     def row: RepoRow = RepoRow(
       id,
       projectId,
@@ -417,13 +423,15 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
       backfill.flatMap(io.circe.parser.parse(_).toOption),
       hookRegisteredAt,
       hookError,
-      lastHookAt
+      lastHookAt,
+      lastError,
+      lastErrorAt
     )
   }
 
   private val repoCols =
     fr"""select id, project_id, provider, name, web_url, api_url, secret_enc, secret, token_enc, branch, last_polled_at, last_sha,
-         all_repos, backfill::text, hook_registered_at, hook_error, last_hook_at from scm_repo"""
+         all_repos, backfill::text, hook_registered_at, hook_error, last_hook_at, last_error, last_error_at from scm_repo"""
 
   private def repoList(where: Fragment): IO[List[RepoRow]] =
     tx((repoCols ++ where).query[RepoRaw].to[List]).map(_.map(_.row))
@@ -432,10 +440,27 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
 
   def repo(id: UUID): IO[Option[RepoRow]] = repoList(fr"where id = $id").map(_.headOption)
 
-  def pollableRepos: IO[List[RepoRow]] = repoList(fr"where token_enc is not null")
+  /** 全プロジェクト共通の接続. */
+  def sharedRepos: IO[List[RepoRow]] = repoList(fr"where project_id is null order by provider, name")
+
+  /** プロジェクトごとの連携のすべて（共通の接続と重なるかを見るため）. */
+  def ownRepos: IO[List[RepoRow]] = repoList(fr"where project_id is not null order by name")
+
+  /**
+   * 定期の取り込みで、いま読むもの. Webhook が届いているもの（7 日以内）は、取りこぼしの備えだけなので 30 分ごとにする.
+   * 相手の回数の上限に当たったものは next_poll_at まで待つ.
+   */
+  def pollableRepos: IO[List[RepoRow]] = repoList(
+    fr"""where token_enc is not null and (next_poll_at is null or next_poll_at <= now())
+         and not coalesce(last_hook_at > now() - interval '7 days' and last_polled_at > now() - interval '28 minutes', false)"""
+  )
+
+  /** 共通の接続にする（None）・プロジェクトの連携に戻す. */
+  def setRepoProject(id: UUID, projectId: Option[UUID]): IO[Unit] =
+    tx(sql"update scm_repo set project_id = $projectId where id = $id".update.run.void)
 
   /** secret は Webhook の署名の秘密、token はポーリングのアクセストークン（どちらも暗号化して持つ）. */
-  def createRepo(projectId: UUID, r: RepoReq, secret: String, token: Option[String]): IO[UUID] = tx {
+  def createRepo(projectId: Option[UUID], r: RepoReq, secret: String, token: Option[String]): IO[UUID] = tx {
     val id = UUID.randomUUID()
     sql"""insert into scm_repo (id, project_id, provider, name, web_url, api_url, secret_enc, token_enc, branch, all_repos)
           values ($id, $projectId, ${r.provider}, ${r.name}, ${r.webUrl}, ${r.apiUrl}, ${seal(
@@ -491,6 +516,13 @@ final class IntegrationStore(xa: Transactor[IO], box: SecretBox) extends TxStore
   def touchHook(id: UUID): IO[Unit] = tx(sql"update scm_repo set last_hook_at = now() where id = $id".update.run.void)
 
   def markPolled(id: UUID, lastSha: Option[String]): IO[Unit] = tx(
-    sql"update scm_repo set last_polled_at = now(), last_sha = coalesce($lastSha, last_sha) where id = $id".update.run.void
+    sql"""update scm_repo set last_polled_at = now(), last_sha = coalesce($lastSha, last_sha), last_error = null,
+          last_error_at = null, next_poll_at = null where id = $id""".update.run.void
+  )
+
+  /** 定期の取り込みの失敗を残す. next があれば、その時まで読まない（回数の上限）. */
+  def markPollError(id: UUID, error: String, next: Option[Instant] = None): IO[Unit] = tx(
+    sql"""update scm_repo set last_error = ${error.take(500)}, last_error_at = now(), next_poll_at = $next
+          where id = $id""".update.run.void
   )
 }

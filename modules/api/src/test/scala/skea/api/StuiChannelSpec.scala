@@ -112,7 +112,6 @@ class StuiChannelSpec extends ApiDbSuite {
         hooks,
         stui,
         env.engine,
-        null,
         env.sess,
         env.access,
         cfg
@@ -205,7 +204,6 @@ class StuiChannelSpec extends ApiDbSuite {
         hooks,
         stui,
         env.engine,
-        null,
         env.sess,
         env.access,
         cfg

@@ -9,7 +9,7 @@ import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import org.scalajs.dom
 import scala.util.{Failure, Success}
 
-// 管理（システム管理者）: ユーザー・エージェント専用アカウント・プロジェクト・監査ログ
+// 管理（システム管理者）: ユーザー・エージェント専用アカウント・プロジェクト・共通のリポジトリ連携・監査ログ
 case class State(tab: RV[String] = RV("users"),
                  users: RV[List[UserDto]] = RV(Nil),
                  q: RV[String] = RV(""),
@@ -31,7 +31,7 @@ case class State(tab: RV[String] = RV("users"),
                  aq: RV[String] = RV(""))
 
 /** タブ（URL の ?tab= に残す. 読み込み直しても同じタブを開く）. */
-val tabs = List("users" -> "ユーザー", "agents" -> "エージェント", "projects" -> "プロジェクト", "audit" -> "監査ログ")
+val tabs = List("users" -> "ユーザー", "agents" -> "エージェント", "projects" -> "プロジェクト", "scm" -> "リポジトリ連携", "audit" -> "監査ログ")
 
 def initState() =
   State(tab = RV(Option(new dom.URL(dom.window.location.href).searchParams.get("tab")).filter(t => tabs.exists(_._1 == t)).getOrElse("users")))
@@ -273,6 +273,7 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
         </table>
       </div>
     </div>
+    <AdminScm v-if='isTab(s, "scm")' />
     <div v-if='isTab(s, "audit")'>
       <div class="toolbar"><input type="search" v-model="s.aq" placeholder="操作・操作者・詳細で絞り込み（直近 200 件）" class="grow"></div>
       <div class="table-wrap">

@@ -161,7 +161,7 @@ MCP のツール: `search_tasks`・`get_task`・`create_task`・`update_task`・
 
 ## 連携の設定
 
-- **GitHub / GitLab / Bitbucket / spiwakawaka**: プロジェクトの「設定 → リポジトリ連携」でリポジトリを追加し、表示された Webhook の URL と秘密の値（追加したときと作り直したときだけ表示）を
+- **GitHub / GitLab / Bitbucket / spiwakawaka**: 管理画面の「リポジトリ連携」（全プロジェクト共通）か、プロジェクトの「設定 → リポジトリ連携」（そのプロジェクトだけ）でリポジトリを追加し、表示された Webhook の URL と秘密の値（追加したときと作り直したときだけ表示）を
   リポジトリの Webhook（push とプルリクエストのイベント、JSON）に設定します。`KEY-123` を次のところに書くと、タスクにリンクされます。
   - コミットメッセージ → コミット
   - プルリクエスト（GitLab はマージリクエスト）のタイトル・説明・ブランチ名 → プルリクエスト（マージで自動化の `pull.merged`）

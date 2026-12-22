@@ -120,7 +120,16 @@ object Main extends IOApp.Simple {
           lock,
           cfg.api
         )
-        scm = new ScmService(integ, tasks, projects, hub, new ScmApi(outHttp), lock)
+        scmStore = new ScmStore(xa)
+        scm = new ScmService(
+          integ,
+          tasks,
+          scmStore,
+          new ScmTargets(integ, tasks, projects, scmStore),
+          hub,
+          new ScmApi(outHttp),
+          lock
+        )
         mailer = cfg.smtp.map(new SmtpMailer(_))
         tplStore = new TemplateStore(xa)
         emojis = new EmojiStore(xa, cfg.api.customEmojiMax)
@@ -238,11 +247,11 @@ object Main extends IOApp.Simple {
               hooks,
               stuiCh,
               engine,
-              scm,
               sess,
               access,
               cfg.api
             ).routes <+>
+            new ScmRoutes(integ, scmStore, projects, activity, scm, sess, access, cfg.api).routes <+>
             new TemplateRoutes(tplStore, tplSvc, imports, activity, sess, access).routes <+>
             new StreamRoutes(feed, sess, access).routes <+>
             new OAuthRoutes(new OAuthStore(xa), tasks, projects, activity, sess, access, cfg.api).routes <+>

@@ -10,13 +10,12 @@ import org.http4s.circe.CirceEntityCodec.*
 import sbirds.auth.Crypto
 import skea.core.*
 import skea.db.*
-import skea.integrations.ScmProvider
 import skea.shared.*
 
 import java.time.Instant
 import java.util.UUID
 
-/** 連携の設定（Webhook・自動化・リポジトリ）と、外部からの受信（SCM・自動化の Webhook）。 */
+/** 連携の設定（Webhook・自動化）と、外部からの受信（自動化の Webhook）。リポジトリ連携は ScmRoutes。 */
 final class IntegrationRoutes(integ: IntegrationStore,
                               projects: ProjectStore,
                               users: UserStore,
@@ -24,7 +23,6 @@ final class IntegrationRoutes(integ: IntegrationStore,
                               webhooks: WebhookService,
                               stui: StuiChannels,
                               automation: AutomationEngine,
-                              scm: ScmService,
                               val sessions: SessionAuth,
                               val access: ProjectAccess,
                               cfg: ApiConfig) extends RouteSupport {
@@ -50,15 +48,6 @@ final class IntegrationRoutes(integ: IntegrationStore,
     case req @ DELETE -> Root / "api" / "automations" / UuidVar(id) => deleteAutomation(req, id)
     case req @ POST -> Root / "api" / "automations" / UuidVar(id) / "run" => postAutomationRun(req, id)
     case req @ POST -> Root / "hooks" / "automation" / token => postHooksAutomation(req, token)
-    case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "repos" => getProjectRepos(req, pid)
-    case req @ POST -> Root / "api" / "projects" / UuidVar(pid) / "repos" => postProjectRepos(req, pid)
-    case req @ PUT -> Root / "api" / "repos" / UuidVar(id) => putRepo(req, id)
-    case req @ DELETE -> Root / "api" / "repos" / UuidVar(id) => deleteRepo(req, id)
-    case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "poll" => postRepoPoll(req, id)
-    case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "backfill" => postRepoBackfill(req, id)
-    case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "secret" => postRepoSecret(req, id)
-    case req @ POST -> Root / "api" / "repos" / UuidVar(id) / "hook" => postRepoHook(req, id)
-    case req @ POST -> Root / "hooks" / "scm" / UuidVar(id) => postHooksScm(req, id)
   }
 
   /** 署名の秘密は、作ったとき・作り直したとき（shown）だけ返す. stui のチャンネル・受信 Webhook の URL は返さない. */
@@ -198,27 +187,6 @@ final class IntegrationRoutes(integ: IntegrationStore,
           r.scheduledRuns
         )
       )
-    )
-
-  /** 署名の秘密は、作ったとき・作り直したとき（shown）だけ返す. */
-  private def repoDto(r: RepoRow, shown: Option[String] = None) =
-    RepoDto(
-      r.id,
-      r.provider,
-      r.name,
-      r.webUrl,
-      r.apiUrl,
-      r.branch,
-      hookUrl(r),
-      shown,
-      r.hasToken,
-      r.lastPolledAt,
-      r.allRepos,
-      r.secret.isDefined,
-      r.backfill.flatMap(_.as[RepoBackfillDto].toOption),
-      r.hookRegisteredAt,
-      r.hookError,
-      r.lastHookAt
     )
 
   /** 受信 Webhook のトリガーなら、新しい秘密の値（すでにあるルールでは保存されている値を使い続ける）。 */
@@ -409,126 +377,6 @@ final class IntegrationRoutes(integ: IntegrationStore,
       val j = if b.trim.isEmpty then Json.obj() else io.circe.parser.parse(b).getOrElse(Json.fromString(b))
       respond(automation.incoming(token, j))(n => Accepted(Json.obj("queued" -> n.asJson)))
     }
-
-  private def getProjectRepos(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.View)((_, r) =>
-      integ.repos(pid).flatMap(rs =>
-        Ok(rs.map(repoDto(_)))
-      )
-    )
-
-  private def postProjectRepos(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Admin)((s, _) =>
-      body[RepoReq](req)(r =>
-        ScmProvider.parse(r.provider) match {
-          case None => err(ErrorCode.ScmProviderInvalid)
-          case Some(_) if (r.name.trim.isEmpty && !r.allRepos.contains(true)) || !httpUrl(r.webUrl) =>
-            err(ErrorCode.ScmRepoNameAndUrlRequired)
-          case Some(_) if r.apiUrl.exists(u => u.trim.nonEmpty && !httpUrl(u)) =>
-            err(ErrorCode.ScmApiUrlInvalid)
-          case Some(p) =>
-            val secret = Crypto.randomToken(24)
-            integ.createRepo(
-              pid,
-              r.copy(provider = p.asString, name = r.name.trim),
-              secret,
-              r.token.filter(_.trim.nonEmpty)
-            )
-              .flatMap(id =>
-                activity.auditBy(s, "repo.create", pid, Json.obj("name" -> r.name.asJson)) *>
-                  integ.repo(id).flatMap(x => Created(x.map(repoDto(_, Some(secret)))))
-              )
-        }
-      )
-    )
-
-  private def putRepo(req: Request[IO], id: UUID): IO[Response[IO]] =
-    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, old) =>
-      body[RepoReq](req)(r =>
-        ScmProvider.parse(r.provider) match {
-          case None => err(ErrorCode.ScmProviderInvalid)
-          case Some(_) if !httpUrl(r.webUrl) || r.apiUrl.exists(u => u.trim.nonEmpty && !httpUrl(u)) =>
-            err(ErrorCode.UrlSchemeInvalid)
-          case Some(p) =>
-            // 送り先（プロバイダ・URL）を変えたら、保存してあるトークンは捨てる（別のサーバーへトークンを送らせない）
-            val moved = old.provider != p.asString || old.webUrl != r.webUrl ||
-              old.apiUrl.filter(_.trim.nonEmpty) != r.apiUrl.filter(_.trim.nonEmpty)
-            val newToken = r.token.filter(_.trim.nonEmpty)
-            integ.updateRepo(
-              id,
-              r.copy(provider = p.asString),
-              newToken,
-              r.token.contains("") || (moved && newToken.isEmpty)
-            ) *>
-              activity.auditBy(s, "repo.update", old.projectId) *> NoContent()
-        }
-      )
-    )
-
-  private def deleteRepo(req: Request[IO], id: UUID): IO[Response[IO]] =
-    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) =>
-      integ.deleteRepo(id) *> activity.auditBy(s, "repo.delete", r.projectId) *> NoContent()
-    )
-
-  private def postRepoPoll(req: Request[IO], id: UUID): IO[Response[IO]] =
-    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((_, r) =>
-      respond(scm.poll(r))(n => Ok(Json.obj("linked" -> n.asJson)))
-    )
-
-  /** 過去の分（コミット・プルリクエスト・ブランチ）の取り込みを裏で始める. 進み具合はリポジトリの一覧の backfill で見る. */
-  private def postRepoBackfill(req: Request[IO], id: UUID): IO[Response[IO]] =
-    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) =>
-      body[RepoBackfillReq](req)(b =>
-        b.since.map(_.trim).filter(_.nonEmpty).traverse(d =>
-          scala.util.Try(java.time.LocalDate.parse(d)).toOption
-        ) match {
-          case None => err(ErrorCode.ScmBackfillSinceInvalid)
-          case Some(since) =>
-            respond(scm.startBackfill(r, since))(st =>
-              activity.auditBy(
-                s,
-                "repo.backfill",
-                r.projectId,
-                Json.obj("repo" -> r.id.asJson, "since" -> st.since.asJson)
-              ) *>
-                Accepted(st)
-            )
-        }
-      )
-    )
-
-  /** Webhook の署名の秘密を作り直す（新しい値は、この応答でだけ返す）. */
-  /**
-   * 秘密の値を作り直す. 画面から Webhook を登録してあれば、相手の Webhook の秘密の値も合わせる（失敗しても作り直しは止めず、
-   * わけはリポジトリの hookError に残す）.
-   */
-  private def postRepoSecret(req: Request[IO], id: UUID): IO[Response[IO]] =
-    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) => {
-      val secret = Crypto.randomToken(24)
-      integ.resetRepoSecret(id, secret) *> activity.auditBy(s, "repo.secret_reset", r.projectId) *>
-        IO.whenA(r.hookRegisteredAt.isDefined && r.hasToken)(
-          integ.repo(id).flatMap(_.traverse_(x => scm.registerHook(x, hookUrl(x)).void))
-        ) *>
-        integ.repo(id).flatMap(x => Ok(x.map(repoDto(_, Some(secret)))))
-    })
-
-  /** 相手のサービスに Webhook を API で登録する（同じ URL があれば上書き）. トークンに Webhook を書く権限が要る. */
-  private def postRepoHook(req: Request[IO], id: UUID): IO[Response[IO]] =
-    withItem(req, integ.repo(id), "リポジトリ")(_.projectId)((s, r) =>
-      respond(scm.registerHook(r, hookUrl(r)))(res =>
-        activity.auditBy(s, "repo.hook_registered", r.projectId) *>
-          integ.repo(id).flatMap(x =>
-            Ok(x.map(y => RepoHookDto(res.created, res.updated, res.failed, repoDto(y))))
-          )
-      )
-    )
-
-  private def hookUrl(r: RepoRow): String = s"${cfg.publicUrl}/hooks/scm/${r.id}"
-
-  private def postHooksScm(req: Request[IO], id: UUID): IO[Response[IO]] =
-    req.body.compile.to(Array).flatMap(b =>
-      respond(scm.receive(id, req.headers, b))(n => Ok(Json.obj("linked" -> n.asJson)))
-    )
 }
 
 object IntegrationRoutes {

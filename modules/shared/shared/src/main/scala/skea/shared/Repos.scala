@@ -23,7 +23,9 @@ final case class RepoDto(id: UUID,
                          backfill: Option[RepoBackfillDto] = None,
                          hookRegisteredAt: Option[Timestamp] = None,
                          hookError: Option[String] = None,
-                         lastHookAt: Option[Timestamp] = None) derives Encoder.AsObject, Decoder
+                         lastHookAt: Option[Timestamp] = None,
+                         lastError: Option[String] = None,
+                         lastErrorAt: Option[Timestamp] = None) derives Encoder.AsObject, Decoder
 
 /** 画面から Webhook を登録した結果（作った・上書きした数と、登録できなかった先. 一括監視の spiwakawaka はリポジトリごと）. */
 final case class RepoHookDto(created: Int, updated: Int, failed: List[String], repo: RepoDto)
@@ -52,3 +54,58 @@ final case class RepoReq(provider: String,
                          branch: Option[String],
                          token: Option[String],
                          allRepos: Option[Boolean]) derives Encoder.AsObject, Decoder
+
+// ------------------------------------------------------------------ 全プロジェクト共通の接続
+
+/** 共通の接続の使い方. on は使う（既定）、off は使わない、selected は選んだリポジトリ（repos. owner/repo の小文字）だけ. */
+final case class ScmUsage(mode: String, repos: List[String] = Nil) derives Encoder.AsObject, Decoder {
+  def allows(repo: String): Boolean = mode match {
+    case ScmUsage.Off => false
+    case ScmUsage.Selected => repos.contains(repo.trim.toLowerCase)
+    case _ => true
+  }
+}
+
+object ScmUsage {
+  val On = "on"
+  val Off = "off"
+  val Selected = "selected"
+  val default: ScmUsage = ScmUsage(On)
+
+  /** 入力をそろえる（リポジトリは小文字にし、空と重複を除く. selected でなければ持たない）. 正しくなければ None. */
+  def clean(u: ScmUsage): Option[ScmUsage] = {
+    val repos = u.repos.map(_.trim.toLowerCase.stripPrefix("/").stripSuffix("/")).filter(_.nonEmpty).distinct
+    u.mode match {
+      case On | Off => Some(ScmUsage(u.mode))
+      case Selected if repos.nonEmpty && repos.size <= 200 && repos.forall(r => r.length <= 200 && r.contains('/')) =>
+        Some(ScmUsage(Selected, repos))
+      case _ => None
+    }
+  }
+}
+
+/** プロジェクトの設定に出す、共通の接続（トークン・Webhook の URL・秘密の値は含めない）. */
+final case class SharedRepoDto(provider: String,
+                               name: String,
+                               webUrl: String,
+                               allRepos: Boolean,
+                               lastPolledAt: Option[Timestamp],
+                               lastHookAt: Option[Timestamp],
+                               failing: Boolean) derives Encoder.AsObject, Decoder
+
+final case class ProjectScmDto(usage: ScmUsage, shared: List[SharedRepoDto]) derives Encoder.AsObject, Decoder
+
+/** 管理画面の、共通の接続と結び付いているタスク・プロジェクトの数. */
+final case class AdminRepoDto(repo: RepoDto, tasks: Int, projects: Int) derives Encoder.AsObject, Decoder
+
+/** 管理画面の、プロジェクトごとの使い方. ownRepos はそのプロジェクトだけの連携の数. */
+final case class AdminScmProjectDto(projectId: UUID, key: String, name: String, usage: ScmUsage, ownRepos: Int)
+  derives Encoder.AsObject, Decoder
+
+final case class AdminScmDto(repos: List[AdminRepoDto], projects: List[AdminScmProjectDto]) derives Encoder.AsObject,
+    Decoder
+
+final case class ProjectScmReq(projectId: UUID, usage: ScmUsage) derives Encoder.AsObject, Decoder
+
+/** 共通の接続を、プロジェクトの連携に戻す先. */
+final case class UnshareRepoReq(projectId: UUID) derives Encoder.AsObject, Decoder

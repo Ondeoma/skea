@@ -64,7 +64,17 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
       new JobLock(xa, "test"),
       apiCfg
     )
-    // 自動化・Webhook・リポジトリ連携（外部への送信はしない）
+    val scmStore = new ScmStore(xa)
+    val scm = new ScmService(
+      integ,
+      tasks,
+      scmStore,
+      new ScmTargets(integ, tasks, projects, scmStore),
+      hub,
+      new skea.integrations.ScmApi(Client.fromHttpApp(scmApp)),
+      new JobLock(xa, "test-scm")
+    )
+    // 自動化・Webhook（外部への送信はしない）
     private val noHttp = Client.fromHttpApp(HttpApp.notFound[IO])
     private val stuiCh = new StuiChannels(new sbirds.links.IntegrationTokenStore(xa), noHttp, box, apiCfg)
     private val integration = new IntegrationRoutes(
@@ -75,14 +85,6 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
       new WebhookService(integ, noHttp, apiCfg, stuiCh),
       stuiCh,
       engine,
-      new ScmService(
-        integ,
-        tasks,
-        projects,
-        hub,
-        new skea.integrations.ScmApi(Client.fromHttpApp(scmApp)),
-        new JobLock(xa, "test-scm")
-      ),
       sess,
       access,
       apiCfg
@@ -90,6 +92,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
     val rest: HttpRoutes[IO] =
       new ProjectRoutes(projects, tasks, users, activity, svc, hub, files, pending, sess, access, apiCfg).routes <+>
         integration.routes <+>
+        new ScmRoutes(integ, scmStore, projects, activity, scm, sess, access, apiCfg).routes <+>
         new TaskRoutes(
           tasks,
           users,

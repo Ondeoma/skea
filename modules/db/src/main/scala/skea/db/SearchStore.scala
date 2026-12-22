@@ -99,7 +99,7 @@ final class SearchStore(xa: Transactor[IO], tasks: TaskStore) extends TxStore(xa
             Right(fr"exists(select 1 from attachment x where x.task_id = t.id)")
           case "subtasks" | "subtask" | "サブタスク" =>
             Right(fr"exists(select 1 from task x where x.parent_id = t.id and x.deleted_at is null)")
-          case "commits" | "commit" | "コミット" => Right(fr"exists(select 1 from task_commit x where x.task_id = t.id)")
+          case "commits" | "commit" | "コミット" => Right(tasks.hasCommits)
           case "comments" | "comment" | "コメント" =>
             Right(fr"exists(select 1 from comment x where x.task_id = t.id and x.deleted_at is null)")
           case "links" | "link" | "リンク" =>

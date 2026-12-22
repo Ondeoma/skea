@@ -10,12 +10,14 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
+import org.http4s.client.UnexpectedStatus
 import skea.core.*
 import skea.db.*
 import skea.integrations.*
 import skea.shared.*
 
 import java.nio.charset.StandardCharsets
+import java.time.Instant
 import java.util.UUID
 import scala.concurrent.duration.*
 
@@ -25,7 +27,8 @@ import scala.concurrent.duration.*
  */
 final class ScmService(integ: IntegrationStore,
                        tasks: TaskStore,
-                       projects: ProjectStore,
+                       scm: ScmStore,
+                       targets: ScmTargets,
                        hub: EventHub,
                        api: ScmApi,
                        lock: JobLock) {
@@ -86,119 +89,100 @@ final class ScmService(integ: IntegrationStore,
 
   /** 一括監視で組織名などを指定したときは、その配下のリポジトリだけ（ほかは false）。 */
   private def inScope(r: RepoRow, repo: Option[String]): Boolean =
-    Option.when(r.allRepos)(r.name.trim.toLowerCase).filter(_.nonEmpty).forall(o =>
-      repo.exists(_.toLowerCase.startsWith(o + "/"))
-    )
+    !r.allRepos || r.name.trim.isEmpty || repo.exists(ScmTargets.covers(r, _))
 
   /**
-   * 文章に含まれるキーのタスク。プロジェクトのキーのもの（SKEA-12）と、「コミットのリンクにも使う」カスタムフィールドの値に
-   * 含まれるもの（移行元の Jira の課題キーなど）。重複は除く。返すのは (タスク, 今のプロジェクト)
-   * （別のプロジェクトへ移したタスクも、前のキーで見つかる. 出来事は今のプロジェクトに出す）。
+   * 結び付ける先を決めて、1 件ずつ f で結び付け、数を合わせる. item は（リポジトリ名, キーを探す文章）.
    */
-  private def taskIds(p: Project, text: String): IO[List[(UUID, UUID)]] = {
-    val keys = TaskKeys.extract(text)
-    (tasks.idsByKeys(p.id, keys.filter(_.startsWith(p.key + "-"))), tasks.idsByFieldKeys(p.id, keys))
-      .mapN((own, byField) => (own.values.toList ++ byField.map(_._2)).distinct)
-      .flatMap(ids => tasks.projectsOf(ids).map(ps => ids.flatMap(id => ps.get(id).map(id -> _))))
+  private def linkEach[A](r: RepoRow, as: List[A])(item: A => (Option[String], String))(
+    f: (A, String, ScmTarget) => IO[Int]): IO[Int] = {
+    val xs = as.map(a => (a, item(a))).collect {
+      case (a, (repo, text)) if inScope(r, repo) =>
+        (a, repo.getOrElse(r.name), text)
+    }
+    targets.resolve(r, xs.map((_, repo, text) => repo -> text)).flatMap(ts =>
+      xs.zip(ts).traverse { case ((a, repo, _), to) => to.traverse(f(a, repo, _)).map(_.sum) }.map(_.sum)
+    )
   }
 
   /**
    * ブランチを、名前のタスクIDでタスクにリンクする（push のたびに呼ぶ. あれば URL を新しくし、消されたら消した印を付ける）。
    * 新しくリンクした数を返す。
    */
-  def linkBranches(r: RepoRow, bs: List[ScmBranch]): IO[Int] =
-    projects.find(r.projectId).flatMap {
-      case None => IO.pure(0)
-      case Some(p) =>
-        bs.filter(b => inScope(r, b.repo)).traverse { b =>
-          val repo = b.repo.getOrElse(r.name)
-          if b.deleted then tasks.markBranchDeleted(r.id, repo, b.name).as(0)
-          else {
-            taskIds(p, b.name.toUpperCase).flatMap(_.traverse((tid, _) =>
-              tasks.linkBranch(tid, r.id, repo, b.name, safeUrl(b.url)).map(n => if n then 1 else 0)
-            )).map(_.sum)
-          }
-        }.map(_.sum)
-    }
+  def linkBranches(r: RepoRow, bs: List[ScmBranch]): IO[Int] = {
+    val (gone, live) = bs.filter(b => inScope(r, b.repo)).partition(_.deleted)
+    gone.traverse_(b => tasks.markBranchDeleted(r.id, b.repo.getOrElse(r.name), b.name)) *>
+      linkEach(r, live)(b => (b.repo, b.name.toUpperCase))((b, repo, to) =>
+        tasks.linkBranch(to.taskId, r.id, repo, b.name, safeUrl(b.url)).map(n => if n then 1 else 0)
+      )
+  }
 
-  /** コミットをメッセージのタスクIDでタスクにリンクする。emit が false なら出来事を出さない（過去の分の取り込み）。 */
-  def linkAll(r: RepoRow, commits: List[ScmCommit], emit: Boolean = true): IO[Int] =
-    projects.find(r.projectId).flatMap {
-      case None => IO.pure(0)
-      case Some(p) =>
-        commits.filter(c => inScope(r, c.repo)).traverse { c =>
-          val repo = c.repo.getOrElse(r.name)
-          taskIds(p, c.message).flatMap(_.traverse { (tid, pid) =>
-            tasks.linkCommit(tid, r.id, repo, c.sha, c.message, safeUrl(c.url), c.author, c.branch, c.at).flatMap {
-              isNew =>
-                if !isNew then IO.pure(0)
-                else if !emit then IO.pure(1)
-                else
-                  hub.emitSystem(
-                    pid,
-                    Some(tid),
-                    "scm",
-                    EventKind.CommitLinked,
-                    Json.obj(
-                      "sha" -> c.sha.asJson,
-                      "message" -> c.message.take(500).asJson,
-                      "url" -> safeUrl(c.url).asJson,
-                      "author" -> c.author.asJson,
-                      "repo" -> repo.asJson,
-                      "branch" -> c.branch.asJson
-                    )
-                  ).as(1)
-            }
-          }).map(_.sum)
-        }.map(_.sum)
-    }
+  /** コミットをメッセージのタスクIDでタスクにリンクする。emit が false のものは出来事を出さない（過去の分の取り込み）。 */
+  def linkAll(r: RepoRow, commits: List[ScmCommit], emit: ScmCommit => Boolean = _ => true): IO[Int] =
+    linkEach(r, commits)(c => (c.repo, c.message))((c, repo, to) =>
+      tasks.linkCommit(to.taskId, r.id, repo, c.sha, c.message, safeUrl(c.url), c.author, c.branch, c.at).flatMap {
+        case false => IO.pure(0)
+        case true if !emit(c) => IO.pure(1)
+        case true =>
+          hub.emitSystem(
+            to.projectId,
+            Some(to.taskId),
+            "scm",
+            EventKind.CommitLinked,
+            Json.obj(
+              "sha" -> c.sha.asJson,
+              "message" -> c.message.take(500).asJson,
+              "url" -> safeUrl(c.url).asJson,
+              "author" -> c.author.asJson,
+              "repo" -> repo.asJson,
+              "branch" -> c.branch.asJson
+            )
+          ).as(1)
+      }
+    )
 
   private def text(body: Array[Byte]): String = new String(body, StandardCharsets.UTF_8)
 
   /** 画面のリンクにしてよい URL（http・https）だけ。ほかは空。 */
   private def safeUrl(u: String): String = skea.shared.Urls.http(u).getOrElse("")
 
+  /** Webhook のプルリクエストを結び付ける（数は、すでにあって状態を書き直しただけのものも含む）。 */
+  private def linkPull(r: RepoRow, pr: ScmPull): IO[Int] = linkPulls(r, List(pr), _ => true, onlyNew = false)
+
   /**
    * プルリクエストを、タイトル・説明・ブランチ名のタスクキーでタスクにリンクする。
    * 新しくリンクしたら pull.linked、マージされたら pull.merged を出す（自動化のトリガー。マージでタスクを完了にするなど）。
-   * emit が false なら出さない（過去の分の取り込み. 古いマージで自動化が動かないように. 数は新しく紐付けたものだけ）。
+   * emit が false のものは出さない（過去の分の取り込み. 古いマージで自動化が動かないように）。
+   * onlyNew なら、数えるのは新しく紐付けたものだけ（過去の分・同じものを何度も読む定期の取り込み）。
    */
-  def linkPull(r: RepoRow, pr: ScmPull, emit: Boolean = true): IO[Int] =
-    projects.find(r.projectId).flatMap {
-      case None => IO.pure(0)
-      case Some(p) =>
-        val repo = pr.repo.getOrElse(r.name)
-        if !inScope(r, Some(repo)) then IO.pure(0)
-        else {
-          taskIds(p, pr.title + "\n" + pr.body + "\n" + pr.branch.getOrElse("").toUpperCase).flatMap(_.traverse {
-            (tid, pid) =>
-              tasks.linkPull(
-                tid,
-                r.id,
-                repo,
-                pr.number,
-                pr.title.take(300),
-                safeUrl(pr.url),
-                pr.state,
-                pr.branch,
-                pr.headSha
-              )
-                .flatMap { prev =>
-                  val detail = Json.obj(
-                    "number" -> pr.number.asJson,
-                    "title" -> pr.title.take(300).asJson,
-                    "url" -> safeUrl(pr.url).asJson,
-                    "repo" -> repo.asJson,
-                    "branch" -> pr.branch.asJson,
-                    "state" -> pr.state.asJson
-                  )
-                  val linked = hub.emitSystem(pid, Some(tid), "scm", EventKind.PullLinked, detail).whenA(prev.isEmpty)
-                  val merged = hub.emitSystem(pid, Some(tid), "scm", EventKind.PullMerged, detail)
-                    .whenA(pr.state == "merged" && !prev.contains("merged"))
-                  // 過去の分の取り込み（emit なし）では、新しく紐付けたものだけを数える（すでにあれば状態を書き直すだけ）
-                  (linked *> merged).whenA(emit).as(if !emit && prev.isDefined then 0 else 1)
-                }
-          }).map(_.sum)
+  private def linkPulls(r: RepoRow, prs: List[ScmPull], emit: ScmPull => Boolean, onlyNew: Boolean = true): IO[Int] =
+    linkEach(r, prs)(pr =>
+      (Some(pr.repo.getOrElse(r.name)), s"${pr.title}\n${pr.body}\n${pr.branch.getOrElse("").toUpperCase}")
+    ) {
+      (pr, repo, to) =>
+        tasks.linkPull(
+          to.taskId,
+          r.id,
+          repo,
+          pr.number,
+          pr.title.take(300),
+          safeUrl(pr.url),
+          pr.state,
+          pr.branch,
+          pr.headSha
+        ).flatMap { prev =>
+          val detail = Json.obj(
+            "number" -> pr.number.asJson,
+            "title" -> pr.title.take(300).asJson,
+            "url" -> safeUrl(pr.url).asJson,
+            "repo" -> repo.asJson,
+            "branch" -> pr.branch.asJson,
+            "state" -> pr.state.asJson
+          )
+          def event(kind: String) = hub.emitSystem(to.projectId, Some(to.taskId), "scm", kind, detail)
+          val linked = event(EventKind.PullLinked).whenA(prev.isEmpty)
+          val merged = event(EventKind.PullMerged).whenA(pr.state == "merged" && !prev.contains("merged"))
+          (linked *> merged).whenA(emit(pr)).as(if onlyNew && prev.isDefined then 0 else 1)
         }
     }
 
@@ -250,27 +234,141 @@ final class ScmService(integ: IntegrationStore,
     }
 
   private def pollWith(r: RepoRow, p: ScmProvider, token: String): Res[Int] =
-    sbirds.observe.Telemetry.span("scm.poll", "scm.provider" -> r.provider) {
-      val commits =
-        if !r.allRepos then api.recentCommits(p, r.webUrl, r.apiUrl, r.name, r.branch, token)
+    sbirds.observe.Telemetry.span("scm.poll", "scm.provider" -> r.provider)(
+      if r.allRepos then pollAll(r, p, token) else pollOne(r, p, token)
+    )
+
+  /** 出来事を出すのは、この時刻より後のもの（つないだ直後や長く止まった後に、古いマージで自動化が一斉に動かないように）。 */
+  private def eventsFrom(now: Instant): Instant = now.minusSeconds(ScmService.EventWindow.toSeconds)
+
+  /** since 以降に更新されたプルリクエストを読み、新しいものと状態の変化（マージ・クローズ）を取り込む. 新しく紐付けた数を返す. */
+  private def readPulls(r: RepoRow,
+                        p: ScmProvider,
+                        token: String,
+                        name: String,
+                        since: Instant,
+                        now: Instant): IO[Int] =
+    api.pullsSince(p, r.webUrl, r.apiUrl, name, token, Some(since))
+      .flatMap(linkPulls(r, _, _.updatedAt.exists(!_.isBefore(eventsFrom(now)))))
+
+  private def pollFailed(r: RepoRow, e: Throwable): Res[Int] = {
+    val limited = ScmService.status(e).contains(429)
+    val code = if limited then ErrorCode.ScmRateLimited else ErrorCode.ScmPollFailed
+    for {
+      _ <- Integrations.called("scm.poll", "error")
+      now <- IO.realTimeInstant
+      _ <- integ.markPollError(
+        r.id,
+        ScmService.explain(e),
+        Option.when(limited)(now.plusSeconds(ScmService.RateLimitWait.toSeconds))
+      )
+      _ <- Log.report(code, s"${r.id}: ${e.getMessage}", e)
+    } yield Left(AppError(if limited then code else ErrorCode.ScmCommitsUnavailable))
+  }
+
+  private def pullsFailed(r: RepoRow, failed: List[(String, Throwable)]): IO[Unit] =
+    failed.headOption.traverse_ { (_, e) =>
+      val which = failed.take(5).map((n, x) => s"$n: ${ScmService.explain(x)}").mkString(" / ")
+      Integrations.called("scm.poll.pulls", "error") *>
+        integ.markPollError(r.id, s"プルリクエストを読めないリポジトリが ${failed.size} 件あります（$which）") *>
+        Log.report(ErrorCode.ScmPullsPollFailed, s"${r.id}: ${failed.size} リポジトリ（$which）", e)
+    }
+
+  /**
+   * 1 つのリポジトリ. プルリクエストは、どこまで読んだかを持たず毎回 PullWindow の分を読み直す（読めなかった回の分は次の回で拾える.
+   * 新しい順の一覧なので、長めにとっても API の回数はほぼ増えない）。確認が PullWindow より長く止まっていたら、その前まで遡る。
+   */
+  private def pollOne(r: RepoRow, p: ScmProvider, token: String): Res[Int] =
+    api.recentCommits(p, r.webUrl, r.apiUrl, r.name, r.branch, token).attempt.flatMap {
+      case Left(e) => pollFailed(r, e)
+      case Right(cs) =>
+        for {
+          _ <- Integrations.called("scm.poll", "ok")
+          now <- IO.realTimeInstant
+          c <- linkAll(r, cs)
+          window = now.minusSeconds(ScmService.PullWindow.toSeconds)
+          since = r.lastPolledAt.map(eventsFrom).filter(_.isBefore(window)).getOrElse(window)
+          ps <- readPulls(r, p, token, r.name, since, now).attempt
+          _ <- integ.markPolled(r.id, cs.headOption.map(_.sha))
+          _ <- pullsFailed(r, ps.left.toOption.map(r.name -> _).toList)
+        } yield Right(c + ps.getOrElse(0))
+    }
+
+  /**
+   * 一括監視. リポジトリの一覧で更新の日時を見て、前に読んだ後に更新されたものだけ、コミットとプルリクエストを読む.
+   * プルリクエストだけの変化で更新の日時が動かないものも拾えるよう、ほかのリポジトリも少しずつ順番に読む.
+   * どこまで読んだかはリポジトリごとに持ち、読めなかったものは進めない（次の回でまた読む）.
+   */
+  private def pollAll(r: RepoRow, p: ScmProvider, token: String): Res[Int] = {
+    val listed = for {
+      now <- IO.realTimeInstant
+      known <- scm.hasCursors(r.id)
+      since = Option.when(known)(r.lastPolledAt.map(_.minusSeconds(3600))).flatten
+      owner = Option(r.name.trim).filter(_.nonEmpty)
+      repos <- api.reposSince(p, r.webUrl, r.apiUrl, owner, token, since)
+      quiet = now.minusSeconds(ScmService.PullWindow.toSeconds)
+      _ <- scm.seen(r.id, repos.map((n, at) => n -> at.getOrElse(now)), quiet, now)
+      pending <- scm.pending(r.id, ScmService.ReposPerPoll)
+      others <- scm.stalest(r.id, pending.map(_.name), ScmService.StalestPerPoll)
+    } yield pending ++ others
+    listed.attempt.flatMap {
+      case Left(e) => pollFailed(r, e)
+      case Right(todo) =>
+        todo.foldLeftM(Polled()) {
+          case (st, _) if st.stop.isDefined => IO.pure(st)
+          case (st, c) => readRepo(r, p, token, c, st)
+        }.flatMap(st =>
+          integ.markPolled(r.id, None) *> pullsFailed(r, st.failed.reverse) *>
+            st.stop.fold(Integrations.called("scm.poll", "ok").as(Right(st.linked)))(pollFailed(r, _))
+        )
+    }
+  }
+
+  /** 一括監視の途中の結果. failed はプルリクエストを読めなかったリポジトリ、stop は続けても無駄な失敗（回数の上限・認証）. */
+  private final case class Polled(linked: Int = 0,
+                                  failed: List[(String, Throwable)] = Nil,
+                                  stop: Option[Throwable] = None)
+
+  private def readRepo(r: RepoRow, p: ScmProvider, token: String, c: ScmCursor, st: Polled): IO[Polled] = {
+    val fatal = (e: Throwable) => ScmService.status(e).exists(s => s == 429 || s == 401)
+    IO.realTimeInstant.flatMap { now =>
+      // 初めて読むリポジトリでは、最近のコミットだけ出来事を出す
+      val emit = (x: ScmCommit) => c.commitsAt.isDefined || !x.at.isBefore(eventsFrom(now))
+      val readCommits: IO[Either[Throwable, Int]] =
+        if !c.commitsDue then IO.pure(Right(0))
         else
-          // 一括監視: 最近更新されたリポジトリごとに取得する（取得できないリポジトリは飛ばす）
-          api.recentRepos(p, r.webUrl, r.apiUrl, Option(r.name.trim).filter(_.nonEmpty), token).flatMap(_.flatTraverse(
-            n =>
-              api.recentCommits(p, r.webUrl, r.apiUrl, n, None, token).map(_.map(_.copy(repo = Some(n)))).handleError(
-                _ =>
-                  Nil
-              )
-          ))
-      commits.attempt.flatMap {
-        case Left(e) =>
-          Integrations.called("scm.poll", "error") *>
-            Log.report(ErrorCode.ScmPollFailed, s"${r.id}: ${e.getMessage}", e) *>
-            IO.pure(Left(AppError(ErrorCode.ScmCommitsUnavailable)))
-        case Right(cs) => Integrations.called("scm.poll", "ok") *>
-            linkAll(r, cs).flatTap(_ => integ.markPolled(r.id, cs.headOption.map(_.sha))).map(Right(_))
+          api.recentCommits(p, r.webUrl, r.apiUrl, c.name, None, token)
+            .flatMap(cs => linkAll(r, cs.map(_.copy(repo = Some(c.name))), emit)).flatTap(_ =>
+              scm.commitsRead(r.id, c.name, now)
+            ).attempt
+      val since = c.pullsAt.fold(now.minusSeconds(ScmService.PullWindow.toSeconds))(_.minusSeconds(3600))
+      val pulls = readPulls(r, p, token, c.name, since, now).flatTap(_ => scm.pullsRead(r.id, c.name, now)).attempt
+      // 続けられなければ Left
+      val counted: IO[Either[Throwable, Int]] = readCommits.flatMap {
+        case Left(e) if fatal(e) => IO.pure(Left(e))
+        // 空のリポジトリなど、コミットを読めないものは読んだことにして、毎回読み直さない
+        case Left(e) if ScmService.status(e).exists(s => s >= 400 && s < 500) =>
+          scm.commitsRead(r.id, c.name, now).as(Right(0))
+        case other => IO.pure(Right(other.getOrElse(0)))
+      }
+      counted.flatMap {
+        case Left(e) => IO.pure(st.copy(stop = Some(e)))
+        // トークンにプルリクエストを読む権限が無いときは、残りを試さない（回数を使い切らないように）
+        case Right(n) if st.failed.count((_, e) => ScmService.status(e).contains(403)) >= 3 =>
+          IO.pure(st.copy(linked = st.linked + n))
+        case Right(n) =>
+          pulls.flatMap {
+            case Right(m) => IO.pure(st.copy(linked = st.linked + n + m))
+            case Left(e) if fatal(e) => IO.pure(st.copy(linked = st.linked + n, stop = Some(e)))
+            // プルリクエストを使っていないリポジトリは読んだことにし、消えたリポジトリは忘れる（まだあれば、更新されたときに一覧からまた見つかる）
+            case Left(e) if ScmService.status(e).contains(404) =>
+              (if c.commitsDue then scm.pullsRead(r.id, c.name, now) else scm.forget(r.id, c.name))
+                .as(st.copy(linked = st.linked + n))
+            case Left(e) => IO.pure(st.copy(linked = st.linked + n, failed = (c.name -> e) :: st.failed))
+          }
       }
     }
+  }
 
   // ---------------------------------------------------------------- 過去の分の取り込み
 
@@ -335,9 +433,9 @@ final class ScmService(integ: IntegrationStore,
       names.flatMap(_.zipWithIndex.foldLeftM(st0) { case (st, (n, i)) =>
         val one = for {
           cs <- api.commitsSince(p, r.webUrl, r.apiUrl, n, Option.unless(r.allRepos)(r.branch).flatten, token, since)
-          c <- linkAll(r, cs.map(_.copy(repo = Some(n))), emit = false)
+          c <- linkAll(r, cs.map(_.copy(repo = Some(n))), _ => false)
           ps <- api.pullsSince(p, r.webUrl, r.apiUrl, n, token, since)
-          pl <- ps.traverse(linkPull(r, _, emit = false)).map(_.sum)
+          pl <- linkPulls(r, ps, _ => false)
           bs <- api.branches(p, r.webUrl, r.apiUrl, n, token)
           b <- linkBranches(r, bs)
         } yield st.copy(
@@ -357,4 +455,35 @@ final class ScmService(integ: IntegrationStore,
     Periodic.run(1.minute, 5.minutes, ErrorCode.ScmPollingFailed)(
       lock.exclusive("scm-poll", 4.minutes)(integ.pollableRepos.flatMap(_.traverse_(r => poll(r).void)))
     )
+}
+
+object ScmService {
+
+  /** 初めて読むリポジトリ・1 つのリポジトリの連携で、読むプルリクエストの期間（更新の日時）。 */
+  val PullWindow: FiniteDuration = 7.days
+
+  /** 定期の取り込みで、出来事（自動化のトリガー・通知）を出すプルリクエストの期間（更新の日時）。 */
+  val EventWindow: FiniteDuration = 1.day
+
+  /** 一括監視の 1 回で読む、更新されたリポジトリの数（残りは次の回）と、順番に読むほかのリポジトリの数。 */
+  val ReposPerPoll = 100
+  val StalestPerPoll = 10
+
+  /** 相手の API の回数の上限に当たったとき、次に読むまでの時間。 */
+  val RateLimitWait: FiniteDuration = 15.minutes
+
+  /** 相手の API の応答の状態（つながらなかったなどは None）. */
+  private def status(e: Throwable): Option[Int] = e match {
+    case UnexpectedStatus(s, _, _) => Some(s.code)
+    case _ => None
+  }
+
+  /** 画面に出す失敗のわけ. */
+  private def explain(e: Throwable): String = status(e) match {
+    case Some(401) => "認証できませんでした（トークンの期限切れ・失効を確かめてください）"
+    case Some(403) => "権限がありません（トークンに読み取りの権限があるか確かめてください）"
+    case Some(429) => "API の回数の上限に当たりました（15 分待ってから読みます）"
+    case Some(s) => s"HTTP $s が返りました"
+    case None => Option(e.getMessage).getOrElse(e.toString).take(200)
+  }
 }
