@@ -7,14 +7,25 @@ import org.scalajs.dom
 import java.util.UUID
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
-// プロジェクトをまたぐボード（/board）: 参加しているすべてのプロジェクトのタスクを、ステータスの区分の列に並べる.
-// 人で絞って、列の中でカードを入れ替えると優先順位になる（並びは全員で共有）. 列をまたぐとステータスも変わる.
+// プロジェクトをまたぐボード（/board）: 参加しているすべてのプロジェクトのタスクを、ステータスの列に並べる.
+// 列は各プロジェクトのステータスを名前でまとめたもの（同じ名前は同じ列. 並びはできるだけ各プロジェクトのまま）.
+// 列の並びと表示は「列の設定」で変えられる（この端末に覚える）. プロジェクトは複数選んで絞れる.
+// 人で絞って、列の中でカードを入れ替えると優先順位になる（並びは全員で共有）. 列をまたぐと、同じ名前のステータスに変わる.
 // "ユーザ"として参加している窓口は、自分に見える問い合わせだけを出す（動かせない. 押すと窓口の画面で開く）.
 case class State(board: RV[Option[CrossBoardDto]] = RV(None),
                  q: RV[String] = RV(""),
                  who: RV[String] = RV(Prefs.get("xboard.who", "me")),
-                 project: RV[String] = RV(Prefs.get("xboard.project", "")),
+                 // 絞り込むプロジェクトのキー（空ならすべて. 前の 1 つだけの設定も読む）
+                 projects: RV[List[String]] = RV(prefList("xboard.projects", Prefs.get("xboard.project", ""))),
+                 // 列の並び（列のキー. 無い列は既定の位置に入る）と、隠す列
+                 order: RV[List[String]] = RV(prefList("xboard.cols")),
+                 hidden: RV[List[String]] = RV(prefList("xboard.hidden")),
+                 colsOpen: RV[Boolean] = RV(false),
                  opened: RV[Option[String]] = RV(None))
+
+private def prefList(name: String, fallback: String = ""): List[String] =
+  Prefs.get(name, fallback).split("\n").toList.filter(_.nonEmpty)
+private def savePref(name: String, l: List[String]): Unit = Prefs.set(name, l.mkString("\n"))
 
 def initState() = State()
 
@@ -31,7 +42,7 @@ def cards(s: State): List[CrossCardDto] = s.board.v.toList.flatMap(_.cards)
 private def visible(s: State, c: CrossCardDto): Boolean = {
   val t = c.task
   Fmt.taskMatches(t, s.q.v) &&
-  (s.project.v.isEmpty || c.projectKey == s.project.v) &&
+  (s.projects.v.isEmpty || s.projects.v.contains(c.projectKey)) &&
   (s.who.v match {
     case ""     => true
     case "none" => t.assignee.isEmpty
@@ -41,7 +52,11 @@ private def visible(s: State, c: CrossCardDto): Boolean = {
 }
 
 def setWho(s: State, v: String): Unit = { s.who := v; Prefs.set("xboard.who", v) }
-def setProject(s: State, v: String): Unit = { s.project := v; Prefs.set("xboard.project", v) }
+def addProject(s: State, k: String): Unit = if (k.nonEmpty && !s.projects.v.contains(k)) {
+  s.projects := s.projects.v :+ k; savePref("xboard.projects", s.projects.v)
+}
+def removeProject(s: State, k: String): Unit = { s.projects := s.projects.v.filterNot(_ == k); savePref("xboard.projects", s.projects.v) }
+def clearProjects(s: State): Unit = { s.projects := Nil; savePref("xboard.projects", Nil) }
 def whoClass(s: State, w: String) = s.who.mapC(x => if (x == w) "chip active" else "chip")
 
 /** 絞り込みに出す人（カードの担当者. 名前の順）. */
@@ -52,14 +67,43 @@ def personValue(s: State): String = s.who.v match {
   case "" | "me" | "none" => ""
   case id                 => id
 }
-def projectOpts(s: State) = s.board.mapC(_.toList.flatMap(_.cards).map(c => c.projectKey -> c.projectName).distinct.sortBy(_._1)
-  .map((k, n) => Opt(k, s"$k $n")))
+def allProjects(s: State): List[CrossProjectDto] = s.board.v.toList.flatMap(_.projects)
+/** 追加できるプロジェクト（選んでいないもの）. */
+def projectOpts(s: State) = computed {
+  allProjects(s).filterNot(p => s.projects.v.contains(p.key)).map(p => Opt(p.key, s"${p.key} ${p.name}"))
+}
+def projectName(s: State, k: String): String = allProjects(s).find(_.key == k).fold(k)(p => s"${p.key} ${p.name}")
 
-/** 列（ステータスの区分）. */
-val columns: List[String] = StatusCategory.all
-def colTitle(c: String): String = StatusCategory.label(c)
+// ---------------------------------------------------------------- 列（プロジェクトのステータスを名前でまとめる）
 
-def column(s: State, cat: String) = computed { cards(s).filter(c => c.category == cat && visible(s, c)) }
+/** 絞り込んだプロジェクト（空ならすべて）のステータスからの、既定の列. */
+def baseColumns(s: State) = computed {
+  CrossBoard.columns(allProjects(s).filter(p => s.projects.v.isEmpty || s.projects.v.contains(p.key)).map(_.statuses))
+}
+/** 並びを変えたあとの列（保存した並びを先に、無い列は既定の位置に. 隠した列も含む）. */
+def orderedColumns(s: State) = computed {
+  val base = baseColumns(s).v
+  val saved = s.order.v.flatMap(k => base.find(_.key == k)).map(c => CrossStatusDto(c.name, c.category, c.color))
+  CrossBoard.columns(List(saved, base.map(c => CrossStatusDto(c.name, c.category, c.color))))
+}
+def columns(s: State) = computed { orderedColumns(s).v.filterNot(c => s.hidden.v.contains(c.key)) }
+
+def moveColumn(s: State, i: Int, d: Int): Unit = {
+  val l = orderedColumns(s).v.map(_.key)
+  if (i + d >= 0 && i + d < l.size) {
+    s.order := l.updated(i, l(i + d)).updated(i + d, l(i)); savePref("xboard.cols", s.order.v)
+  }
+}
+def toggleColumn(s: State, k: String, show: Boolean): Unit = {
+  s.hidden := (if (show) s.hidden.v.filterNot(_ == k) else (s.hidden.v :+ k).distinct); savePref("xboard.hidden", s.hidden.v)
+}
+def isShown(s: State, k: String) = s.hidden.mapC(!_.contains(k))
+def resetColumns(s: State): Unit = { s.order := Nil; s.hidden := Nil; savePref("xboard.cols", Nil); savePref("xboard.hidden", Nil) }
+def hiddenNote(s: State) = computed {
+  val n = orderedColumns(s).v.count(c => s.hidden.v.contains(c.key)); if (n > 0) s"（$n 列を隠しています）" else ""
+}
+
+def column(s: State, key: String) = computed { cards(s).filter(c => CrossBoard.key(c.statusName) == key && visible(s, c)) }
 def rows(s: State, cat: String) = computed { Dnd.rows(cat, column(s, cat).v.map(_.task)) }
 def count(s: State, cat: String) = column(s, cat).mapC(_.size.toString)
 def card(s: State, r: DndRow): Option[CrossCardDto] = r.task.flatMap(t => cards(s).find(_.task.id == t.id))
@@ -67,24 +111,35 @@ def card(s: State, r: DndRow): Option[CrossCardDto] = r.task.flatMap(t => cards(
 def doneNote(s: State) = s.board.mapC(_.fold("")(b => s"完了は、完了して ${b.doneDays} 日以内のもの"))
 def truncated(s: State) = s.board.mapC(_.exists(_.truncated))
 def isEmpty(s: State) = computed { s.board.v.isDefined && cards(s).forall(c => !visible(s, c)) }
+def colStyle(c: CrossColumn): String = s"border-top: 3px solid ${c.color}"
 
 // ---------------------------------------------------------------- ドラッグ＆ドロップ
 
 def startDrag(s: State, r: DndRow, cat: String, e: dom.Event): Unit =
   card(s, r).filter(_.editable).foreach(c => Dnd.start(c.task, cat, column(s, cat).v.map(_.task), e))
 
-/** 落としたとき: 画面をすぐに変え、列の並び（絞り込みで出ているもの）を送る. */
-def drop(s: State, cat: String, e: dom.Event): Unit = {
-  val col = column(s, cat).v.map(_.task)
-  Dnd.drop(cat, col, e).foreach { (id, after, before) =>
+/**
+ * 落としたとき: 画面をすぐに変え、列の並び（絞り込みで出ているもの）を送る. 列を移すときは、
+ * そのタスクのプロジェクトに同じ名前のステータスがなければ動かさない.
+ */
+def drop(s: State, col0: CrossColumn, e: dom.Event): Unit = {
+  val key = col0.key
+  val col = column(s, key).v.map(_.task)
+  Dnd.drop(key, col, e).foreach { (id, after, before) =>
     cards(s).find(_.task.id == id).foreach { moved =>
+      val changing = CrossBoard.key(moved.statusName) != key
+      val target = allProjects(s).find(_.key == moved.projectKey).flatMap(_.statuses.find(st => CrossBoard.key(st.name) == key))
+      if (changing && target.isEmpty) Toasts.show(s"${moved.projectKey} には「${col0.name}」のステータスがありません", error = true)
+      else {
       val order = reinsert(col.filterNot(_.id == id).map(_.id), id, after, before)(identity)
+      val next = target.fold(moved)(st => moved.copy(statusName = st.name, category = st.category, statusColor = st.color))
       Flip.animate(s.board.v.foreach(b => s.board := Some(b.copy(cards =
-        reinsert(b.cards.filterNot(_.task.id == id), moved.copy(category = cat), after, before)(_.task.id)))))
-      val category = Option.when(moved.category != cat)(cat)
-      Api.crossMove(CrossMoveReq(id, category, order)).onComplete {
-        case scala.util.Success(_)   => if (category.isDefined) { Store.changed(); load(s) }
+        reinsert(b.cards.filterNot(_.task.id == id), next, after, before)(_.task.id)))))
+      val status = target.filter(_ => changing).map(_.name)
+      Api.crossMove(CrossMoveReq(id, None, order, status)).onComplete {
+        case scala.util.Success(_)   => if (status.isDefined) { Store.changed(); load(s) }
         case scala.util.Failure(err) => Toasts.error(err); load(s)
+      }
       }
     }
   }
@@ -105,7 +160,7 @@ def open(s: State, r: DndRow): Unit = if (!Dnd.recentlyDropped) card(s, r).forea
 }
 
 def closeTask(s: State): Unit = { s.opened := None; load(s) }
-def colClass(cat: String) = Dnd.zoneClass(cat, "col")
+def colClass(key: String) = Dnd.zoneClass(key, "col")
 </script>
 
 <template>
@@ -122,19 +177,37 @@ def colClass(cat: String) = Dnd.zoneClass(cat, "col")
         <button :class='whoClass(s, "none")' @click='setWho(s, "none")'>未割り当て</button>
       </div>
       <Combo :live="Some(people(s))" :value="personValue(s)" clearLabel="担当者を選ぶ…" :small="true" :onChange='v => setWho(s, if (v.isEmpty) "me" else v)' />
-      <Combo :live="Some(projectOpts(s))" :value="s.project.v" clearLabel="すべてのプロジェクト" :small="true" :onChange="v => setProject(s, v)" />
+      <div class="projs">
+        <span v-for="k in s.projects" :key="k" class="chip active pchip">{{ projectName(s, k) }}<button class="x" title="絞り込みから外す" @click="removeProject(s, k)">×</button></span>
+        <Combo :live="Some(projectOpts(s))" value="" :keep="false" :small="true"
+          :placeholder='if (s.projects.v.isEmpty) "すべてのプロジェクト（＋ で絞る）" else "＋ プロジェクトを追加"' :onChange="v => addProject(s, v)" />
+        <button v-if="s.projects.mapC(_.nonEmpty)" class="ghost small" @click="clearProjects(s)">すべてに戻す</button>
+      </div>
       <span class="grow"></span>
       <span class="muted small">{{ doneNote(s) }}</span>
+      <button :class='if (s.colsOpen.v) "small colbtn active" else "small colbtn"' @click="s.colsOpen := !s.colsOpen.v">⚙ 列の設定<span class="muted">{{ hiddenNote(s) }}</span></button>
+    </div>
+    <div v-if="s.colsOpen" class="card colset">
+      <div class="row"><b>列の並びと表示</b><span class="muted small grow">この端末に覚えます。同じ名前のステータスは 1 つの列にまとめます。</span>
+        <button class="ghost small" @click="resetColumns(s)">既定に戻す</button></div>
+      <ol>
+        <li v-for="ci in orderedColumns(s).mapC(_.zipWithIndex)" :key="ci._1.key" class="row">
+          <label class="check grow"><input type="checkbox" :checked="isShown(s, ci._1.key)" @change="toggleColumn(s, ci._1.key, Dom.checked(event))">
+            <span class="swatch" :style='"background:" + ci._1.color'></span>{{ ci._1.name }}</label>
+          <button class="ghost small" @click="moveColumn(s, ci._2, -1)" title="左へ">↑</button>
+          <button class="ghost small" @click="moveColumn(s, ci._2, 1)" title="右へ">↓</button>
+        </li>
+      </ol>
     </div>
     <p v-if="truncated(s)" class="muted small">カードが多いため、一部だけを出しています。プロジェクトで絞ってください。</p>
     <p v-if="isEmpty(s)" class="muted">条件に合うタスクはありません</p>
     <div class="board">
       <div class="cols">
-        <section v-for="cat in columns" :key="cat" :class="colClass(cat)" @dragover="Dnd.over(cat, event)" @drop="drop(s, cat, event)">
-          <header class="col-head">{{ colTitle(cat) }} <span class="muted">{{ count(s, cat) }}</span></header>
+        <section v-for="c in columns(s)" :key="c.key" :class="colClass(c.key)" :style="colStyle(c)" @dragover="Dnd.over(c.key, event)" @drop="drop(s, c, event)">
+          <header class="col-head">{{ c.name }} <span class="muted">{{ count(s, c.key) }}</span></header>
           <div class="cards">
-            <div v-for="r in rows(s, cat)" :key="r.key" :class="Dnd.cls(r)" :data-task="r.id" :style="Dnd.gapStyle(r)"
-              :draggable="dragAttr(s, r)" @dragstart="startDrag(s, r, cat, event)" @dragend="Dnd.end()" @click="open(s, r)">
+            <div v-for="r in rows(s, c.key)" :key="r.key" :class="Dnd.cls(r)" :data-task="r.id" :style="Dnd.gapStyle(r)"
+              :draggable="dragAttr(s, r)" @dragstart="startDrag(s, r, c.key, event)" @dragend="Dnd.end()" @click="open(s, r)">
               <template v-for="c in card(s, r).toList" :key="c.task.id">
                 <div class="pline small"><span class="pkey">{{ c.projectKey }}</span><span class="muted">{{ c.statusName }}</span><span v-if="!c.agent" class="muted">· 問い合わせ</span></div>
                 <TaskCard :task="c.task" :meta="None" />
@@ -165,5 +238,16 @@ def colClass(cat: String) = Dnd.zoneClass(cat, "col")
 .cards { display: flex; flex-direction: column; gap: .45rem; }
 .pline { display: flex; gap: .4rem; align-items: center; margin: 0 0 .15rem .15rem; }
 .pkey { font-weight: 600; font-size: .7rem; padding: 0 .35rem; border-radius: 4px; background: var(--line); }
-@media (max-width: 720px) { .cols { grid-auto-columns: 82vw; } .fq { width: 100%; } }
+.projs { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; }
+.projs .combo { min-width: 14rem; }
+.pchip { display: inline-flex; align-items: center; gap: .2rem; }
+.pchip .x { all: unset; cursor: pointer; padding: 0 .15rem; opacity: .7; }
+.pchip .x:hover { opacity: 1; }
+.colbtn { white-space: nowrap; }
+.colset { margin-bottom: .8rem; padding: .7rem .9rem; }
+.colset ol { list-style: decimal; padding-left: 1.6rem; margin: .4rem 0 0; columns: 2 16rem; }
+.colset li { break-inside: avoid; padding: .1rem 0; }
+.check { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
+.swatch { width: .7rem; height: .7rem; border-radius: 3px; display: inline-block; }
+@media (max-width: 720px) { .cols { grid-auto-columns: 82vw; } .fq { width: 100%; } .projs .combo { min-width: 0; flex: 1 1 12rem; } }
 </style>

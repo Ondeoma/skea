@@ -60,6 +60,18 @@ class CrossBoardSpec extends ApiDbSuite {
         ab4.cards.find(_.task.id == t1.id).map(c => (c.category, c.statusName)),
         Some((StatusCategory.InProgress, "進行中"))
       )
+      // 列（ステータスの名前）の移動: 二つ目を「待機中」へ. 名前は前後の空白・英字の大小を問わない. 無い名前は断る
+      mv3 <- env.post(at, "/api/cross-board/move", CrossMoveReq(t2.id, None, List(t2.id), Some(" 待機中 ")).asJson)
+      _ = assertEquals(mv3._1, Status.NoContent)
+      ab5 <- board(at)
+      _ = assertEquals(ab5.cards.find(_.task.id == t2.id).map(_.statusName), Some("待機中"))
+      nost <- env.post(at, "/api/cross-board/move", CrossMoveReq(t2.id, None, List(t2.id), Some("レビュー")).asJson)
+      _ = assertEquals(nost._1, Status.BadRequest)
+      // 参加しているプロジェクトのステータス（列の元）
+      _ = assertEquals(
+        ab5.projects.filter(p => ab5.cards.exists(c => c.projectKey == p.key && ps.contains(c.task.projectId))).map(_.statuses.map(_.name)),
+        List.fill(2)(List("作業前", "進行中", "待機中", "完了"))
+      )
       // 誤った並び・"ユーザ"の移動は断る
       bad <- env.post(at, "/api/cross-board/move", CrossMoveReq(t1.id, None, List(t2.id)).asJson)
       _ = assertEquals(bad._1, Status.BadRequest)

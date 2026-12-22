@@ -33,6 +33,20 @@ final class CrossBoardStore(xa: Transactor[IO], tasks: TaskStore, help: HelpStor
                order by t.global_rank collate "C" nulls last, t.updated_at desc limit $limit""")
         .query[Row].to[List])
 
+  /** プロジェクトとそのステータス（並びの順。アーカイブしたものは除く）。 */
+  def projects(ids: List[UUID]): IO[List[CrossProjectDto]] =
+    if ids.isEmpty then IO.pure(Nil)
+    else
+      tx(sql"""select p.key, p.name, s.name, s.category, s.color
+               from project p join status s on s.project_id = p.id
+               where p.id = any(${ids.toArray}) and not p.archived
+               order by p.position collate "C", p.name, p.id, s.position""".query[(String, String, String, String, String)].to[List])
+        .map(rs =>
+          rs.groupBy(r => (r._1, r._2)).toList
+            .sortBy((k, _) => rs.indexWhere(r => (r._1, r._2) == k))
+            .map { case ((k, n), sts) => CrossProjectDto(k, n, sts.map(r => CrossStatusDto(r._3, r._4, r._5))) }
+        )
+
   /** ボードのカード（TaskDto を付ける）。 */
   def cards(rows: List[Row]): IO[List[(Row, TaskDto)]] =
     tasks.dtos(rows.map(_.id)).map { ds =>

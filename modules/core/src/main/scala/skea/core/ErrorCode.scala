@@ -88,7 +88,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case TaskNumberTaken extends ErrorCode("SKEA-2053", 409, "その番号のタスクはすでにあります")
   case TaskNumberInvalid extends ErrorCode("SKEA-2054", 400, "タスクの番号は 1 以上にしてください")
   case TaskBulkEmpty extends ErrorCode("SKEA-2051", 400, "タスクを選んでください")
-  case CrossBoardNoStatus extends ErrorCode("SKEA-2055", 400, "このタスクのプロジェクトには、その列（区分）のステータスがありません")
+  case CrossBoardNoStatus extends ErrorCode("SKEA-2055", 400, "このタスクのプロジェクトには、その列のステータスがありません")
   case HelpCloseNotAllowed extends ErrorCode("SKEA-2057", 403, "この問い合わせは、窓口から完了・再開できません（起票した本人で、プロジェクトの設定で許されているときだけ）")
   case HelpEditNotAllowed extends ErrorCode("SKEA-2059", 403, "この問い合わせの本文は、窓口から編集できません（起票した本人で、プロジェクトの設定で許されているときだけ）")
   case HelpDeleteNotAllowed extends ErrorCode("SKEA-2060", 403, "この問い合わせは、窓口から削除できません（起票した本人で、プロジェクトの設定で許されているときだけ）")

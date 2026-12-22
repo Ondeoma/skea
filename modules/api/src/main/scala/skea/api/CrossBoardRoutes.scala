@@ -3,6 +3,7 @@ package skea.api
 import sbirds.shared.AppError
 
 import cats.effect.*
+import cats.syntax.all.*
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import skea.core.*
@@ -10,7 +11,8 @@ import skea.db.*
 import skea.shared.*
 
 /**
- * プロジェクトをまたぐボード（/board）。参加しているすべてのプロジェクトのタスクを、ステータスの区分の列に並べる。
+ * プロジェクトをまたぐボード（/board）。参加しているすべてのプロジェクトのタスクを、ステータスの列に並べる
+ * （各プロジェクトのステータスを名前でまとめた列。CrossBoard.columns）。
  * エージェントのプロジェクトはすべてのタスク、"ユーザ"のプロジェクトは自分に見える問い合わせだけ（内部の項目は空にする）。
  * 列の中の並び（優先順位）は全員で共有し、編集権限のあるプロジェクトのタスクだけを動かせる。
  */
@@ -35,7 +37,7 @@ final class CrossBoardRoutes(store: CrossBoardStore,
       projects.memberships(s).flatMap { ms =>
         val (agentPs, requesterPs) = ms.partition(_._2.isAgent)
         store.rows(agentPs.keys.toList, requesterPs.keys.toList, s.user.id, DoneDays, Limit + 1).flatMap { rows =>
-          store.cards(rows.take(Limit)).flatMap { cs =>
+          (store.cards(rows.take(Limit)), store.projects(ms.keys.toList)).tupled.flatMap { (cs, ps) =>
             Ok(CrossBoardDto(
               cs.map { (r, t) =>
                 val role = ms.get(t.projectId)
@@ -52,7 +54,8 @@ final class CrossBoardRoutes(store: CrossBoardStore,
                 )
               },
               DoneDays,
-              rows.size > Limit
+              rows.size > Limit,
+              ps
             ))
           }
         }
@@ -80,7 +83,8 @@ final class CrossBoardRoutes(store: CrossBoardStore,
         then err(ErrorCode.CrossBoardMoveInvalid)
         else
           respond(access.task(s, r.taskId.toString, Role.Edit)) { (t, _) =>
-            respond(r.category.fold(IO.pure(Right(())))(changeStatus(Op(s), t, _)))(_ =>
+            val change = r.status.map(toStatus(Op(s), t, _)).orElse(r.category.map(changeStatus(Op(s), t, _)))
+            respond(change.getOrElse(IO.pure(Right(()))))(_ =>
               rerank(s, ids, r.taskId) *> NoContent()
             )
           }
@@ -96,6 +100,16 @@ final class CrossBoardRoutes(store: CrossBoardStore,
           case None => IO.pure(Left(AppError(ErrorCode.CrossBoardNoStatus)))
           case Some(st) => svc.move(op, t, MoveTaskReq(Some(st.id), None, None, None, None)).map(_.map(_ => ()))
         }
+    }
+
+  /** 列（ステータスの名前）を移したら、そのプロジェクトの同じ名前のステータスにする（無ければ断る）。 */
+  private def toStatus(op: Op, t: TaskCore, name: String): Res[Unit] =
+    projects.statuses(t.projectId).flatMap { sts =>
+      sts.find(st => CrossBoard.key(st.name) == CrossBoard.key(name)) match {
+        case None => IO.pure(Left(AppError(ErrorCode.CrossBoardNoStatus)))
+        case Some(st) if st.id == t.statusId => IO.pure(Right(()))
+        case Some(st) => svc.move(op, t, MoveTaskReq(Some(st.id), None, None, None, None)).map(_.map(_ => ()))
+      }
     }
 
   /** 並び順を書く（編集権限のあるプロジェクトのタスクだけを並べ替える）。 */
