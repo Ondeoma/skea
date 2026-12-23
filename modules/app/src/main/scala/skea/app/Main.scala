@@ -102,7 +102,7 @@ object Main extends IOApp.Simple {
         )
         files = new Attachments(tasks, users, hub, blobs)
         pending = new PendingUploads(help, files)
-        svc = new TaskService(tasks, projects, access, hub, notifier, files, cfg.api.adminGroups)
+        svc = new TaskService(tasks, projects, access, hub, notifier, files)
         stuiCh = new StuiChannels(tokens, http, box, cfg.api)
         hooks = new WebhookService(integ, outHttp, cfg.api, stuiCh)
         engine = new AutomationEngine(
@@ -195,6 +195,7 @@ object Main extends IOApp.Simple {
               access,
               avatarSync
             ).routes <+>
+            new ProjectMemberRoutes(projects, users, activity, sess, access).routes <+>
             new ProjectRoutes(
               projects,
               tasks,

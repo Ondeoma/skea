@@ -22,6 +22,20 @@ final case class ProjectDto(id: UUID,
   /** すべてのタスクを 1 つのアクティブスプリントに置くヘルプデスク（バックログ・スプリントの操作を出さない）. */
   def fixedSprint: Boolean = helpdesk && !helpdeskManualSprints
 }
+
+/** 管理画面のプロジェクト（自分がメンバーでないものも）. hasAdmin: 管理の権限を持つ人がいるか. visible: 自分も通常の画面で見えるか. */
+final case class AdminProjectDto(id: UUID,
+                                 key: String,
+                                 name: String,
+                                 lead: Option[UserBrief],
+                                 archived: Boolean,
+                                 createdAt: Timestamp,
+                                 helpdesk: Boolean,
+                                 people: Int,
+                                 groups: Int,
+                                 hasAdmin: Boolean,
+                                 visible: Boolean) derives Encoder.AsObject, Decoder
+final case class ArchiveProjectReq(archived: Boolean) derives Encoder.AsObject, Decoder
 final case class CreateProjectReq(key: String, name: String, description: Option[String]) derives Encoder.AsObject,
     Decoder
 final case class UpdateProjectReq(name: Option[String],

@@ -172,7 +172,7 @@ final class AutomationEngine(integ: IntegrationStore,
 
   /** そのプロジェクトを見られる人（自動化のメール・通知の宛先にできる人）。 */
   private def audienceIds(projectId: UUID): IO[Set[UUID]] =
-    projects.audience(projectId, cfg.adminGroups).map(_.map(_.id).toSet)
+    projects.audience(projectId).map(_.map(_.id).toSet)
 
   /** 自動化のメールを送ってよいアドレスか: AUTOMATION_MAIL_DOMAINS のドメインか、プロジェクトを見られる人のアドレス。 */
   private def mailAllowed(projectId: UUID, addr: String): IO[Boolean] =

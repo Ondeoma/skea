@@ -154,11 +154,13 @@ final case class AuthSession(user: User, groups: List[Group], isAdmin: Boolean, 
   }
 }
 
-/** プロジェクトでの実効権限。システム管理者は管理、それ以外は本人とグループの権限の最大。 */
+/**
+ * プロジェクトでの実効権限（本人とグループの権限の最大）。システム管理者も同じで、メンバーでないプロジェクトは見えない
+ * （管理画面では、メンバーの設定だけを扱える. ProjectMemberRoutes）。
+ */
 object Access {
-  def effective(isAdmin: Boolean, userRole: Option[Role], groupRoles: List[Role]): Option[Role] =
-    if isAdmin then Some(Role.Admin)
-    else (userRole.toList ++ groupRoles).maxOption
+  def effective(userRole: Option[Role], groupRoles: List[Role]): Option[Role] =
+    (userRole.toList ++ groupRoles).maxOption
 
   /** APIキーのスコープで権限を絞る（read だけのキーは閲覧に落とす。問い合わせの権限は上げない）。 */
   def limit(s: AuthSession, r: Role): Role =

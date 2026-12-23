@@ -21,8 +21,8 @@ final class ProjectAccess(projects: ProjectStore, tasks: TaskStore) {
     }
 
   /** コメントの作成者に指定できる人（メンバーか、取り込みで作った利用者. ID・名前・メール）。 */
-  def commentAuthor(pid: UUID, adminGroups: Set[String], v: String): IO[Option[UUID]] =
-    projects.commentAuthor(pid, adminGroups, v)
+  def commentAuthor(pid: UUID, v: String): IO[Option[UUID]] =
+    projects.commentAuthor(pid, v)
 
   /** エージェントとして見られるプロジェクト（ヘルプデスクの"ユーザ"として参加しているものは含めない）。 */
   def visibleProjects(s: AuthSession): IO[Set[UUID]] = projects.visible(s).map(_.keySet)

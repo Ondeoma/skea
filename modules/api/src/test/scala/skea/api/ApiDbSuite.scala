@@ -46,7 +46,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
     val blobs = new sbirds.storage.MemoryBlobStore
     val files = new Attachments(tasks, users, hub, Some(blobs))
     val pending = new PendingUploads(help, files)
-    val svc = new TaskService(tasks, projects, access, hub, notifier, files, Set.empty)
+    val svc = new TaskService(tasks, projects, access, hub, notifier, files)
     val emoji = new EmojiStore(xa)
     val jira = Client.fromHttpApp(jiraApp)
     val engine = new AutomationEngine(
@@ -90,7 +90,8 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
       apiCfg
     )
     val rest: HttpRoutes[IO] =
-      new ProjectRoutes(projects, tasks, users, activity, svc, hub, files, pending, sess, access, apiCfg).routes <+>
+      new ProjectMemberRoutes(projects, users, activity, sess, access).routes <+>
+        new ProjectRoutes(projects, tasks, users, activity, svc, hub, files, pending, sess, access, apiCfg).routes <+>
         integration.routes <+>
         new ScmRoutes(integ, scmStore, projects, activity, scm, sess, access, apiCfg).routes <+>
         new TaskRoutes(

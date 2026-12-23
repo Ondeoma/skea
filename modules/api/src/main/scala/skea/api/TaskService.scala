@@ -19,8 +19,7 @@ final class TaskService(tasks: TaskStore,
                         access: ProjectAccess,
                         hub: EventHub,
                         notifier: NotifyService,
-                        files: Attachments,
-                        adminGroups: Set[String]) {
+                        files: Attachments) {
 
   private def link(key: String) = s"/tasks/$key"
 
@@ -36,8 +35,8 @@ final class TaskService(tasks: TaskStore,
     if ids2.isEmpty && reporters2.isEmpty then IO.pure(Right(()))
     else
       (
-        projects.audience(projectId, adminGroups),
-        if reporters2.isEmpty then IO.pure(Nil) else projects.requesters(projectId, adminGroups)
+        projects.audience(projectId),
+        if reporters2.isEmpty then IO.pure(Nil) else projects.requesters(projectId)
       ).mapN { (a, rq) =>
         val members = a.map(_.id).toSet
         Either.cond(
@@ -274,7 +273,7 @@ final class TaskService(tasks: TaskStore,
               case None => IO.pure(Left(AppError(ErrorCode.ProjectNotFound)))
               case Some(p) if p.archived => IO.pure(Left(AppError(ErrorCode.TaskTransferArchived)))
               case Some(_) =>
-                (projects.audience(dest, adminGroups), projects.requesters(dest, adminGroups)).flatMapN { (a, rq) =>
+                (projects.audience(dest), projects.requesters(dest)).flatMapN { (a, rq) =>
                   val agents = a.map(_.id).toSet
                   f(TaskTransferStore.People(agents, agents ++ rq.map(_.id)))
                 }
@@ -443,7 +442,7 @@ final class TaskService(tasks: TaskStore,
   private def mentioned(projectId: UUID, doc: Json, groups: Boolean = true): IO[Set[UUID]] =
     RichText.groupMentions(doc).filter(_ => groups).toList.flatTraverse { k =>
       if k.startsWith("g:") then
-        uuidOpt(k.drop(2)).fold(IO.pure(List.empty[UUID]))(g => projects.groupMembers(projectId, g, adminGroups))
+        uuidOpt(k.drop(2)).fold(IO.pure(List.empty[UUID]))(g => projects.groupMembers(projectId, g))
       else projects.usersWithRole(projectId, k.drop(2))
     }.map(_.toSet ++ RichText.mentions(doc))
 

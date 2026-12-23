@@ -38,14 +38,6 @@ final class ProjectRoutes(projects: ProjectStore,
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "meta" => getProjectMeta(req, pid)
     case req @ PATCH -> Root / "api" / "projects" / UuidVar(pid) => patchProject(req, pid)
     case req @ DELETE -> Root / "api" / "projects" / UuidVar(pid) => deleteProject(req, pid)
-    case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "members" => getProjectMembers(req, pid)
-    case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "members" => putProjectMembers(req, pid)
-    case req @ DELETE -> Root / "api" / "projects" / UuidVar(pid) / "members" / UuidVar(uid) =>
-      deleteProjectMember(req, pid, uid)
-    case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "groups" => getProjectGroups(req, pid)
-    case req @ PUT -> Root / "api" / "projects" / UuidVar(pid) / "groups" => putProjectGroups(req, pid)
-    case req @ DELETE -> Root / "api" / "projects" / UuidVar(pid) / "groups" / UuidVar(gid) =>
-      deleteProjectGroup(req, pid, gid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "mention-groups" => getProjectMentionGroups(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "audience" => getProjectAudience(req, pid)
     case req @ GET -> Root / "api" / "projects" / UuidVar(pid) / "mention-near" => getProjectMentionNear(req, pid)
@@ -132,10 +124,6 @@ final class ProjectRoutes(projects: ProjectStore,
   private def sprintsManual(pid: UUID)(f: => IO[Response[IO]]): IO[Response[IO]] =
     projects.fixedSprint(pid).flatMap(fixed => if fixed then err(ErrorCode.HelpdeskSprintManaged) else f)
 
-  /** "ユーザ"（requester）の権限は、ヘルプデスクのプロジェクトでだけ付けられる。 */
-  private def requesterOk(pid: UUID, role: Role): IO[Boolean] =
-    if role.isAgent then IO.pure(true) else projects.dto(pid, role).map(_.exists(_.helpdesk))
-
   private def getProjects(req: Request[IO]): IO[Response[IO]] =
     authed(req)(s => projects.list(s, param(req, "archived").contains("true")).flatMap(Ok(_)))
 
@@ -197,74 +185,11 @@ final class ProjectRoutes(projects: ProjectStore,
       }
     )
 
-  private def getProjectMembers(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.View)((_, _) => projects.members(pid).flatMap(Ok(_)))
-
-  private def putProjectMembers(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Admin)((s, _) =>
-      body[SetMemberReq](req)(r =>
-        Role.parse(r.role) match {
-          case None => err(ErrorCode.MemberRoleInvalid)
-          case Some(role) => requesterOk(pid, role).flatMap {
-              case false => err(ErrorCode.MemberRequesterNeedsHelpdesk)
-              case true =>
-                users.find(r.userId).flatMap {
-                  case None => err(ErrorCode.UserNotFound)
-                  case Some(_) => projects.setMember(pid, r.userId, role) *>
-                      activity.auditBy(
-                        s,
-                        "project.member.set",
-                        pid,
-                        Json.obj("userId" -> r.userId.asJson, "role" -> r.role.asJson)
-                      ) *> NoContent()
-                }
-            }
-        }
-      )
-    )
-
-  private def deleteProjectMember(req: Request[IO], pid: UUID, uid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Admin)((s, _) =>
-      projects.removeMember(pid, uid) *>
-        activity.auditBy(s, "project.member.remove", pid, Json.obj("userId" -> uid.asJson)) *>
-        NoContent()
-    )
-
-  private def getProjectGroups(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Admin)((_, _) => projects.groupRoles(pid).flatMap(Ok(_)))
-
-  private def putProjectGroups(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Admin)((s, _) =>
-      body[SetGroupRoleReq](req)(r =>
-        (Role.parse(r.role), r.groupName.trim) match {
-          case (None, _) => err(ErrorCode.MemberRoleInvalid)
-          case (_, "") => err(ErrorCode.GroupNameRequired)
-          case (Some(role), g) => requesterOk(pid, role).flatMap {
-              case false => err(ErrorCode.MemberRequesterNeedsHelpdesk)
-              case true =>
-                users.groupByName(g).flatMap(gid => projects.setGroupRole(pid, gid, role)) *>
-                  activity.auditBy(
-                    s,
-                    "project.group.set",
-                    pid,
-                    Json.obj("group" -> g.asJson, "role" -> r.role.asJson)
-                  ) *>
-                  NoContent()
-            }
-        }
-      )
-    )
-
-  private def deleteProjectGroup(req: Request[IO], pid: UUID, gid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Admin)((s, _) =>
-      projects.removeGroupRole(pid, gid) *> activity.auditBy(s, "project.group.remove", pid) *> NoContent()
-    )
-
   private def getProjectMentionGroups(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.View)((_, _) => projects.mentionGroups(pid, cfg.adminGroups).flatMap(Ok(_)))
+    withProject(req, pid, Role.View)((_, _) => projects.mentionGroups(pid).flatMap(Ok(_)))
 
   private def getProjectAudience(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.View)((_, _) => projects.audience(pid, cfg.adminGroups, param(req, "q")).flatMap(Ok(_)))
+    withProject(req, pid, Role.View)((_, _) => projects.audience(pid, param(req, "q")).flatMap(Ok(_)))
 
   /** メンションの候補で上に出す人（task を渡すと、そのタスクの担当・コメントした人など）。 */
   private def getProjectMentionNear(req: Request[IO], pid: UUID): IO[Response[IO]] =
@@ -277,7 +202,7 @@ final class ProjectRoutes(projects: ProjectStore,
 
   /** ヘルプデスクの"ユーザ"だけの人（取り込みの人の対応で、報告者・コメントの作成者にする）. 管理者だけ. */
   private def getProjectRequesters(req: Request[IO], pid: UUID): IO[Response[IO]] =
-    withProject(req, pid, Role.Admin)((_, _) => projects.requesters(pid, cfg.adminGroups).flatMap(Ok(_)))
+    withProject(req, pid, Role.Admin)((_, _) => projects.requesters(pid).flatMap(Ok(_)))
 
   private def getProjectStatuses(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.View)((_, _) => projects.statuses(pid).flatMap(Ok(_)))

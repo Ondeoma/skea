@@ -338,7 +338,7 @@ class StoreSpec extends sbirds.testkit.DbSuite("skea") {
           vis <- projects.visible(sess)
           mem <- projects.memberships(sess)
           _ = assert(!vis.contains(pid) && mem.get(pid).contains(Role.Requester))
-          aud <- projects.audience(pid, Set.empty)
+          aud <- projects.audience(pid)
           _ = assert(!aud.exists(_.id == r1.id), "担当者・メンションの候補に\"ユーザ\"を出さない")
           // グループを消すと子も消え、共有も外れる
           _ <- help.deleteGroup(pid, parent)

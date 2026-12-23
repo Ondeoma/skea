@@ -3,6 +3,7 @@ import skea.web.*
 import io.circe.syntax.*
 import skea.shared.*
 import skea.web.parts.*
+import skea.web.settings.Members
 
 import java.util.UUID
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
@@ -13,7 +14,11 @@ import scala.util.{Failure, Success}
 case class State(tab: RV[String] = RV("users"),
                  users: RV[List[UserDto]] = RV(Nil),
                  q: RV[String] = RV(""),
-                 projects: RV[List[ProjectDto]] = RV(Nil),
+                 projects: RV[List[AdminProjectDto]] = RV(Nil),
+                 // プロジェクトの絞り込みと、メンバーを設定しているプロジェクト
+                 pq: RV[String] = RV(""),
+                 hiddenOnly: RV[Boolean] = RV(false),
+                 membersOf: RV[Option[AdminProjectDto]] = RV(None),
                  creatingProject: RV[Boolean] = RV(false),
                  audit: RV[List[AuditDto]] = RV(Nil),
                  agents: RV[List[AgentAccountDto]] = RV(Nil),
@@ -73,7 +78,7 @@ def toggleAdmin(s: State, u: UserDto, e: dom.Event): Unit = {
   val box = e.target.asInstanceOf[dom.html.Input]
   val on = box.checked
   val msg =
-    if (on) s"「${u.name}」をシステム管理者にしますか？すべてのプロジェクトの設定と、この管理画面を使えるようになります。"
+    if (on) s"「${u.name}」をシステム管理者にしますか？この管理画面（ユーザー・すべてのプロジェクトのメンバーなど）を使えるようになります。"
     else s"「${u.name}」をシステム管理者から外しますか？"
   Dialog.confirm(msg, if (on) "管理者にする" else "外す", danger = on, onCancel = () => box.checked = !on)(setUser(s, u, Some(on), None))
 }
@@ -98,7 +103,7 @@ def shownAudit(s: State) = computed {
 
 def load(s: State): Unit = {
   Api.get[List[UserDto]]("/api/admin/users" + Api.query("q" -> Some(s.q.v))).foreach(s.users := _)
-  Api.projects(archived = true).foreach(s.projects := _)
+  Api.get[List[AdminProjectDto]]("/api/admin/projects").foreach(s.projects := _)
   Api.get[List[AuditDto]]("/api/admin/audit?limit=200").foreach(s.audit := _)
   loadAgents(s)
 }
@@ -151,10 +156,19 @@ def mounted(s: State): Unit = { pageTitle("管理"); load(s) }
 def setUser(s: State, u: UserDto, admin: Option[Boolean], disabled: Option[Boolean]): Unit =
   Toasts.report(Api.patchUnit(s"/api/admin/users/${u.id}", UpdateUserReq(admin, disabled).asJson))(_ => load(s))
 
-def archive(s: State, p: ProjectDto, on: Boolean): Unit =
-  Toasts.report(Api.patchUnit(s"/api/projects/${p.id}", UpdateProjectReq(None, None, None, Some(on)).asJson)) { _ => load(s); Store.loadProjects() }
+def archive(s: State, p: AdminProjectDto, on: Boolean): Unit =
+  Toasts.report(Api.patchUnit(s"/api/admin/projects/${p.id}", ArchiveProjectReq(on).asJson)) { _ => load(s); Store.loadProjects() }
 
-def remove(s: State, p: ProjectDto): Unit = {
+def shownProjects(s: State) = computed {
+  val q = s.pq.v.trim.toLowerCase
+  s.projects.v.filter(p =>
+    (!s.hiddenOnly.v || !p.visible) && (q.isEmpty || (p.key + " " + p.name + " " + p.lead.map(_.name).getOrElse("")).toLowerCase.contains(q))
+  )
+}
+
+def closeMembers(s: State): Unit = { s.membersOf := None; load(s) }
+
+def remove(s: State, p: AdminProjectDto): Unit = {
   Dialog.prompt(s"プロジェクト「${p.name}」とすべてのタスクを完全に削除します。元に戻せません。\n確認のためキー（${p.key}）を入力してください。", "", "完全に削除する") { k =>
     if (k.trim.toUpperCase == p.key) Toasts.report(Api.delete(s"/api/projects/${p.id}")) { _ => load(s); Store.loadProjects() }
     else Toasts.show("キーが一致しないため削除しませんでした", error = true)
@@ -253,18 +267,26 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
       <p v-if="s.agents.mapC(_.isEmpty)" class="muted">エージェント専用アカウントはまだありません。</p>
     </div>
     <div v-if='isTab(s, "projects")'>
-      <div class="row"><span class="grow"></span><button class="small" @click="s.creatingProject := true">＋ プロジェクトを作成</button></div>
+      <p class="muted small">自分がメンバーでないものも含めた、すべてのプロジェクトです。中身（タスク）は、メンバーになっているプロジェクトだけが見えます。
+        必要なときは「メンバー」で自分を加えてください（変更は監査ログに残ります）。</p>
+      <div class="toolbar">
+        <input type="search" v-model="s.pq" placeholder="キー・名前・リーダーで絞り込み" class="grow">
+        <label class="small"><input type="checkbox" v-model="s.hiddenOnly"> 自分に見えないものだけ</label>
+        <button class="small" @click="s.creatingProject := true">＋ プロジェクトを作成</button></div>
       <CreateProjectDialog v-if="s.creatingProject" :onClose="_ => s.creatingProject := false" :onCreated="p => projectCreated(s, p)" />
       <div class="table-wrap">
         <table class="list">
-          <thead><tr><th>キー</th><th>名前</th><th>リーダー</th><th>作成</th><th></th></tr></thead>
+          <thead><tr><th>キー</th><th>名前</th><th>リーダー</th><th>メンバー</th><th>作成</th><th></th></tr></thead>
           <tbody>
-            <tr v-for="p in s.projects" :key="p.id">
+            <tr v-for="p in shownProjects(s)" :key="p.id">
               <td class="key">{{ p.key }}</td>
-              <td><RouterLink :to='"/p/" + p.key + "/settings/general"'>{{ p.name }}</RouterLink> <span v-if="p.archived" class="badge">アーカイブ</span></td>
+              <td><RouterLink v-if="p.visible" :to='"/p/" + p.key + "/settings/general"'>{{ p.name }}</RouterLink><span v-else>{{ p.name }}</span>
+                <span v-if="p.archived" class="badge">アーカイブ</span><span v-if="!p.visible" class="badge">自分には見えない</span><span v-if="!p.hasAdmin" class="badge">管理する人がいない</span></td>
               <td class="small">{{ p.lead.map(_.name).getOrElse("") }}</td>
+              <td class="small nowrap">{{ p.people }}人{{ if (p.groups > 0) s"・${p.groups}グループ" else "" }}</td>
               <td class="small">{{ Fmt.dateTime(p.createdAt).take(10) }}</td>
               <td class="nowrap">
+                <button class="small" @click="s.membersOf := Some(p)">メンバー</button>
                 <button class="small" @click="archive(s, p, !p.archived)">{{ if (p.archived) "アーカイブを解除" else "アーカイブ" }}</button>
                 <button class="danger small" @click="remove(s, p)">削除</button>
               </td>
@@ -273,6 +295,11 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
         </table>
       </div>
     </div>
+    <Modal v-if="s.membersOf.mapC(_.isDefined)" :onClose="_ => closeMembers(s)">
+      <h2>{{ s.membersOf.mapC(_.fold("")(p => p.key + " " + p.name)) }}</h2>
+      <Members :admin="s.membersOf.v" />
+      <div class="actions"><button type="button" @click="closeMembers(s)">閉じる</button></div>
+    </Modal>
     <AdminScm v-if='isTab(s, "scm")' />
     <div v-if='isTab(s, "audit")'>
       <div class="toolbar"><input type="search" v-model="s.aq" placeholder="操作・操作者・詳細で絞り込み（直近 200 件）" class="grow"></div>

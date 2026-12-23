@@ -69,7 +69,7 @@ class IdpRevokeSpec extends ApiDbSuite {
       shown = (in: Boolean) =>
         for {
           found <- env.users.list(u.email, includeDisabled = false)
-          aud <- env.projects.audience(pid, Set.empty)
+          aud <- env.projects.audience(pid)
           editors <- env.projects.usersWithRole(pid, "edit")
           meta <- env.projects.meta(pid, skea.core.Role.Admin)
           members <- env.projects.members(pid)

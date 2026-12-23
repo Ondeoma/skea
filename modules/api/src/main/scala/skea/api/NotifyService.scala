@@ -118,7 +118,7 @@ final class NotifyService(activity: ActivityStore,
             // チャットへは裏で送る（遅れや失敗で操作を止めない）
             chat.traverse_(_.send(uid, kind, title, actorName.fold(body)(n => s"$n さん: $body"), link).start.void)
         // そのプロジェクトを閲覧できる有効なユーザーだけに送る（エージェントはまとめて引く。"ユーザ"は、そのタスクが見えるときだけ）
-        projects.audience(projectId, cfg.adminGroups).map(_.map(_.id).toSet).flatMap { agents =>
+        projects.audience(projectId).map(_.map(_.id).toSet).flatMap { agents =>
           targets.traverse_ { uid =>
             if agents(uid) then deliver(uid, link)
             else if internal || !NotifyService.requesterKinds(kind) then IO.unit

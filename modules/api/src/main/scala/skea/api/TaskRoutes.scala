@@ -374,7 +374,7 @@ final class TaskRoutes(tasks: TaskStore,
     val at = r.createdAt.map(_.trim).filter(_.nonEmpty).map(ImportService.dateTime(_, zone))
     if at.exists(_.isEmpty) then fail(AppError(ErrorCode.CommentDateInvalid))
     else
-      r.author.map(_.trim).filter(_.nonEmpty).traverse(access.commentAuthor(t.projectId, cfg.adminGroups, _)).flatMap {
+      r.author.map(_.trim).filter(_.nonEmpty).traverse(access.commentAuthor(t.projectId, _)).flatMap {
         case Some(None) => fail(AppError(ErrorCode.CommentAuthorNotFound))
         case author =>
           val notify = r.notifyUsers.getOrElse(true)

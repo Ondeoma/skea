@@ -55,7 +55,7 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
         ].to[List]
       } yield
         if !exists then None
-        else Access.effective(s.isAdmin, ur.flatMap(Role.parse), gr.flatMap(Role.parse)).map(Access.limit(s, _))
+        else Access.effective(ur.flatMap(Role.parse), gr.flatMap(Role.parse)).map(Access.limit(s, _))
     }
 
   def role(projectId: UUID, s: AuthSession): IO[Option[Role]] = tx(roleC(projectId, s))
@@ -70,11 +70,8 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def membershipsC(s: AuthSession): ConnectionIO[Map[UUID, Role]] = {
     val gids = s.groups.map(_.id).toArray
-    val q =
-      if s.isAdmin then sql"select id, 'admin' from project"
-      else
-        sql"""select project_id, role from project_member where user_id = ${s.user.id}
-              union all select project_id, role from project_group_member where group_id = any($gids)"""
+    val q = sql"""select project_id, role from project_member where user_id = ${s.user.id}
+                  union all select project_id, role from project_group_member where group_id = any($gids)"""
     q.query[(UUID, String)].to[List].map { rows =>
       rows.groupMapReduce(_._1)(r => Role.parse(r._2).getOrElse(Role.Requester))((a, b) => if a >= b then a else b)
         .filter((id, _) => s.allowsProject(id))
@@ -100,6 +97,31 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
         .query[ProjRow].to[List]
     } yield rows.map(r => ProjectDto(r._1, r._2, r._3, r._4, r._5, r._6, roles(r._1).asString, r._7, r._8, r._9, r._10))
   }
+
+  /** すべてのプロジェクト（管理画面. メンバーでないものも、名前と人数だけ）。visible は s が見られるか。 */
+  def adminList(s: AuthSession): IO[List[AdminProjectDto]] = tx(
+    (
+      visibleC(s),
+      sql"""select p.id, p.key, p.name, l.id, l.name, l.avatar_url, p.archived, p.created_at, p.helpdesk,
+              (select count(*)::int from project_member m where m.project_id = p.id),
+              (select count(*)::int from project_group_member g where g.project_id = p.id),
+              exists(select 1 from project_member m join app_user u on u.id = m.user_id
+                     where m.project_id = p.id and m.role = 'admin' and not u.disabled and u.idp_revoked_at is null)
+              or exists(select 1 from project_group_member g join group_member gm on gm.group_id = g.group_id
+                          join app_user u on u.id = gm.user_id
+                        where g.project_id = p.id and g.role = 'admin' and not u.disabled and u.idp_revoked_at is null)
+            from project p left join app_user l on l.id = p.lead_id
+            order by p.position collate "C", p.name"""
+        .query[(UUID, String, String, Option[UserBrief], Boolean, Instant, Boolean, Int, Int, Boolean)].to[List]
+    ).mapN((vis, rows) =>
+      rows.map((id, key, name, lead, arch, at, help, people, groups, hasAdmin) =>
+        AdminProjectDto(id, key, name, lead, arch, at, help, people, groups, hasAdmin, vis.contains(id))
+      )
+    )
+  )
+
+  def setArchived(id: UUID, on: Boolean): IO[Boolean] =
+    tx(sql"update project set archived = $on where id = $id".update.run.map(_ > 0))
 
   def find(id: UUID): IO[Option[Project]] = tx(findC(id))
 
@@ -232,19 +254,19 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
   }
 
   /** グループの人のうち、そのプロジェクトを閲覧できる人。 */
-  def groupMembers(projectId: UUID, groupId: UUID, adminGroups: Set[String]): IO[List[UUID]] =
+  def groupMembers(projectId: UUID, groupId: UUID): IO[List[UUID]] =
     (
       tx(sql"select gm.user_id from group_member gm where gm.group_id = $groupId".query[UUID].to[List]),
-      audience(projectId, adminGroups)
+      audience(projectId)
     ).mapN {
       (gs, aud) =>
         val ids = aud.map(_.id).toSet; gs.filter(ids)
     }
 
   /** メンションの候補にするグループ（そのプロジェクトを閲覧できる人がいるもの. 数はその人だけ）と役割。 */
-  def mentionGroups(projectId: UUID, adminGroups: Set[String]): IO[List[MentionGroupDto]] =
+  def mentionGroups(projectId: UUID): IO[List[MentionGroupDto]] =
     (
-      tx(audienceC(projectId, adminGroups).flatMap { a =>
+      tx(audienceC(projectId).flatMap { a =>
         val ids = a.map(_.id).toArray
         sql"""select g.id, g.name, count(*)::int from user_group g join group_member gm on gm.group_id = g.id
               where gm.user_id = any($ids) group by g.id, g.name""".query[(UUID, String, Int)].to[List].map(a.size -> _)
@@ -283,12 +305,12 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   /** プロジェクトを閲覧できる有効なユーザー（メンションの候補・通知の宛先の確認）。ヘルプデスクの"ユーザ"は含めない。 */
   /** q を渡すと、名前かメールアドレスに q を含む人だけ（メンションの候補. メールアドレスは返さない）。 */
-  def audience(projectId: UUID, adminGroups: Set[String], q: Option[String] = None): IO[List[UserBrief]] =
-    tx(audienceC(projectId, adminGroups, q = q))
+  def audience(projectId: UUID, q: Option[String] = None): IO[List[UserBrief]] =
+    tx(audienceC(projectId, q = q))
 
   /** ヘルプデスクの"ユーザ"としてだけ参加している有効なユーザー（閲覧以上の人は含めない. 報告者・コメントの作成者の候補）。 */
-  def requesters(projectId: UUID, adminGroups: Set[String]): IO[List[UserBrief]] = tx(
-    (audienceC(projectId, adminGroups, withRequesters = true), audienceC(projectId, adminGroups)).mapN { (all, aud) =>
+  def requesters(projectId: UUID): IO[List[UserBrief]] = tx(
+    (audienceC(projectId, withRequesters = true), audienceC(projectId)).mapN { (all, aud) =>
       val ids = aud.map(_.id).toSet; all.filterNot(u => ids(u.id))
     }
   )
@@ -297,9 +319,9 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
    * コメントの作成者に指定できる人（ID・名前・メール）. プロジェクトのメンバー（"ユーザ"を含む）か、取り込みで作った
    * ログインできない利用者（ImportedPeople. 名前か ID）.
    */
-  def commentAuthor(projectId: UUID, adminGroups: Set[String], v: String): IO[Option[UUID]] = tx {
+  def commentAuthor(projectId: UUID, v: String): IO[Option[UUID]] = tx {
     val t = v.trim
-    audienceC(projectId, adminGroups, withRequesters = true).flatMap { aud =>
+    audienceC(projectId, withRequesters = true).flatMap { aud =>
       val ids = aud.map(_.id).toArray
       sql"""select id from app_user where (
               id = any($ids) and (id::text = $t or lower(name) = lower($t) or lower(coalesce(email, '')) = lower($t)))
@@ -310,21 +332,17 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   /** withRequesters なら、ヘルプデスクの"ユーザ"も含める。 */
   def audienceC(projectId: UUID,
-                adminGroups: Set[String],
                 withRequesters: Boolean = false,
                 q: Option[String] = None): ConnectionIO[List[UserBrief]] = {
     val role = if withRequesters then fr"true" else fr"m.role <> 'requester'"
     val groupRole = if withRequesters then fr"true" else fr"pg.role <> 'requester'"
     (fr"""select distinct u.id, u.name, u.avatar_url from app_user u
           where not u.disabled and u.idp_revoked_at is null and (
-            u.is_admin
-            or exists(select 1 from project_member m where m.project_id = $projectId and m.user_id = u.id and""" ++
+            exists(select 1 from project_member m where m.project_id = $projectId and m.user_id = u.id and""" ++
       role ++
       fr""")
             or exists(select 1 from project_group_member pg join group_member gm on gm.group_id = pg.group_id
-                      where pg.project_id = $projectId and gm.user_id = u.id and""" ++ groupRole ++ fr""")
-            or exists(select 1 from group_member gm join user_group g on g.id = gm.group_id
-                      where gm.user_id = u.id and g.name = any(${adminGroups.toArray})))""" ++
+                      where pg.project_id = $projectId and gm.user_id = u.id and""" ++ groupRole ++ fr"""))""" ++
       UserSql.matching("u", q) ++ fr"order by u.name").query[UserBrief].to[List]
   }
 

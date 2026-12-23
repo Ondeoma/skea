@@ -234,6 +234,13 @@ object ApiCatalog {
     Endpoint("PUT", "/api/admin/scm/projects", "使い方をまとめて変える（管理者） [{projectId, usage: {mode, repos}}]"),
     Endpoint("POST", "/api/admin/scm/repos/{repoId}/share", "プロジェクトのリポジトリ連携を、全プロジェクト共通にする（管理者）"),
     Endpoint("POST", "/api/admin/scm/repos/{repoId}/unshare", "共通のリポジトリ連携を、プロジェクトの連携に戻す（管理者） {projectId}"),
+    Endpoint("GET", "/api/admin/projects", "すべてのプロジェクトの名前と人数（管理者. 自分がメンバーでないものも. 中身は返さない）"),
+    Endpoint("PATCH", "/api/admin/projects/{projectId}", "プロジェクトをアーカイブする・戻す（管理者） {archived}"),
+    Endpoint(
+      "GET",
+      "/api/admin/projects/{projectId}/members",
+      "メンバーの設定（管理者. members・groups の GET・PUT・DELETE は /api/projects/{projectId}/ と同じ形で、自分がメンバーでなくても使える）"
+    ),
     Endpoint("GET", "/api/admin/users", "ユーザーの一覧（管理者）"),
     Endpoint("PATCH", "/api/admin/users/{userId}", "ユーザーを変える（管理者） {isAdmin?, disabled?}"),
     Endpoint("GET", "/api/admin/agents", "エージェント専用アカウントとキーの一覧（管理者・画面からのみ）"),

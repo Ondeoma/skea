@@ -554,7 +554,7 @@ final class HelpRoutes(help: HelpStore,
     projects.sprints(pid, includeClosed = false).map(_.find(_.state == "active").map(_.id))
 
   private def leadAssignee(pid: UUID): IO[Option[UUID]] =
-    (projects.find(pid), projects.audience(pid, cfg.adminGroups)).mapN((p, a) =>
+    (projects.find(pid), projects.audience(pid)).mapN((p, a) =>
       p.flatMap(_.leadId).filter(id => a.exists(_.id == id))
     )
 
@@ -571,7 +571,7 @@ final class HelpRoutes(help: HelpStore,
                              q: Option[String] = None): IO[List[MentionOptionDto]] =
     (help.viewers(t.id, q), help.project(t.projectId)).tupled.flatMap { (vs, p) =>
       val agents =
-        if r.isAgent || p.exists(_.mentionAgents) then projects.audience(t.projectId, cfg.adminGroups, q)
+        if r.isAgent || p.exists(_.mentionAgents) then projects.audience(t.projectId, q)
         else IO.pure(Nil)
       agents.map { as =>
         val agentIds = as.map(_.id).toSet
@@ -590,7 +590,7 @@ final class HelpRoutes(help: HelpStore,
       shareables(s, pid).flatMap { case (_, _, mates) =>
         (
           help.usersIn(mates.map(_.id).toSet, q),
-          if role.isAgent || p.mentionAgents then projects.audience(pid, cfg.adminGroups, q) else IO.pure(Nil)
+          if role.isAgent || p.mentionAgents then projects.audience(pid, q) else IO.pure(Nil)
         ).tupled.flatMap { (us, as) =>
           val agentIds = as.map(_.id).toSet
           Ok((us.filterNot(u => agentIds(u.id)).map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = false)) ++
