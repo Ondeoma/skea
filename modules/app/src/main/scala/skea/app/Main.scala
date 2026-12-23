@@ -258,10 +258,11 @@ object Main extends IOApp.Simple {
             new LinkServiceRoutes(tokens, http, box, cache, sess, access, cfg.api).routes <+>
             RumRoutes.routes <+>
             new PushRoutes(pushStore, push, sess, access).routes
+        uploadKeys = sbirds.mcp.McpUploads.Keys.of(box.encrypt, box.decrypt)
         mcpOAuth = cfg.oidc.map(o =>
           sbirds.mcp.McpServer.OAuthResource(mcpResource, o.issuer, List("skea:read", "skea:write"))
         )
-        app = rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl, mcpOAuth).routes
+        app = rest <+> new McpRoutes(rest, sess, cfg.api.publicUrl, uploadKeys, cfg.api.maxUploadBytes, mcpOAuth).routes
         // ビルド済みの画面の配信。存在しないパスは index.html（SPA）
         web <- Resource.eval(cfg.staticDir.traverse(spa(_, sess, cfg.oidc.map(_.issuer))))
         all = web.fold(app)(app <+> _)
@@ -375,7 +376,7 @@ object Main extends IOApp.Simple {
 
   /**
    * すべての応答に付けるセキュリティ用のヘッダー（個別に付けたものは上書きしない）と、リクエスト本文の大きさの上限
-   * （ファイルのアップロード（multipart）は MAX_UPLOAD_MB（と multipart の見出しの分の余裕 1MB）、自動化の受信 Webhook は 64KB、
+   * （ファイルのアップロード（multipart と MCP の受け口）は MAX_UPLOAD_MB（と multipart の見出しの分の余裕 1MB）、MCP は base64 のファイルの分（約 14MB）、自動化の受信 Webhook は 64KB、
    * リポジトリの受信 Webhook は 10MB、それ以外は 2MB）。
    */
   private def secured(routes: HttpRoutes[IO], maxUpload: Long): HttpRoutes[IO] = {
@@ -384,7 +385,9 @@ object Main extends IOApp.Simple {
       csp = Some("frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
     )
     def limitOf(req: Request[IO]): Long =
-      if req.contentType.exists(_.mediaType.isMultipart) then maxUpload + 1024 * 1024
+      if req.contentType.exists(_.mediaType.isMultipart) || req.pathInfo.renderString == "/mcp/uploads" then
+        maxUpload + 1024 * 1024
+      else if req.pathInfo.renderString == "/mcp" then sbirds.mcp.McpCaller.MaxBodyBytesWithFiles
       else if req.pathInfo.renderString.startsWith("/hooks/automation/") then 64L * 1024
       else if req.pathInfo.renderString.startsWith("/hooks/") then 10L * 1024 * 1024
       else 2L * 1024 * 1024

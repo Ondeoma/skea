@@ -111,6 +111,17 @@ class McpAttachmentSpec extends ApiDbSuite {
       _ = assert(tooBig._1 && tooBig._2.contains("大きすぎます"), tooBig._2.take(200))
       after <- env.get(at, s"/api/tasks/${t.key}/attachments").map(_._2.as[List[AttachmentDto]].toOption.get)
       _ = assertEquals(after.size, 2)
+      // data を省くと券を返し、受け口（PUT /mcp/uploads）に送った中身が添付になる
+      c <- tool(k, "add_attachment", Json.obj("key" -> t.key.asJson, "name" -> "報告.pdf".asJson))
+      _ = assert(!c._1, c._2)
+      ticket = "X-Upload-Ticket: ([^']+)'".r.findFirstMatchIn(c._2).getOrElse(fail(c._2)).group(1)
+      up <- env.app.run(
+        Request[cats.effect.IO](Method.PUT, Uri.unsafeFromString("/mcp/uploads"))
+          .withEntity(png)(using EntityEncoder.byteArrayEncoder).putHeaders("X-Upload-Ticket" -> ticket)
+      )
+      _ = assertEquals(up.status, Status.Created)
+      last <- env.get(at, s"/api/tasks/${t.key}/attachments").map(_._2.as[List[AttachmentDto]].toOption.get)
+      _ = assert(last.exists(x => x.fileName == "報告.pdf" && x.contentType == "application/pdf"), last.toString)
     } yield ()
   }
 }

@@ -151,7 +151,14 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
           sess,
           access
         ).routes
-    val app: HttpApp[IO] = (rest <+> new McpRoutes(rest, sess, publicUrl).routes).orNotFound
+    val app: HttpApp[IO] =
+      (rest <+> new McpRoutes(
+        rest,
+        sess,
+        publicUrl,
+        sbirds.mcp.McpUploads.Keys.of(box.encrypt, box.decrypt),
+        apiCfg.maxUploadBytes
+      ).routes).orNotFound
 
     def user(name: String, email: Option[String] = None): IO[(User, String)] =
       users.upsert(
