@@ -49,14 +49,42 @@ object TaskLinks {
   private def flush(): Unit = {
     val roots = waiting.filter(_.isConnected)
     waiting = Nil
-    // 引けなかったときは書いたまま残す（次に描いたときにもう一度引く）
-    Future.traverse(missing(roots.flatMap(keysIn)).grouped(Batch).toList) { ks =>
+    fetch(roots.flatMap(keysIn)).foreach(_ => roots.filter(_.isConnected).foreach(render))
+  }
+
+  /** まだ引いていないものを引いて覚える. 引けなかったときは書いたまま残す（次に描いたときにもう一度引く）. */
+  private def fetch(keys: List[String]): Future[Unit] =
+    Future.traverse(missing(keys).grouped(Batch).toList) { ks =>
       Api.lookupTasks(ks).map { ts =>
         val found = ts.map(t => t.key -> t).toMap
         ks.foreach(k => cache(k) = (js.Date.now() + Ttl, found.get(k)))
       }.recover { case _ => () }
-    }.foreach(_ => roots.filter(_.isConnected).foreach(render))
+    }.map(_ => ())
+
+  /** 編集中の本文から: 見られるタスクのタスクIDだけを返す. */
+  def existing(keys: List[String]): Future[List[String]] = fetch(keys).map(_ => keys.filter(task(_).isDefined))
+
+  /** 編集中の本文に置くリンク（クリックしても移らない）. 引けるまで・引けないときは、タスクIDだけを出す. */
+  def inEditor(key: String): dom.HTMLElement = {
+    val box = span("task-chip", key)
+    def draw(): Unit = task(key).foreach { t =>
+      box.textContent = ""
+      fill(box, t)
+    }
+    if (task(key).isDefined) draw() else fetch(List(key)).foreach(_ => draw())
+    box
   }
+
+  private val UrlRe = "https?://[!-~]+".r
+
+  /** 入力中の本文で、打ち終わったタスクID とタスクの URL（始まりの位置, 長さ, タスクID）. */
+  def typed(text: String): List[(Int, Int, String)] =
+    TaskKeyText.typed(text).map((at, key) => (at, key.length, key)) ++
+      UrlRe.findAllMatchIn(text).flatMap(m => ofLink(m.matched, m.matched).map(k => (m.start, m.matched.length, k)))
+
+  /** リンクの URL と文字が、同じタスクの URL かタスクIDなら、そのタスクID（コメントへのリンクなど、続きのある URL は除く）. */
+  def ofLink(href: String, text: String): Option[String] =
+    parse(href).filter(u => u.search.isEmpty && u.hash.isEmpty).flatMap(keyOf).filter(plainText(_, text))
 
   private def task(key: String): Option[TaskLookupDto] = cache.get(key).flatMap(_._2)
 
@@ -70,10 +98,17 @@ object TaskLinks {
         for {
           u <- parse(a.href)
           key <- keyOf(u)
-          text = a.textContent.trim
-          if text.toUpperCase == key || parse(text).flatMap(keyOf).contains(key)
+          if plainText(key, a.textContent)
         } yield (a, key, u)
     }
+
+  /** このサーバーのタスクの URL（/tasks/SKEA-12 の形でもよい）のタスクID. */
+  def ofHref(href: String): Option[String] =
+    scala.util.Try(new dom.URL(href, dom.window.location.origin)).toOption.flatMap(keyOf)
+
+  /** リンクの文字が、URL かタスクID のままか. */
+  private def plainText(key: String, text: String): Boolean =
+    text.trim.toUpperCase == key || parse(text.trim).flatMap(keyOf).contains(key)
 
   private def parse(url: String): Option[dom.URL] = scala.util.Try(new dom.URL(url)).toOption
 
@@ -111,20 +146,11 @@ object TaskLinks {
 
   /** リンク 1 つ（suffix は URL の ? と # の部分. コメントへのリンクなど）. */
   private def chip(t: TaskLookupDto, suffix: String): dom.HTMLElement = {
-    def span(cls: String, text: String) = {
-      val s = dom.document.createElement("span").asInstanceOf[dom.HTMLElement]
-      s.className = cls
-      s.textContent = text
-      s
-    }
     val a = dom.document.createElement("a").asInstanceOf[dom.HTMLAnchorElement]
     val href = s"/tasks/${t.currentKey}$suffix"
     a.className = "task-chip"
     a.href = href
-    a.title = s"${TaskType.label(t.taskType)} ${t.currentKey}: ${t.title}（${t.status.name}）"
-    a.appendChild(span("i", TaskType.icon(t.taskType)))
-    a.appendChild(span("t", s"${t.currentKey}: ${t.title}"))
-    a.appendChild(span(s"badge cat-${t.status.category}", t.status.name))
+    fill(a, t)
     // ふつうのクリックは画面の中で移る（⌘ などを押したクリックは、ブラウザに任せて別のタブで開く）
     a.addEventListener(
       "click",
@@ -135,6 +161,20 @@ object TaskLinks {
         }
     )
     a
+  }
+
+  private def fill(box: dom.HTMLElement, t: TaskLookupDto): Unit = {
+    box.title = s"${TaskType.label(t.taskType)} ${t.currentKey}: ${t.title}（${t.status.name}）"
+    box.appendChild(span("i", TaskType.icon(t.taskType)))
+    box.appendChild(span("t", s"${t.currentKey}: ${t.title}"))
+    box.appendChild(span(s"badge cat-${t.status.category}", t.status.name))
+  }
+
+  private def span(cls: String, text: String): dom.HTMLElement = {
+    val s = dom.document.createElement("span").asInstanceOf[dom.HTMLElement]
+    s.className = cls
+    s.textContent = text
+    s
   }
 
 }

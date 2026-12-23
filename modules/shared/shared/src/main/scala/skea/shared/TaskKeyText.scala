@@ -17,6 +17,18 @@ object TaskKeyText {
     KeyRe.findAllMatchIn(text).filter(m => m.start == 0 || !joins(text.charAt(m.start - 1)))
       .map(m => m.start -> m.matched).toList
 
+  /**
+   * 入力中の本文で、打ち終わったと分かるタスクID（始まりの位置, タスクID）. 後ろが区切り（半角・全角の空白、句読点・閉じ括弧、日本語の文字など）か、
+   * 行の終わりのもの. ブランチ名・パスなどの途中かもしれないもの（前が /、後ろが - / . など）は除く.
+   */
+  def typed(text: String): List[(Int, String)] =
+    find(text).filter { (at, key) =>
+      val end = at + key.length
+      (at == 0 || text.charAt(at - 1) != '/') && (end == text.length || closes(text.charAt(end)))
+    }
+
+  private def closes(c: Char): Boolean = c > 127 || c.isWhitespace || ",;!?)]}\"'".indexOf(c.toInt) >= 0
+
   /** タスクの画面の URL のパス（/tasks/SKEA-12）のタスクID. */
   def ofPath(path: String): Option[String] = path match {
     case PathRe(k) => Some(k.toUpperCase)

@@ -464,6 +464,19 @@ object Editor {
       slashItems = slashFn,
       popup = ((empty: String) => popup(empty)): js.Function1[String, js.Function0[js.Object]],
       upload = upload,
+      taskKeys = ((text: String) =>
+        TaskLinks.typed(text).map((at, length, key) =>
+          js.Dynamic.literal(at = at, length = length, key = key).asInstanceOf[js.Object]
+        ).toJSArray): js.Function1[String, js.Array[js.Object]],
+      taskOfLink = ((href: String, text: String) =>
+                      TaskLinks.ofLink(href, text).orNull): js.Function2[String, String, String],
+      taskOfPath = ((href: String) => TaskLinks.ofHref(href).orNull): js.Function1[String, String],
+      existingTasks = ((keys: js.Array[String]) =>
+        TaskLinks.existing(keys.toList).map(_.toJSArray).toJSPromise): js.Function1[
+        js.Array[String],
+        js.Promise[js.Array[String]]
+      ],
+      taskChip = ((key: String) => TaskLinks.inEditor(key)): js.Function1[String, dom.HTMLElement],
       autofocus = autofocus,
       prompt = (
         (m: String, d: String) => Dialog.promptJs(m, d)): js.Function2[String, String, js.Promise[js.Any]],

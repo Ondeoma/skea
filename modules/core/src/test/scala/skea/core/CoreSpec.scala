@@ -26,10 +26,29 @@ class CoreSpec extends munit.FunSuite {
       TaskKeyText.find("前 SKEA-12、LION-20 と SKEA-12"),
       List(2 -> "SKEA-12", 10 -> "LION-20", 20 -> "SKEA-12")
     )
+    // 入力中: 半角・全角のスペース、句読点、行の終わりで区切る. 続きがあるかもしれないものは待つ
+    List("LION-20 ", "LION-20\u3000コメント", "LION-20、", "LION-20の件", "LION-20\u00a0", "LION-20").foreach(t =>
+      assertEquals(TaskKeyText.typed(t), List(0 -> "LION-20"), t)
+    )
+    List("LION-20-fix ", "LION-20a", "feature/LION-20 ", "LION-20.txt", "LION- ").foreach(t =>
+      assertEquals(TaskKeyText.typed(t), Nil, t)
+    )
     assertEquals(TaskKeyText.ofPath("/tasks/lion-20"), Some("LION-20"))
     assertEquals(TaskKeyText.ofPath("/p/LION/tasks/LION-20/"), Some("LION-20"))
     assertEquals(TaskKeyText.ofPath("/api/tasks/LION-20"), None)
     assertEquals(TaskKeyText.ofPath("/tasks/LION-20/history"), None)
+  }
+
+  test("RichText: 本文に置いたタスクへのリンク（taskMention）") {
+    def doc(key: String) = parse(
+      s"""{"type":"doc","content":[{"type":"paragraph","content":[{"type":"taskMention","attrs":{"key":"$key"}},{"type":"text","text":" と同じ"}]}]}"""
+    ).toOption.get
+    assertEquals(
+      RichText.toHtml(doc("LION-20")),
+      """<p><a class="task-ref" href="/tasks/LION-20">LION-20</a> と同じ</p>"""
+    )
+    assertEquals(RichText.toPlain(doc("LION-20")), "LION-20 と同じ")
+    assertEquals(RichText.toHtml(doc("<b>")), "<p> と同じ</p>")
   }
 
   test("Minutes: 入力と表示") {
