@@ -13,9 +13,11 @@ import scala.util.{Failure, Success}
 // 詳細を読み直しても、返信・件名と本文の編集・共有の入力欄は作り直さない（書きかけが消えないように、詳細の v-for の外に置く）.
 case class Props(taskKey: String)
 
+/** 表示中の問い合わせ（入力欄はこれが変わったときだけ作り直す）. */
+case class Ident(id: java.util.UUID, projectId: java.util.UUID)
+
 case class State(detail: RV[Option[HelpTaskDetailDto]] = RV(None),
-                 // 表示中の問い合わせ（入力欄はこれが変わったときだけ作り直す）
-                 ident: RV[Option[java.util.UUID]] = RV(None),
+                 ident: RV[Option[Ident]] = RV(None),
                  error: RV[String] = RV(""),
                  editor: RV[Option[EditorHandle]] = RV(None),
                  // 件名・本文の編集（起票した本人で、プロジェクトの設定で許しているとき）
@@ -36,7 +38,8 @@ def load(s: State, props: Props, first: Boolean = false): Unit =
   Api.helpTask(props.taskKey).onComplete {
     case Success(d) =>
       s.detail := Some(d)
-      if (!s.ident.v.contains(d.task.id)) s.ident := Some(d.task.id)
+      val i = Ident(d.task.id, d.task.projectId)
+      if (!s.ident.v.contains(i)) s.ident := Some(i)
       pageTitle(s"${d.task.key} ${d.task.title}")
       val h = dom.window.location.hash
       if (first && h.startsWith("#comment-")) dom.window.setTimeout(() => Option(dom.document.getElementById(h.drop(1))).foreach(_.scrollIntoView(true)), 150)
@@ -134,18 +137,20 @@ def reply(s: State, props: Props): Unit = s.editor.v.foreach { ed =>
     Toasts.report(s.act.run(Api.helpReply(props.taskKey, Editor.fromJs(ed.getJSON())))) { c =>
       ed.clear()
       s.detail := s.detail.v.map(d => d.copy(comments = d.comments :+ c))
+      load(s, props) // 返信に付けたファイルを、添付の一覧に出す
     }
 }
 
-/** ファイルを添付して、返信欄に入れる. */
+/** ファイルを返信欄に入れる（一時置き場に置き、返信したときに問い合わせの添付になる）. */
 def upload(s: State, props: Props, e: dom.Event): Unit = s.editor.v.foreach { ed =>
-  s.upload.run(ed.upload(Dom.takeFiles(e))).onComplete { r =>
-    r.fold(Toasts.error, n => if (n > 0) Toasts.show(s"$n 件のファイルを添付し、返信欄に入れました"))
-    load(s, props)
-  }
+  s.upload.run(ed.upload(Dom.takeFiles(e))).onComplete(
+    _.fold(Toasts.error, n => if (n > 0) Toasts.show(s"$n 件のファイルを返信欄に入れました（返信すると添付されます）")))
 }
 
-def uploadUrl(id: java.util.UUID): Option[String] = Some(s"/api/help/tasks/$id/attachments")
+/** 件名・本文の編集に貼るファイル（すぐに問い合わせの添付になる）. */
+def descUploadUrl(i: Ident): Option[String] = Some(s"/api/help/tasks/${i.id}/attachments")
+/** 返信に付けるファイル（返信するまでは一時置き場）. */
+def replyUploadUrl(i: Ident): Option[String] = Some(s"/api/help/projects/${i.projectId}/uploads")
 /** 引用できる添付済みのファイル（窓口で見えるものだけ）. */
 def files(props: Props): Option[() => scala.concurrent.Future[List[AttachmentDto]]] =
   Some(() => Api.helpTask(props.taskKey).map(_.attachments))
@@ -187,10 +192,10 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
       <div v-if="d.canEdit && !s.editing.v" class="row desc-head"><span class="grow"></span>
         <button class="ghost small" @click="startEdit(s, d)">✏️ 件名・本文を編集</button></div>
     </template>
-    <template v-for="id in s.ident.mapC(_.toList)">
+    <template v-for="i in s.ident.mapC(_.toList)">
       <form v-if="s.editing" class="card desc-edit" @submit.prevent="saveEdit(s, props)">
         <label class="field"><span>件名</span><input type="text" v-model="s.editTitle" required></label>
-        <RichEditor :emoji="true" :content="s.descContent.v" :taskId="Some(id)" :uploadUrl="uploadUrl(id)" :files="files(props)"
+        <RichEditor :emoji="true" :content="s.descContent.v" :taskId="Some(i.id)" :uploadUrl="descUploadUrl(i)" :files="files(props)"
           :onReady="h => s.descEditor := Some(h)" :onChange="_ => s.descChanged := true" :onSubmit="_ => saveEdit(s, props)" />
         <div class="row actions"><span class="grow"></span><button type="button" class="small" @click="s.editing := false">キャンセル</button>
           <button type="submit" class="primary small" :disabled="s.act.busy">保存</button></div>
@@ -207,7 +212,7 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
       </section>
     </template>
 
-    <template v-for="id in s.ident.mapC(_.toList)">
+    <template v-for="i in s.ident.mapC(_.toList)">
       <section v-if="showShares(s)" class="card shares">
         <div class="row"><b>共有</b><span class="muted small grow">共有したグループや人もこの問い合わせを見られ、更新の通知が届きます</span></div>
         <div class="chips">
@@ -235,10 +240,10 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
 
     </template>
 
-    <template v-for="id in s.ident.mapC(_.toList)">
+    <template v-for="i in s.ident.mapC(_.toList)">
       <div class="reply">
-        <RichEditor :emoji="true" placeholder="返信を書く（@でメンション、画像は貼り付けで添付、Ctrl+Enter で送信）" :taskId="Some(id)" :uploadUrl="uploadUrl(id)" :files="files(props)"
-          :mentionUrl='Some("/api/help/tasks/" + id + "/mention-options")'
+        <RichEditor :emoji="true" placeholder="返信を書く（@でメンション、画像は貼り付けで添付、Ctrl+Enter で送信）" :taskId="Some(i.id)" :uploadUrl="replyUploadUrl(i)" :files="files(props)"
+          :mentionUrl='Some("/api/help/tasks/" + i.id + "/mention-options")'
           :onReady="h => s.editor := Some(h)" :onSubmit="_ => reply(s, props)" />
         <div class="row actions">
           <label class="btn small">📎 ファイルを添付<input type="file" multiple class="hidden" @change="upload(s, props, event)"></label>

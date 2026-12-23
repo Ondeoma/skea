@@ -122,8 +122,8 @@ def post(s: State, props: Props): Unit = s.editor.v.foreach { ed =>
 def replace(s: State, c: CommentDto): Unit = s.list := s.list.v.map(x => if (x.id == c.id) c else x)
 def drop(s: State, id: UUID): Unit = s.list := s.list.v.filterNot(_.id == id)
 def isEditing(s: State, c: CommentDto): Boolean = s.editing.v.contains(c.id)
-// ヘルプデスクでは、コメントの欄に貼ったファイルは内部として上げる（公開のコメントで送ると、そのとき公開になる）
-def uploadUrl(taskId: UUID): Option[String] = Option.when(Store.helpdesk.v)(s"/api/tasks/$taskId/attachments?internal=true")
+// コメントの欄に付けたファイルは一時置き場に置き、送信したときにタスクの添付になる（内部メモなら内部の添付）
+def uploadUrl(projectId: UUID): Option[String] = Some(s"/api/projects/$projectId/uploads")
 /** 引用できる添付済みのファイル（内部のものも出す. 公開のコメントで送ると、そのとき公開になる）. */
 def files(taskKey: String): Option[() => scala.concurrent.Future[List[AttachmentDto]]] = Some(() => Api.task(taskKey).map(_.attachments))
 def postLabel(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "内部メモを投稿" else "コメントする")
@@ -142,7 +142,7 @@ def newClass(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "new in
     <p v-if="s.list.mapC(_.isEmpty)" class="muted small">コメントはまだありません</p>
     <div v-for="d in s.draft.mapC(_.toList)" :class="newClass(s)">
       <RichEditor :emoji="true" placeholder="コメントを書く（@でメンション、/でメニュー、画像は貼り付けで添付、Ctrl+Enter で送信）" :content="d"
-        :projectId="Some(props.projectId)" :taskId="Some(props.taskId)" :uploadUrl="uploadUrl(props.taskId)" :files="files(props.taskKey)"
+        :projectId="Some(props.projectId)" :taskId="Some(props.taskId)" :uploadUrl="uploadUrl(props.projectId)" :files="files(props.taskKey)"
         :onReady="h => s.editor := Some(h)" :onSubmit="_ => post(s, props)" :onChange="j => changed(s, props, j)" />
       <div class="row actions">
         <label v-if="Store.helpdesk" class="small internal-toggle" title="問い合わせした&quot;ユーザ&quot;には見えず、通知もしません">

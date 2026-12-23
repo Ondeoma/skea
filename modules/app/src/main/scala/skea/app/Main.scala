@@ -102,7 +102,7 @@ object Main extends IOApp.Simple {
         )
         files = new Attachments(tasks, users, hub, blobs)
         pending = new PendingUploads(help, files)
-        svc = new TaskService(tasks, projects, access, hub, notifier, files)
+        svc = new TaskService(tasks, projects, access, hub, notifier, files, pending)
         stuiCh = new StuiChannels(tokens, http, box, cfg.api)
         hooks = new WebhookService(integ, outHttp, cfg.api, stuiCh)
         engine = new AutomationEngine(

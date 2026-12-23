@@ -36,17 +36,21 @@ final class Attachments(tasks: TaskStore, users: UserStore, hub: EventHub, blobs
     put(key, up).flatMap(_.traverse { sha =>
       for {
         id <- tasks.addAttachment(t.id, key, up.name, up.size, up.contentType, sha, op.userId, internal = internal)
-        _ <- hub.emit(
-          op,
-          t.projectId,
-          Some(t.id),
-          EventKind.AttachmentAdded,
-          Json.obj("attachmentId" -> id.asJson, "fileName" -> up.name.asJson)
-        )
+        _ <- added(op, t, id, up.name)
         dto <- dto(op.userId, id, up, s"/api/attachments/$id")
       } yield dto.copy(internal = internal)
     })
   }
+
+  /** 添付したことを知らせる（履歴・Webhook・自動化）。 */
+  def added(op: Op, t: TaskCore, id: UUID, name: String): IO[Unit] =
+    hub.emit(
+      op,
+      t.projectId,
+      Some(t.id),
+      EventKind.AttachmentAdded,
+      Json.obj("attachmentId" -> id.asJson, "fileName" -> name.asJson)
+    ).void
 
   /** 添付ファイルの表示用の情報（今アップロードしたもの）。 */
   def dto(userId: UUID, id: UUID, up: Upload, url: String): IO[AttachmentDto] =

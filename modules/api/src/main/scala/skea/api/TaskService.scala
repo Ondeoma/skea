@@ -19,7 +19,8 @@ final class TaskService(tasks: TaskStore,
                         access: ProjectAccess,
                         hub: EventHub,
                         notifier: NotifyService,
-                        files: Attachments) {
+                        files: Attachments,
+                        pending: PendingUploads) {
 
   private def link(key: String) = s"/tasks/$key"
 
@@ -574,7 +575,8 @@ final class TaskService(tasks: TaskStore,
 
   /**
    * コメントを追加する。internal は内部コメント（ヘルプデスクのエージェントだけに見え、"ユーザ"には通知しない）。
-   * 本文に貼った添付は、コメントに合わせて内部・公開にする。groupMentions が false なら、まとめてのメンションは無視する（窓口からの返信）。
+   * 送信する前に貼ったファイル（一時置き場）は、ここでタスクの添付にする（内部コメントなら内部の添付）。
+   * 公開のコメントに貼った内部の添付は公開にする。groupMentions が false なら、まとめてのメンションは無視する（窓口からの返信）。
    * mentionable を渡すと、その人へのメンションだけを通知する（窓口の"ユーザ"がメンションできる人）。
    * as・at は作成者・日時の指定（移行. 管理者だけ）、notify が false なら出来事・通知・メンションを出さない。
    */
@@ -587,20 +589,37 @@ final class TaskService(tasks: TaskStore,
                  as: Option[UUID] = None,
                  at: Option[java.time.Instant] = None,
                  notify: Boolean = true): Res[CommentDto] = {
-    val doc = if body.isString then RichText.fromMarkdown(body.asString.get) else body
-    if !RichText.valid(doc) || RichText.isBlank(doc) then IO.pure(Left(AppError(ErrorCode.CommentRequired)))
+    val written = if body.isString then RichText.fromMarkdown(body.asString.get) else body
+    if !RichText.valid(written) || RichText.isBlank(written) then
+      IO.pure(Left(AppError(ErrorCode.CommentRequired)))
     else if !op.s.canWrite then IO.pure(Left(AppError(ErrorCode.ApiKeyReadOnly)))
     else
-      for {
-        c <- sbirds.observe.Telemetry.span(
-          "comment.add",
-          "task.id" -> task.id.toString
-        )(tasks.addComment(task.id, Some(as.getOrElse(op.userId)), doc, RichText.toPlain(doc), op.via, internal, at))
-        _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(internal)
-        _ <- sbirds.observe.Metrics.count("skea.comments.added", "via" -> op.via, "internal" -> internal.toString)
-        _ <- IO.whenA(notify)(notifyComment(op, task, c, doc, internal, groupMentions, mentionable))
-      } yield Right(c)
+      withFiles(op, task, written, None, internal, notify)(doc =>
+        for {
+          c <- sbirds.observe.Telemetry.span(
+            "comment.add",
+            "task.id" -> task.id.toString
+          )(tasks.addComment(task.id, Some(as.getOrElse(op.userId)), doc, RichText.toPlain(doc), op.via, internal, at))
+          _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(internal)
+          _ <- sbirds.observe.Metrics.count("skea.comments.added", "via" -> op.via, "internal" -> internal.toString)
+          _ <- IO.whenA(notify)(notifyComment(op, task, c, doc, internal, groupMentions, mentionable))
+        } yield Right(c)
+      )
   }
+
+  /** 本文に貼った、送信する前のファイル（一時置き場）をタスクの添付にし、URL を直した本文で f を行う. */
+  private def withFiles[A](op: Op,
+                           task: TaskCore,
+                           doc: Json,
+                           before: Option[Json],
+                           internal: Boolean,
+                           notify: Boolean = true)(f: Json => Res[A]): Res[A] =
+    pending.adoptComment(doc, op.userId, task, before).flatMap {
+      case Left(e) => IO.pure(Left(e))
+      case Right((d, ids)) =>
+        pending.attach(ids, op.userId, task.id, internal)
+          .flatMap(_.traverse_((id, name) => files.added(op, task, id, name)).whenA(notify)) *> f(d)
+    }
 
   /** コメントの出来事・通知・メンション. */
   private def notifyComment(op: Op,
@@ -645,30 +664,32 @@ final class TaskService(tasks: TaskStore,
     } yield ()
 
   def updateComment(op: Op, task: TaskCore, commentId: UUID, body: Json): Res[CommentDto] = {
-    val doc = if body.isString then RichText.fromMarkdown(body.asString.get) else body
+    val written = if body.isString then RichText.fromMarkdown(body.asString.get) else body
     tasks.comment(commentId).flatMap {
       case None => IO.pure(Left(AppError(ErrorCode.CommentNotFound)))
       case Some(old) if !old.author.exists(_.id == op.userId) && !op.s.canAdmin =>
         IO.pure(Left(AppError(ErrorCode.CommentEditNotOwner)))
-      case Some(_) if !RichText.valid(doc) || RichText.isBlank(doc) =>
+      case Some(_) if !RichText.valid(written) || RichText.isBlank(written) =>
         IO.pure(Left(AppError(ErrorCode.CommentRequired)))
       case Some(old) =>
-        for {
-          _ <- tasks.updateComment(commentId, doc, RichText.toPlain(doc))
-          _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(old.internal)
-          _ <- hub.emit(
-            op,
-            task.projectId,
-            Some(task.id),
-            EventKind.CommentUpdated,
-            Json.obj("commentId" -> commentId.asJson)
-          )
-          now <- mentioned(task.projectId, doc)
-          before <- mentioned(task.projectId, old.body)
-          _ <- mention(op, task, Some(commentId), now -- before, "コメント", old.internal, Some(RichText.toPlain(doc)))
-          _ <- notifyCommentEdit(op, task, old, doc, now -- before)
-          c <- tasks.comment(commentId)
-        } yield c.toRight(AppError(ErrorCode.CommentNotFound))
+        withFiles(op, task, written, Some(old.body), old.internal)(doc =>
+          for {
+            _ <- tasks.updateComment(commentId, doc, RichText.toPlain(doc))
+            _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(old.internal)
+            _ <- hub.emit(
+              op,
+              task.projectId,
+              Some(task.id),
+              EventKind.CommentUpdated,
+              Json.obj("commentId" -> commentId.asJson)
+            )
+            now <- mentioned(task.projectId, doc)
+            before <- mentioned(task.projectId, old.body)
+            _ <- mention(op, task, Some(commentId), now -- before, "コメント", old.internal, Some(RichText.toPlain(doc)))
+            _ <- notifyCommentEdit(op, task, old, doc, now -- before)
+            c <- tasks.comment(commentId)
+          } yield c.toRight(AppError(ErrorCode.CommentNotFound))
+        )
     }
   }
 

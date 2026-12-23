@@ -496,7 +496,7 @@ final class ProjectRoutes(projects: ProjectStore,
       )
     )
 
-  /** 作る前のタスクの説明に貼るファイルを一時置き場に置く（作れる人だけ）. */
+  /** 作る前のタスクの説明・送信する前のコメントに貼るファイルを一時置き場に置く（編集できる人だけ）. */
   private def postProjectUploads(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Edit)((s, _) =>
       if !files.available then err(ErrorCode.AttachmentStorageNotConfigured)

@@ -46,7 +46,7 @@ abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
     val blobs = new sbirds.storage.MemoryBlobStore
     val files = new Attachments(tasks, users, hub, Some(blobs))
     val pending = new PendingUploads(help, files)
-    val svc = new TaskService(tasks, projects, access, hub, notifier, files)
+    val svc = new TaskService(tasks, projects, access, hub, notifier, files, pending)
     val emoji = new EmojiStore(xa)
     val jira = Client.fromHttpApp(jiraApp)
     val engine = new AutomationEngine(

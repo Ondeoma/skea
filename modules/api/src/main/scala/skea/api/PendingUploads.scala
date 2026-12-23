@@ -8,16 +8,17 @@ import cats.syntax.all.*
 import io.circe.Json
 import org.http4s.*
 import skea.core.*
-import skea.db.HelpStore
+import skea.db.{HelpStore, TaskCore}
 import skea.shared.*
 
 import java.time.Instant
 import java.util.UUID
 
 /**
- * 作る前のタスク・問い合わせの説明に貼ったファイルの一時置き場（表 pending_upload. S3 の uploads/<プロジェクト>/<ID>）.
- * 置いた本人だけが読め、タスクを作ったときに添付へ移す（ID と S3 のファイルはそのまま）. 使われなかったものは 1 日で消す.
- * 窓口の問い合わせ（/api/help/uploads）と、ボードなどからのタスクの作成（/api/uploads）で共通.
+ * 作る前のタスク・問い合わせの説明や、送信する前のコメントに貼ったファイルの一時置き場（表 pending_upload. S3 の uploads/<プロジェクト>/<ID>）.
+ * 置いた本人だけが読め、タスクを作ったとき・コメントを送信したときに添付へ移す（ID と S3 のファイルはそのまま）.
+ * 使われなかったものは 1 日で消す（コメントの下書きに残っているものは消さない）.
+ * 窓口（/api/help/uploads）と、タスクの画面（/api/uploads）で共通.
  */
 final class PendingUploads(store: HelpStore, files: Attachments) {
   import PendingUploads.*
@@ -53,9 +54,27 @@ final class PendingUploads(store: HelpStore, files: Attachments) {
   def adopt(desc: Option[Json], userId: UUID, pid: UUID): IO[(Option[Json], List[UUID])] =
     store.pendingIds(refs(desc), userId, pid).map(ids => (desc.map(toAttachmentUrls(_, ids)), ids))
 
-  /** 作ったタスクの添付に移す。 */
-  def attach(ids: List[UUID], userId: UUID, taskId: UUID): IO[Unit] =
-    IO.whenA(ids.nonEmpty)(store.attachPending(ids, userId, taskId).void)
+  /**
+   * コメントの本文について adopt と同じことをする。すでにこのタスクの添付になっているもの（送信し直したときなど）は、URL だけを直す。
+   * 見つからないファイルがあれば、欠けたまま送らないようにエラーにする（before は編集する前の本文. 前からあるものは問わない）。
+   */
+  def adoptComment(doc: Json,
+                   userId: UUID,
+                   task: TaskCore,
+                   before: Option[Json]): IO[Either[AppError, (Json, List[UUID])]] = {
+    val ids = refs(Some(doc))
+    if ids.isEmpty then IO.pure(Right((doc, Nil)))
+    else
+      (store.pendingIds(ids, userId, task.projectId), store.attachedIds(ids, task.id)).mapN { (pend, done) =>
+        val known = pend ++ done
+        if (embedded(doc) -- known -- refs(before)).nonEmpty then Left(AppError(ErrorCode.CommentFileMissing))
+        else Right((toAttachmentUrls(doc, known), pend))
+      }
+  }
+
+  /** タスクの添付に移し、移したもの（ID・名前）を返す。 */
+  def attach(ids: List[UUID], userId: UUID, taskId: UUID, internal: Boolean = false): IO[List[(UUID, String)]] =
+    if ids.isEmpty then IO.pure(Nil) else store.attachPending(ids, userId, taskId, internal)
 }
 
 object PendingUploads {
@@ -64,8 +83,14 @@ object PendingUploads {
   val MaxFiles = 30
   val MaxBytes: Long = 300L * 1024 * 1024
 
-  /** 説明に貼った一時置き場の URL（/api/uploads/ID・窓口の /api/help/uploads/ID）。 */
+  /** 本文に貼った一時置き場の URL（/api/uploads/ID・窓口の /api/help/uploads/ID）。 */
   private val Url = "/api/(?:help/)?uploads/([0-9a-fA-F-]{36})".r
+
+  /** 画像・リンクとして貼ったもの（文字として書いただけの URL は含めない）。 */
+  private val Embedded = ("\"(?:src|href)\":\"[^\"]*" + Url.regex).r
+
+  private def embedded(doc: Json): Set[UUID] =
+    Embedded.findAllMatchIn(doc.noSpaces).flatMap(m => uuidOpt(m.group(1))).toSet
 
   private def refs(desc: Option[Json]): List[UUID] =
     desc.toList.flatMap(d => Url.findAllMatchIn(d.noSpaces).flatMap(m => uuidOpt(m.group(1)))).distinct

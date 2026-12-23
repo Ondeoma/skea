@@ -128,18 +128,31 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
     ].to[List]
   )
 
-  /** 一時置き場から問い合わせの添付に移す（id はそのまま。S3 のファイルもそのまま使う）。 */
-  def attachPending(ids: List[UUID], userId: UUID, taskId: UUID): IO[Int] = tx(
-    sql"""insert into attachment (id, task_id, s3_key, file_name, size, content_type, sha256, created_by)
-          select id, $taskId, s3_key, file_name, size, content_type, sha256, user_id from pending_upload
-          where id = any(${ids.toArray}) and user_id = $userId""".update.run <*
+  /** ids のうち、このタスクの添付になっているもの。 */
+  def attachedIds(ids: List[UUID], taskId: UUID): IO[List[UUID]] =
+    tx(sql"select id from attachment where id = any(${ids.toArray}) and task_id = $taskId".query[UUID].to[List])
+
+  /** 一時置き場からタスクの添付に移し、移したもの（id・名前）を返す（id はそのまま。S3 のファイルもそのまま使う）。internal は内部メモに貼ったもの。 */
+  def attachPending(ids: List[UUID],
+                    userId: UUID,
+                    taskId: UUID,
+                    internal: Boolean = false): IO[List[(UUID, String)]] = tx(
+    sql"""insert into attachment (id, task_id, s3_key, file_name, size, content_type, sha256, created_by, internal)
+          select id, $taskId, s3_key, file_name, size, content_type, sha256, user_id, $internal from pending_upload
+          where id = any(${ids.toArray}) and user_id = $userId
+          returning id, file_name""".query[(UUID, String)].to[List] <*
       sql"delete from pending_upload where id = any(${ids.toArray}) and user_id = $userId".update.run
   )
 
-  /** 一時置き場のうち、before より前のもの（使われなかったもの. userId を渡せば本人の分だけ）を消し、S3 のキーを返す。 */
+  /**
+   * 一時置き場のうち、before より前のもの（使われなかったもの. userId を渡せば本人の分だけ）を消し、S3 のキーを返す。
+   * 本人のコメントの下書きに残っているものは消さない（下書きを開き直したときに欠けないように）。
+   */
   def purgePending(userId: Option[UUID], before: Instant): IO[List[String]] =
-    tx((fr"delete from pending_upload where created_at < $before" ++
-      userId.fold(Fragment.empty)(u => fr"and user_id = $u") ++ fr"returning s3_key").query[String].to[List])
+    tx((fr"""delete from pending_upload p where p.created_at < $before
+             and not exists(select 1 from comment_draft d where d.user_id = p.user_id
+                              and d.body::text like '%/uploads/' || p.id::text || '%')""" ++
+      userId.fold(Fragment.empty)(u => fr"and p.user_id = $u") ++ fr"returning s3_key").query[String].to[List])
 
   /** 本人の一時置き場の数と合計の大きさ。 */
   def pendingUsage(userId: UUID): IO[(Int, Long)] =

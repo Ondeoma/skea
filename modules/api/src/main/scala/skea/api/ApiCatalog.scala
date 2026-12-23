@@ -99,7 +99,7 @@ object ApiCatalog {
     Endpoint(
       "POST",
       "/api/projects/{projectId}/uploads",
-      "作る前のタスクの説明に貼るファイルを一時置き場に置く（multipart. 返る url を説明に貼ると、作ったときにタスクの添付になる. 1 日で消える）"
+      "作る前のタスクの説明・送信する前のコメントに貼るファイルを一時置き場に置く（multipart. 返る url を本文に貼ると、作ったとき・送信したときにタスクの添付になる. 使わなければ 1 日で消える）"
     ),
     Endpoint("GET", "/api/uploads/{uploadId}", "一時置き場のファイル（置いた本人だけ）"),
     Endpoint("GET", "/api/tasks/{taskIdOrKey}", "タスクの詳細"),
