@@ -197,17 +197,17 @@ final class TaskStore(xa: Transactor[IO])
 
   // ---------------------------------------------------------------- 外部のサービスからの参照（skiwi）
 
-  /** タスクIDから (プロジェクト, 渡されたキー, タイトル, ステータス名, 区分, 色)。移したタスクは前のキーでも引ける。 */
-  def lookup(keys: List[String]): IO[List[(UUID, String, String, String, String, String)]] =
+  /** タスクIDから (プロジェクト, タスク)。移したタスクは前のキーでも引ける。 */
+  def lookup(keys: List[String]): IO[List[(UUID, TaskLookupDto)]] =
     if keys.isEmpty then IO.pure(Nil)
     else
-      tx(sql"""select distinct on (k) t.project_id, k, t.title, s.name, s.category, s.color
+      tx(sql"""select distinct on (k) t.project_id, k, t.key, t.title, t.type, s.name, s.category, s.color
                   from unnest(${keys.map(_.trim.toUpperCase).distinct.toArray}) as k
                   left join task_key_alias a on a.key = k
                   join task t on (t.key = k or t.id = a.task_id) and t.deleted_at is null
                   join status s on s.id = t.status_id
                   order by k, (t.key = k) desc"""
-        .query[(UUID, String, String, String, String, String)].to[List])
+        .query[(UUID, TaskLookupDto)].to[List])
 
   /**
    * キーのタスク（projectId があれば、そのプロジェクトのキーだけ. 無ければ全プロジェクト）。別のプロジェクトへ移したタスクも前のキーで引ける

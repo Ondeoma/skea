@@ -255,7 +255,7 @@ object Main extends IOApp.Simple {
             new ScmRoutes(integ, scmStore, projects, activity, scm, sess, access, cfg.api).routes <+>
             new TemplateRoutes(tplStore, tplSvc, imports, activity, sess, access).routes <+>
             new StreamRoutes(feed, sess, access).routes <+>
-            new OAuthRoutes(new OAuthStore(xa), tasks, projects, activity, sess, access, cfg.api).routes <+>
+            new OAuthRoutes(new OAuthStore(xa), activity, sess, access, cfg.api).routes <+>
             new LinkServiceRoutes(tokens, http, box, cache, sess, access, cfg.api).routes <+>
             RumRoutes.routes <+>
             new PushRoutes(pushStore, push, sess, access).routes

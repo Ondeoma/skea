@@ -4,7 +4,7 @@ import sbirds.shared.FractionalIndex
 import io.circe.Json
 import io.circe.parser.parse
 
-import skea.shared.Minutes
+import skea.shared.{Minutes, TaskKeyText}
 
 import java.time.LocalDate
 import java.util.UUID
@@ -16,8 +16,20 @@ class CoreSpec extends munit.FunSuite {
       TaskKeys.extract("SKEA-12 ログインを直す (fix SKEA-3, OTHER-1) xSKEA-9 SKEA-0"),
       List("SKEA-12", "SKEA-3", "OTHER-1")
     )
+    assertEquals(TaskKeys.extract("feature/SKEA-7 x-SKEA-8 SKEA-9a SKEA_1-2 （SKEA-10）を"), List("SKEA-7", "SKEA-10"))
     assertEquals(TaskKeys.parse("skea-15"), Some(("SKEA", 15L)))
     assertEquals(TaskKeys.parse("SKEA"), None)
+  }
+
+  test("TaskKeyText: 本文の中の位置と、タスクの URL のパス") {
+    assertEquals(
+      TaskKeyText.find("前 SKEA-12、LION-20 と SKEA-12"),
+      List(2 -> "SKEA-12", 10 -> "LION-20", 20 -> "SKEA-12")
+    )
+    assertEquals(TaskKeyText.ofPath("/tasks/lion-20"), Some("LION-20"))
+    assertEquals(TaskKeyText.ofPath("/p/LION/tasks/LION-20/"), Some("LION-20"))
+    assertEquals(TaskKeyText.ofPath("/api/tasks/LION-20"), None)
+    assertEquals(TaskKeyText.ofPath("/tasks/LION-20/history"), None)
   }
 
   test("Minutes: 入力と表示") {

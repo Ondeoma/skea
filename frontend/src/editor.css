@@ -111,3 +111,12 @@ a.ext-link { background: var(--accent-weak); border-radius: 4px; padding: 0 .3em
 a.ext-link:hover { text-decoration: underline; }
 .ext-title { margin-left: .3em; font-size: .85em; color: var(--muted); }
 a.ext-link.grow { flex: 0 1 auto; margin-right: auto; }
+
+/* 本文のタスクID・タスクの URL を置き換えたリンク（TaskLinks.scala）: 種類・タスクID とタイトル・ステータス */
+.rich a.task-chip { display: inline-flex; align-items: center; gap: .35em; max-width: 100%; padding: 0 .3em; vertical-align: bottom;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--card); line-height: 1.4; text-decoration: none; }
+.rich a.task-chip:hover { background: var(--hover); }
+.rich a.task-chip .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rich a.task-chip:hover .t { text-decoration: underline; }
+.rich a.task-chip .i { flex: none; font-size: .9em; }
+.rich a.task-chip .badge { flex: none; border-radius: 4px; padding: 0 .4rem; line-height: 1.45; }

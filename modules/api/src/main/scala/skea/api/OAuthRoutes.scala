@@ -5,7 +5,6 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
 import sbirds.auth.Crypto
 import sbirds.oauth.{OAuthCode, OAuthProvider}
 import skea.auth.ApiKeys
@@ -16,12 +15,10 @@ import skea.shared.*
 import java.util.UUID
 
 /**
- * 外部のサービス（skiwi など）への認可（OAuth 2.0 の認可コード + PKCE。流れは sbirds.oauth.OAuthProvider）と、タスクの一括参照。
+ * 外部のサービス（skiwi など）への認可（OAuth 2.0 の認可コード + PKCE。流れは sbirds.oauth.OAuthProvider）。
  * 発行するトークンは、そのユーザーの API キー（「<クライアント名> 連携」。スコープは求められたもの（read・クライアントに許していれば write）。API キーの画面から失効できる）。
  */
 final class OAuthRoutes(oauth: OAuthStore,
-                        tasks: TaskStore,
-                        projects: ProjectStore,
                         activity: ActivityStore,
                         val sessions: SessionAuth,
                         val access: ProjectAccess,
@@ -84,35 +81,5 @@ final class OAuthRoutes(oauth: OAuthStore,
       oauth.revokeKey(Crypto.sha256(token), c.id)
   }
 
-  val routes: HttpRoutes[IO] = new OAuthProvider(host).routes <+> HttpRoutes.of[IO] {
-    case req @ POST -> Root / "api" / "tasks" / "lookup" => postTasksLookup(req)
-  }
-
-  private def postTasksLookup(req: Request[IO]): IO[Response[IO]] =
-    authed(req)(s =>
-      body[Json](req) { j =>
-        val keys = j.hcursor.get[List[String]]("keys").getOrElse(Nil).map(_.trim.toUpperCase).filter(TaskKeys.parse(
-          _
-        ).isDefined).distinct
-        if keys.size > 100 then err(ErrorCode.OAuthKeysTooMany)
-        else
-          (projects.visible(s), tasks.lookup(keys)).tupled.flatMap {
-            (vis, rows) =>
-              {
-                val allowed = s.via match {
-                  case AuthVia.ApiKey(_, _, Some(ps), _) => (p: UUID) => vis.contains(p) && ps.contains(p)
-                  case _ => (p: UUID) => vis.contains(p)
-                }
-                Ok(Json.obj("tasks" -> rows.filter(r => allowed(r._1)).map {
-                  (_, key, title, name, cat, color) =>
-                    Json.obj(
-                      "key" -> key.asJson,
-                      "title" -> title.asJson,
-                      "status" -> Json.obj("name" -> name.asJson, "category" -> cat.asJson, "color" -> color.asJson)
-                    )
-                }.asJson))
-              }
-          }
-      }
-    )
+  val routes: HttpRoutes[IO] = new OAuthProvider(host).routes
 }

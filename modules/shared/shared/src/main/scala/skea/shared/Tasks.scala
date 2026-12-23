@@ -37,6 +37,18 @@ final case class TaskDto(id: UUID,
 final case class TaskRef(id: UUID, key: String, title: String, statusName: String, statusCategory: String)
   derives Encoder.AsObject, Decoder
 
+/**
+ * タスクIDから引いたタスク（POST /api/tasks/lookup）. key は問い合わせたタスクID、currentKey は今のタスクID
+ * （別のプロジェクトへ移したタスクは、前のタスクIDでも引ける）.
+ */
+final case class TaskLookupDto(key: String,
+                               currentKey: String,
+                               title: String,
+                               taskType: String,
+                               status: TaskLookupStatus) derives Encoder.AsObject, Decoder
+final case class TaskLookupStatus(name: String, category: String, color: String) derives Encoder.AsObject, Decoder
+final case class TaskLookupResult(tasks: List[TaskLookupDto]) derives Encoder.AsObject, Decoder
+
 final case class TaskLinkDto(id: UUID,
                              kind: String,
                              target: Option[TaskRef],

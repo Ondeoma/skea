@@ -103,7 +103,7 @@ object ApiCatalog {
     ),
     Endpoint("GET", "/api/uploads/{uploadId}", "一時置き場のファイル（置いた本人だけ）"),
     Endpoint("GET", "/api/tasks/{taskIdOrKey}", "タスクの詳細"),
-    Endpoint("POST", "/api/tasks/lookup", "タスクIDのタイトルと状態をまとめて読む {keys: [SKEA-1, …]}（100件まで）"),
+    Endpoint("POST", "/api/tasks/lookup", "タスクIDのタイトル・種類・状態をまとめて読む {keys: [SKEA-1, …]}（100件まで）"),
     Endpoint(
       "PATCH",
       "/api/tasks/{taskId}",

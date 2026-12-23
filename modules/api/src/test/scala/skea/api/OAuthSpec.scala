@@ -39,8 +39,6 @@ class OAuthSpec extends ApiDbSuite {
     val sess = new SessionAuth(users, apiCfg)
     val routes = new OAuthRoutes(
       new OAuthStore(xa),
-      tasks,
-      projects,
       new ActivityStore(xa),
       sess,
       new ProjectAccess(projects, tasks),

@@ -91,7 +91,7 @@ class TransferSpec extends ApiDbSuite {
       )
       // 前のキーでの引き当て（検索の key:・まとめて読む・コミットのリンク）と、元のプロジェクトの一覧
       look <- env.tasks.lookup(List(t.key, m.key))
-      _ = assertEquals(look.map(r => (r._1, r._2)).toSet, Set((pb, t.key), (pb, m.key)))
+      _ = assertEquals(look.map((p, r) => (p, r.key, r.currentKey)).toSet, Set((pb, t.key, m.key), (pb, m.key, m.key)))
       byKey <- env.tasks.idsByKeys(Some(pa), List(t.key, outer.key))
       _ = assertEquals(byKey, Map(t.key -> t.id, outer.key -> outer.id))
       hits <- env.get(tk, s"/api/search?q=key:${t.key}")

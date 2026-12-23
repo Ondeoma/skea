@@ -53,6 +53,8 @@ object Api extends sbirds.web.ApiBase {
   // ---------------------------------------------------------------- タスク
 
   def task(key: String): Future[TaskDetailDto] = get[TaskDetailDto](s"/api/tasks/${enc(key)}")
+  def lookupTasks(keys: List[String]): Future[List[TaskLookupDto]] =
+    post[TaskLookupResult]("/api/tasks/lookup", Json.obj("keys" -> keys.asJson)).map(_.tasks)
   def createTask(pid: UUID, r: CreateTaskReq): Future[TaskDto] = post[TaskDto](s"/api/projects/$pid/tasks", r.asJson)
   def updateTask(id: UUID, patch: Json): Future[TaskDto] = this.patch[TaskDto](s"/api/tasks/$id", patch)
   def moveTask(id: UUID, r: MoveTaskReq): Future[TaskDto] =

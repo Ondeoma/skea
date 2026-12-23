@@ -37,6 +37,7 @@ final class TaskRoutes(tasks: TaskStore,
     case req @ POST -> Root / "api" / "tasks" / id / "transfer" => postTaskTransfer(req, id)
     case req @ POST -> Root / "api" / "tasks" / "bulk" => postTasksBulk(req)
     case req @ POST -> Root / "api" / "tasks" / "bulk-delete" => postTasksBulkDelete(req)
+    case req @ POST -> Root / "api" / "tasks" / "lookup" => postTasksLookup(req)
     case req @ GET -> Root / "api" / "tasks" / id / "history" => getTaskHistory(req, id)
     case req @ POST -> Root / "api" / "tasks" / id / "watch" => postTaskWatch(req, id)
     case req @ DELETE -> Root / "api" / "tasks" / id / "watch" => deleteTaskWatch(req, id)
@@ -192,6 +193,25 @@ final class TaskRoutes(tasks: TaskStore,
         else if r.taskIds.isEmpty then err(ErrorCode.TaskBulkEmpty)
         else respond(svc.bulkDelete(Op(s), r.taskIds))(n => Ok(Json.obj("deleted" -> n.asJson)))
       )
+    )
+
+  /** タスクIDのタイトル・種類・状態（本文のリンクと、外部のサービスから）. 無いもの・見られないものは返さない. */
+  private def postTasksLookup(req: Request[IO]): IO[Response[IO]] =
+    authed(req)(s =>
+      body[Json](req) { j =>
+        val keys = j.hcursor.get[List[String]]("keys").getOrElse(Nil).map(_.trim.toUpperCase)
+          .filter(TaskKeys.parse(_).isDefined).distinct
+        if keys.size > 100 then err(ErrorCode.OAuthKeysTooMany)
+        else
+          (access.visibleProjects(s), tasks.lookup(keys)).tupled.flatMap { (vis, rows) =>
+            // 範囲を絞った API キーでは、そのプロジェクトのタスクだけ
+            val allowed = s.via match {
+              case AuthVia.ApiKey(_, _, Some(ps), _) => vis.intersect(ps.toSet)
+              case _ => vis
+            }
+            Ok(TaskLookupResult(rows.collect { case (p, t) if allowed(p) => t }))
+          }
+      }
     )
 
   private def getTaskHistory(req: Request[IO], id: String): IO[Response[IO]] =
