@@ -192,7 +192,12 @@ object ApiCatalog {
     Endpoint("PUT", "/api/comments/{commentId}", "コメントを編集"),
     Endpoint("DELETE", "/api/comments/{commentId}", "コメントを削除"),
     Endpoint("GET", "/api/tasks/{taskId}/attachments", "添付ファイル"),
-    Endpoint("POST", "/api/tasks/{taskId}/attachments", "添付ファイルを追加（multipart/form-data の file）"),
+    Endpoint(
+      "POST",
+      "/api/tasks/{taskId}/attachments",
+      "添付ファイルを追加（multipart/form-data の file）。ヘルプデスクの内部メモに貼るものは ?internal=true を付ける" +
+        "（付けないと窓口の\"ユーザ\"に見え、内部メモに貼っても隠れない）"
+    ),
     Endpoint("DELETE", "/api/attachments/{attachmentId}", "添付ファイルを削除"),
     Endpoint("GET", "/api/tasks/{taskId}/automations", "手動で実行できる自動化のルール"),
     Endpoint("POST", "/api/tasks/{taskId}/automations/{ruleId}/run", "自動化のルールを手動で実行"),

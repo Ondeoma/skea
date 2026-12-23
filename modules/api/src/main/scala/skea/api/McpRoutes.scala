@@ -407,11 +407,14 @@ final class McpRoutes(api: HttpRoutes[IO],
     Tool(
       "add_attachment",
       "タスクにファイルを添付する（画面の画像・PDF など）。" + McpUploads.Help +
-        "添付したファイルをコメントや説明で見せるときは、返ってきた Markdown（画像は ![名前](URL)）を本文に書く。",
+        "添付したファイルをコメントや説明で見せるときは、返ってきた Markdown（画像は ![名前](URL)）を本文に書く。" +
+        "ヘルプデスクの内部メモに貼るファイルは、必ず internal=true で添付する（付けずに添付すると窓口の\"ユーザ\"に見え、内部メモに貼っても隠れない）。",
       schema(
         List("key", "name"),
         (("key" -> str("タスクID")) :: McpUploads.props :::
-          List("internal" -> bool("ヘルプデスクの内部メモに貼るもの（窓口の\"ユーザ\"には見せない）")))*
+          List("internal" -> bool(
+            "ヘルプデスクの内部メモに貼るものは true（窓口の\"ユーザ\"には見せない。公開のコメントに貼ると公開になる）。省略すると公開"
+          )))*
       ),
       readOnly = false
     ) {
