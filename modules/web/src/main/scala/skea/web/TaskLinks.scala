@@ -84,7 +84,7 @@ object TaskLinks {
 
   /** リンクの URL と文字が、同じタスクの URL かタスクIDなら、そのタスクID（コメントへのリンクなど、続きのある URL は除く）. */
   def ofLink(href: String, text: String): Option[String] =
-    parse(href).filter(u => u.search.isEmpty && u.hash.isEmpty).flatMap(keyOf).filter(plainText(_, text))
+    resolve(href).filter(u => u.search.isEmpty && u.hash.isEmpty).flatMap(keyOf).filter(plainText(_, text))
 
   private def task(key: String): Option[TaskLookupDto] = cache.get(key).flatMap(_._2)
 
@@ -103,8 +103,10 @@ object TaskLinks {
     }
 
   /** このサーバーのタスクの URL（/tasks/SKEA-12 の形でもよい）のタスクID. */
-  def ofHref(href: String): Option[String] =
-    scala.util.Try(new dom.URL(href, dom.window.location.origin)).toOption.flatMap(keyOf)
+  def ofHref(href: String): Option[String] = resolve(href).flatMap(keyOf)
+
+  private def resolve(href: String): Option[dom.URL] =
+    scala.util.Try(new dom.URL(href, dom.window.location.origin)).toOption
 
   /** リンクの文字が、URL かタスクID のままか. */
   private def plainText(key: String, text: String): Boolean =

@@ -129,6 +129,19 @@ function taskMention(opts) {
 }
 
 /**
+ * 保存する JSON。タスクへのリンク（taskMention）は、ふつうのリンク（文字はタスクID）にして渡す。
+ * 知らない部品が 1 つでもあるとエディタは本文全体を空で開くので、前の版の画面を開いたままの人が編集しても本文が消えないようにする。
+ * 読み込むと taskLinker がまた taskMention にする。
+ */
+function savedJSON(node) {
+  if (node.type === 'taskMention') {
+    const link = { type: 'link', attrs: { href: `/tasks/${node.attrs.key}` } }
+    return { type: 'text', text: node.attrs.key, marks: [link, ...(node.marks || [])] }
+  }
+  return node.content ? { ...node, content: node.content.map(savedJSON) } : node
+}
+
+/**
  * 打ち終わったタスクID・タスクの URL と、貼ったタスクの URL を、タスクへのリンク（taskMention）に置き換える。check(tr) を変更のたびに呼ぶ。
  * 見るのは変わった所だけ（元に戻す（⌘Z）で文字に戻したものを、また置き換えない）。日本語の変換中は書き換えず、確定してから見る。
  */
@@ -322,7 +335,7 @@ export function createEditor(area, opts) {
         return true
       },
     },
-    onUpdate: ({ editor, transaction }) => { if (ready && opts.onChange && !transaction.getMeta('skSilent')) opts.onChange(editor.getJSON()) },
+    onUpdate: ({ editor, transaction }) => { if (ready && opts.onChange && !transaction.getMeta('skSilent')) opts.onChange(savedJSON(editor.getJSON())) },
   })
 
   const checkTasks = taskLinker(editor, opts)
@@ -349,7 +362,7 @@ export function createEditor(area, opts) {
   ready = true
 
   return {
-    getJSON: () => editor.getJSON(),
+    getJSON: () => savedJSON(editor.getJSON()),
     setJSON: (json) => editor.commands.setContent(json || '', { emitUpdate: false }),
     isEmpty: () => editor.isEmpty,
     clear: () => editor.commands.clearContent(false),
