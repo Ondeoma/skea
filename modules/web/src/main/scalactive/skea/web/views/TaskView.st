@@ -192,6 +192,10 @@ def upload(s: State, props: Props, e: dom.Event): Unit = t(s).foreach { x =>
   }
 }
 
+/** 説明に引用できる添付（説明は"ユーザ"にも見えるので、内部のものは出さない）. */
+def descFiles(key: String): Option[() => scala.concurrent.Future[List[AttachmentDto]]] =
+  Some(() => Api.task(key).map(_.attachments.filterNot(_.internal)))
+
 def removeAttachment(s: State, props: Props, a: AttachmentDto): Unit =
   Dialog.confirm(s"「${a.fileName}」を削除しますか？", "削除する") { Toasts.report(Api.delete(s"/api/attachments/${a.id}"))(_ => load(s, props)) }
 
@@ -301,7 +305,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
           <div v-if="s.editDesc.mapC(!_)" class="rich desc" v-html="descHtml(s)" v-rich="descHtml(s)" @dblclick="editDesc(s)"></div>
           <p v-if="noDesc(s)" class="muted small">説明はありません</p>
           <div v-if="s.editDesc">
-            <RichEditor :content="s.descContent.v" :projectId="Some(i.projectId)" :taskId="Some(i.id)" :autofocus="true"
+            <RichEditor :content="s.descContent.v" :projectId="Some(i.projectId)" :taskId="Some(i.id)" :files="descFiles(i.key)" :autofocus="true"
               placeholder="詳しい内容（@でメンション、/でメニュー、画像は貼り付けで添付）" :onReady="h => s.descEditor := Some(h)" :onSubmit="_ => saveDesc(s, props)" />
             <div class="row actions"><button class="primary small" @click="saveDesc(s, props)">保存</button><button class="small" @click="s.editDesc := false">キャンセル</button></div>
           </div>

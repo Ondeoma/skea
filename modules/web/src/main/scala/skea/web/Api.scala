@@ -95,8 +95,6 @@ object Api extends sbirds.web.ApiBase {
   def helpTask(key: String): Future[HelpTaskDetailDto] = get[HelpTaskDetailDto](s"/api/help/tasks/${enc(key)}")
   def helpReply(key: String, body: Json): Future[CommentDto] =
     post[CommentDto](s"/api/help/tasks/${enc(key)}/comments", CommentReq(body).asJson)
-  def helpUpload(taskId: UUID, file: dom.File): Future[AttachmentDto] =
-    postFile[AttachmentDto](s"/api/help/tasks/$taskId/attachments", file, file.name)
 
   /** 窓口の案内（ログインしていなくても見られる. 見られなければ None）. */
   def portal(key: String): Future[Option[HelpPortalDto]] =

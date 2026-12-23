@@ -223,6 +223,11 @@ function taskLinker(editor, opts) {
   return check
 }
 
+/** 添付したファイルを本文に入れるときの形（画像はそのまま、ほかはファイル名のリンク）。 */
+const fileNode = (r) => (r.image
+  ? { type: 'image', attrs: { src: r.url, alt: r.name } }
+  : [{ type: 'text', text: r.name, marks: [{ type: 'link', attrs: { href: r.url } }] }, { type: 'text', text: ' ' }])
+
 /** steps（[[コマンド名, ...引数], ...]）を1つの変更として続けて行う。 */
 const chainOf = (c, steps) => steps.reduce((acc, [name, ...args]) => acc[name](...args), c)
 
@@ -238,9 +243,10 @@ export function createEditor(area, opts) {
   // 中身が変わったことを知らせるのは、エディタを作り終えてから（初期化中の変更は知らせない）
   let ready = false
 
-  /** アップロードした画像・リンクを、アップロードを始めたときの位置に入れる（その間に打った文字は消さない）。 */
+  /** アップロードした画像・リンクを、アップロードを始めたときの位置に入れる（その間に打った文字は消さない）。上げられた数を返す。 */
   const uploadFiles = async (files, pos) => {
-    if (!opts.upload) return false
+    let done = 0
+    if (!opts.upload) return done
     for (const f of files) {
       // 入れる位置は、アップロードを始めた時点で決め、その後の入力に合わせてずらす
       let at = pos != null ? pos : editor.state.selection.to
@@ -248,18 +254,16 @@ export function createEditor(area, opts) {
       editor.on('transaction', tracker)
       try {
         const r = await opts.upload(f)
+        if (r) done += 1
         if (!r || editor.isDestroyed) continue
-        const node = r.image
-          ? { type: 'image', attrs: { src: r.url, alt: r.name } }
-          : [{ type: 'text', text: r.name, marks: [{ type: 'link', attrs: { href: r.url } }] }, { type: 'text', text: ' ' }]
-        editor.chain().insertContentAt(Math.min(at, editor.state.doc.content.size), node).run()
+        editor.chain().insertContentAt(Math.min(at, editor.state.doc.content.size), fileNode(r)).run()
       } catch (e) {
         opts.alert(`アップロードできませんでした: ${e && e.message ? e.message : e}`)
       } finally {
         editor.off('transaction', tracker)
       }
     }
-    return true
+    return done
   }
 
   const submitKey = Extension.create({
@@ -381,6 +385,10 @@ export function createEditor(area, opts) {
     },
     editLink,
     uploadFiles,
+    /** 添付済みのファイル（{url, name, image}）を、カーソルの位置に入れる。 */
+    insertFile: (r) => editor.chain().focus().insertContent(fileNode(r)).run(),
+    /** カーソルの画面上の位置（{left, top, bottom}）。 */
+    caret: () => editor.view.coordsAtPos(editor.state.selection.from),
     isActive: (type, attrs) => editor.isActive(type, attrs || {}),
     attrs: (type) => editor.getAttributes(type),
     isEditable: () => editor.isEditable,

@@ -36,7 +36,9 @@ private trait TiptapHandle extends js.Object {
   /** range（入力した「/…」）を消して steps を行う（文字のある行では次の行に入れる）. */
   def block(range: js.Any, steps: js.Array[js.Array[js.Any]]): Unit = js.native
   def editLink(): Unit = js.native
-  def uploadFiles(files: js.Array[dom.File], pos: js.Any): Unit = js.native
+  def uploadFiles(files: js.Array[dom.File], pos: js.Any): js.Promise[Int] = js.native
+  def insertFile(file: js.Object): Unit = js.native
+  def caret(): js.Dynamic = js.native
   def isActive(tpe: String, attrs: js.Any): Boolean = js.native
   def attrs(tpe: String): js.Dynamic = js.native
   def isEditable(): Boolean = js.native
@@ -54,6 +56,9 @@ final class EditorHandle private[web] (h: TiptapHandle, el: dom.Element) {
 
   /** カーソルの位置に文字を入れる（絵文字・カスタム絵文字の「:名前:」）. */
   def insertText(t: String): Unit = h.insertText(t)
+
+  /** ファイルを上げて、カーソルの位置に入れる（上げられた数を返す. 失敗は 1 件ずつ知らせる）. */
+  def upload(files: List[dom.File]): Future[Int] = h.uploadFiles(files.toJSArray, null).toFuture
   def destroy(): Unit = { h.destroy(); el.innerHTML = ""; el.classList.remove("sk-editor") }
 }
 
@@ -166,7 +171,7 @@ object Editor {
   private def slashBlock(icon: String, label: String, hint: String, keys: String)(ss: js.Array[js.Any]*): Slash =
     Slash(icon, label, hint, keys)((h, range) => h.block(range, steps(ss*)))
 
-  private def slashItems(upload: Boolean, pickFile: () => Unit): List[Slash] = List(
+  private def slashItems(upload: Boolean, pickFile: () => Unit, quoteFile: Option[() => Unit]): List[Slash] = List(
     slashBlock("H2", "見出し", "大きな見出し", "heading h2 midashi みだし")(step("setNode", "heading", level(2))),
     slashBlock("H3", "小見出し", "小さな見出し", "heading h3 komidashi こみだし")(step("setNode", "heading", level(3))),
     slashBlock("¶", "本文", "普通の段落", "paragraph text honbun ほんぶん")(step("setParagraph")),
@@ -183,11 +188,24 @@ object Editor {
   ) ++
     Option.when(upload)(Slash("", "画像・ファイル", "添付して埋め込む", "image file gazou がぞう upload", "ico ico-image")((h, range) => {
       h.run(steps(step("deleteRange", range))); pickFile()
-    })).toList ++ List(
+    })).toList ++
+    quoteFile.map(quote =>
+      Slash("📂", "添付済みのファイル", "選んで引用する", "file attachment tenpu てんぷ inyou いんよう quote")((h, range) => {
+        h.run(steps(step("deleteRange", range))); quote()
+      })
+    ).toList ++ List(
       Slash("@", "メンション", "ユーザーに通知する", "mention user")((h, range) =>
         h.run(steps(step("deleteRange", range), step("insertContent", "@")))
       )
     )
+
+  /** editor.js に渡すファイル（本文に入れる URL・名前・画像か）. */
+  private def fileRef(a: AttachmentDto): js.Object =
+    js.Dynamic.literal(
+      url = a.url,
+      name = a.fileName,
+      image = a.contentType.startsWith("image/")
+    ).asInstanceOf[js.Object]
 
   private def button(label: String, title: String, active: Boolean = false)(f: () => Unit): dom.HTMLButtonElement = {
     val b = dom.document.createElement("button").asInstanceOf[dom.HTMLButtonElement]
@@ -353,6 +371,7 @@ object Editor {
   /**
    * エディタを作る. projectId を渡すと @メンションの候補をそのプロジェクトのメンバーから出す.
    * 画像・ファイルの貼り付け・ドロップは uploadUrl に送る（省略時は taskId のタスクの添付. ヘルプデスクの窓口では窓口の API の URL を渡す）.
+   * files を渡すと、添付済みのファイルを一覧から選んで本文に引用できる（開くたびに読む）.
    * mentionUrl を渡すと、メンションの候補はその URL が返す人（MentionOptionDto）だけにする（ヘルプデスクの窓口）.
    */
   def create(el: dom.Element,
@@ -364,7 +383,8 @@ object Editor {
              autofocus: Boolean = false,
              onChange: Json => Unit = _ => (),
              uploadUrl: Option[String] = None,
-             mentionUrl: Option[String] = None): EditorHandle = {
+             mentionUrl: Option[String] = None,
+             files: Option[() => Future[List[AttachmentDto]]] = None): EditorHandle = {
     el.classList.add("sk-editor")
     def div(cls: String) = dom.document.createElement("div").asInstanceOf[dom.HTMLElement].tap(_.className = cls)
     val toolbar = div("sk-toolbar")
@@ -432,16 +452,23 @@ object Editor {
       case Some(url) =>
         val f: js.Function1[dom.File, js.Promise[js.Object]] = (file: dom.File) =>
           Api.postFile[AttachmentDto](url, file, file.name).map(a =>
-            js.Dynamic.literal(
-              url = a.url,
-              name = a.fileName,
-              image = a.contentType.startsWith("image/")
-            ).asInstanceOf[js.Object]
+            fileRef(a)
           ).toJSPromise
         f
     }
     var handle: TiptapHandle = null
-    val slash = slashItems(uploadTo.isDefined, pickFile)
+    def quoteFile(load: () => Future[List[AttachmentDto]], left: Double, top: Double, bottom: Double): Unit =
+      FilePicker.open(load(), left, top, bottom, () => handle.run(js.Array()))(a => handle.insertFile(fileRef(a)))
+    val slash = slashItems(
+      uploadTo.isDefined,
+      pickFile,
+      files.map(load =>
+        () => {
+          val c = handle.caret()
+          quoteFile(load, c.left.asInstanceOf[Double], c.top.asInstanceOf[Double], c.bottom.asInstanceOf[Double])
+        }
+      )
+    )
     val slashFn: js.Function1[String, js.Array[js.Object]] = (query: String) => {
       val q = sbirds.shared.TextFold(query.trim)
       slash.filter(i => q.isEmpty || sbirds.shared.TextFold(i.label).contains(q) || i.keys.contains(q)).take(12).map {
@@ -505,6 +532,13 @@ object Editor {
         case None => toolbar.appendChild(span("sk-sep")); None
         case Some(t) => Some(button(t.label, t.title)(() => t.run(h)).tap(toolbar.appendChild) -> t)
       }
+    files.foreach { load =>
+      lazy val b: dom.HTMLButtonElement = button("📂", "添付済みのファイルを引用")(() => {
+        val r = b.getBoundingClientRect()
+        quoteFile(load, r.left, r.top, r.bottom)
+      })
+      toolbar.appendChild(b)
+    }
     toolbar.appendChild(span("sk-tb-hint", "「/」でメニュー"))
     val refresh = () =>
       buttons.foreach((b, t) => b.classList.toggle("active", t.active(h)))

@@ -2,10 +2,13 @@
 import skea.web.*
 import io.circe.Json
 import org.scalajs.dom
+import skea.shared.AttachmentDto
 
 import java.util.UUID
+import scala.concurrent.Future
 
 // リッチテキストエディタ（Tiptap）. onReady でエディタの操作（中身の取得など）を親に渡す.
+// files は添付済みのファイルの一覧（渡すと、選んで本文に引用できる）.
 case class Props(content: Option[Json] = None,
                  placeholder: String = "",
                  projectId: Option[UUID] = None,
@@ -13,6 +16,7 @@ case class Props(content: Option[Json] = None,
                  autofocus: Boolean = false,
                  uploadUrl: Option[String] = None,
                  mentionUrl: Option[String] = None,
+                 files: Option[() => Future[List[AttachmentDto]]] = None,
                  emoji: Boolean = false,
                  onReady: EditorHandle => Unit = _ => (),
                  onSubmit: Unit => Unit = _ => (),
@@ -30,7 +34,7 @@ def initState() = State()
 def mounted(s: State, props: Props): Unit =
   s.el.foreach { el =>
     val h = Editor.create(el, props.content, props.placeholder, props.projectId, props.taskId, () => props.onSubmit(()), props.autofocus, props.onChange,
-      props.uploadUrl, props.mentionUrl)
+      props.uploadUrl, props.mentionUrl, props.files)
     s.handle := Some(h)
     s.slot.foreach(sl => Option(el.querySelector(".sk-toolbar")).foreach(tb =>
       tb.insertBefore(sl, tb.querySelector(".sk-tb-hint"))))

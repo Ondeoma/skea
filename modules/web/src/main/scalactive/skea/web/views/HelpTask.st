@@ -10,9 +10,12 @@ import scala.util.{Failure, Success}
 
 // ヘルプデスクの問い合わせ（/help/t/KEY）: 内容・ステータス・やりとり（公開のコメントだけ）・返信・添付.
 // エージェントの内部メモ・作業時間・ラベルなどは出さない（API も返さない）.
+// 詳細を読み直しても、返信・件名と本文の編集・共有の入力欄は作り直さない（書きかけが消えないように、詳細の v-for の外に置く）.
 case class Props(taskKey: String)
 
 case class State(detail: RV[Option[HelpTaskDetailDto]] = RV(None),
+                 // 表示中の問い合わせ（入力欄はこれが変わったときだけ作り直す）
+                 ident: RV[Option[java.util.UUID]] = RV(None),
                  error: RV[String] = RV(""),
                  editor: RV[Option[EditorHandle]] = RV(None),
                  // 件名・本文の編集（起票した本人で、プロジェクトの設定で許しているとき）
@@ -20,6 +23,7 @@ case class State(detail: RV[Option[HelpTaskDetailDto]] = RV(None),
                  editTitle: RV[String] = RV(""),
                  // 本文を変えたか（件名だけを直したときに、本文を送り直さない）
                  descChanged: RV[Boolean] = RV(false),
+                 descContent: RV[Option[io.circe.Json]] = RV(None),
                  descEditor: RV[Option[EditorHandle]] = RV(None),
                  act: ActionState,
                  upload: ActionState,
@@ -27,13 +31,15 @@ case class State(detail: RV[Option[HelpTaskDetailDto]] = RV(None),
 
 def initState() = State(act = useAction(), upload = useAction())
 
-def load(s: State, props: Props): Unit =
+/** 詳細を読む. first（画面を開いたとき）なら、URL の #comment-… まで動く. */
+def load(s: State, props: Props, first: Boolean = false): Unit =
   Api.helpTask(props.taskKey).onComplete {
     case Success(d) =>
       s.detail := Some(d)
+      if (!s.ident.v.contains(d.task.id)) s.ident := Some(d.task.id)
       pageTitle(s"${d.task.key} ${d.task.title}")
       val h = dom.window.location.hash
-      if (h.startsWith("#comment-")) dom.window.setTimeout(() => Option(dom.document.getElementById(h.drop(1))).foreach(_.scrollIntoView(true)), 150)
+      if (first && h.startsWith("#comment-")) dom.window.setTimeout(() => Option(dom.document.getElementById(h.drop(1))).foreach(_.scrollIntoView(true)), 150)
     case Failure(e) => s.error := e.getMessage
   }
 
@@ -43,6 +49,7 @@ def descForEdit(d: HelpTaskDetailDto): Option[io.circe.Json] =
 
 def startEdit(s: State, d: HelpTaskDetailDto): Unit = {
   s.editTitle := d.task.title
+  s.descContent := descForEdit(d)
   s.descChanged := false
   s.editing := true
 }
@@ -117,7 +124,7 @@ def canShare(s: State) = s.shares.mapC(_.exists(_.canShare))
 def showShares(s: State) = s.shares.mapC(_.exists(x => x.canShare || x.current.nonEmpty || x.users.nonEmpty))
 
 def mounted(s: State, props: Props): Unit = {
-  load(s, props)
+  load(s, props, first = true)
   loadShares(s, props)
   watch(Store.helpTick, false)((_, _) => load(s, props))
 }
@@ -130,17 +137,25 @@ def reply(s: State, props: Props): Unit = s.editor.v.foreach { ed =>
     }
 }
 
-def upload(s: State, props: Props, e: dom.Event): Unit = s.detail.v.foreach { d =>
-  s.upload.run(scala.concurrent.Future.sequence(Dom.takeFiles(e).map(Api.helpUpload(d.task.id, _)))).onComplete { r =>
-    r.failed.foreach(Toasts.error)
+/** ファイルを添付して、返信欄に入れる. */
+def upload(s: State, props: Props, e: dom.Event): Unit = s.editor.v.foreach { ed =>
+  s.upload.run(ed.upload(Dom.takeFiles(e))).onComplete { r =>
+    r.fold(Toasts.error, n => if (n > 0) Toasts.show(s"$n 件のファイルを添付し、返信欄に入れました"))
     load(s, props)
   }
 }
+
+def uploadUrl(id: java.util.UUID): Option[String] = Some(s"/api/help/tasks/$id/attachments")
+/** 引用できる添付済みのファイル（窓口で見えるものだけ）. */
+def files(props: Props): Option[() => scala.concurrent.Future[List[AttachmentDto]]] =
+  Some(() => Api.helpTask(props.taskKey).map(_.attachments))
 
 def watchToggle(s: State, props: Props): Unit = s.detail.v.foreach { d =>
   val url = s"/api/help/tasks/${d.task.key}/watch"
   Toasts.report(if (d.watching) Api.delete(url) else Api.postUnit(url))(_ => load(s, props))
 }
+
+def watchLabel(s: State) = s.detail.mapC(d => if (d.exists(_.watching)) "🔔 通知を受け取っています" else "🔕 通知を受け取る")
 
 def mine(c: CommentDto): Boolean = c.author.exists(a => Store.myId.contains(a.id))
 def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
@@ -171,13 +186,17 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
       </dl>
       <div v-if="d.canEdit && !s.editing.v" class="row desc-head"><span class="grow"></span>
         <button class="ghost small" @click="startEdit(s, d)">✏️ 件名・本文を編集</button></div>
+    </template>
+    <template v-for="id in s.ident.mapC(_.toList)">
       <form v-if="s.editing" class="card desc-edit" @submit.prevent="saveEdit(s, props)">
         <label class="field"><span>件名</span><input type="text" v-model="s.editTitle" required></label>
-        <RichEditor :emoji="true" :content="descForEdit(d)" :taskId="Some(d.task.id)" 
-          :uploadUrl='Some("/api/help/tasks/" + d.task.id + "/attachments")' :onReady="h => s.descEditor := Some(h)" :onChange="_ => s.descChanged := true" :onSubmit="_ => saveEdit(s, props)" />
+        <RichEditor :emoji="true" :content="s.descContent.v" :taskId="Some(id)" :uploadUrl="uploadUrl(id)" :files="files(props)"
+          :onReady="h => s.descEditor := Some(h)" :onChange="_ => s.descChanged := true" :onSubmit="_ => saveEdit(s, props)" />
         <div class="row actions"><span class="grow"></span><button type="button" class="small" @click="s.editing := false">キャンセル</button>
           <button type="submit" class="primary small" :disabled="s.act.busy">保存</button></div>
       </form>
+    </template>
+    <template v-for="d in s.detail.mapC(_.toList)">
       <div v-if="d.descriptionHtml.nonEmpty && !s.editing.v" class="card rich desc" v-html="d.descriptionHtml" v-rich="d.descriptionHtml"></div>
 
       <section v-if="d.attachments.nonEmpty" class="atts">
@@ -186,7 +205,9 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
           <span v-else>📄</span> <span class="small">{{ a.fileName }}</span>
         </a>
       </section>
+    </template>
 
+    <template v-for="id in s.ident.mapC(_.toList)">
       <section v-if="showShares(s)" class="card shares">
         <div class="row"><b>共有</b><span class="muted small grow">共有したグループや人もこの問い合わせを見られ、更新の通知が届きます</span></div>
         <div class="chips">
@@ -199,7 +220,9 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
         <Combo v-if="canShare(s)" :live="Some(shareOpts(s))" :small="true" :keep="false" placeholder="＋ グループや同じグループの人に共有"
           :onChange="v => addShare(s, props, v)" />
       </section>
+    </template>
 
+    <template v-for="d in s.detail.mapC(_.toList)">
       <h2>やりとり</h2>
       <div class="thread">
         <div v-for="c in d.comments" :key="c.id" :id='"comment-" + c.id' :class="bubble(c)">
@@ -210,15 +233,18 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
         <p v-if="d.comments.isEmpty" class="muted">まだ返信はありません。担当者から返信があると通知でお知らせします。</p>
       </div>
 
+    </template>
+
+    <template v-for="id in s.ident.mapC(_.toList)">
       <div class="reply">
-        <RichEditor :emoji="true" placeholder="返信を書く（@でメンション、画像は貼り付けで添付、Ctrl+Enter で送信）" :taskId="Some(d.task.id)" :uploadUrl='Some("/api/help/tasks/" + d.task.id + "/attachments")'
-          :mentionUrl='Some("/api/help/tasks/" + d.task.id + "/mention-options")'
+        <RichEditor :emoji="true" placeholder="返信を書く（@でメンション、画像は貼り付けで添付、Ctrl+Enter で送信）" :taskId="Some(id)" :uploadUrl="uploadUrl(id)" :files="files(props)"
+          :mentionUrl='Some("/api/help/tasks/" + id + "/mention-options")'
           :onReady="h => s.editor := Some(h)" :onSubmit="_ => reply(s, props)" />
         <div class="row actions">
           <label class="btn small">📎 ファイルを添付<input type="file" multiple class="hidden" @change="upload(s, props, event)"></label>
           <span v-if="s.upload.busy" class="muted small">アップロード中…</span>
           <span class="grow"></span>
-          <button class="small" @click="watchToggle(s, props)">{{ if (d.watching) "🔔 通知を受け取っています" else "🔕 通知を受け取る" }}</button>
+          <button class="small" @click="watchToggle(s, props)">{{ watchLabel(s) }}</button>
           <button class="primary" :disabled="s.act.busy" @click="reply(s, props)">返信する</button>
         </div>
       </div>

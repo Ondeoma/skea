@@ -596,7 +596,7 @@ final class TaskService(tasks: TaskStore,
           "comment.add",
           "task.id" -> task.id.toString
         )(tasks.addComment(task.id, Some(as.getOrElse(op.userId)), doc, RichText.toPlain(doc), op.via, internal, at))
-        _ <- tasks.markAttachments(task.id, RichText.attachmentRefs(doc), internal)
+        _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(internal)
         _ <- sbirds.observe.Metrics.count("skea.comments.added", "via" -> op.via, "internal" -> internal.toString)
         _ <- IO.whenA(notify)(notifyComment(op, task, c, doc, internal, groupMentions, mentionable))
       } yield Right(c)
@@ -655,7 +655,7 @@ final class TaskService(tasks: TaskStore,
       case Some(old) =>
         for {
           _ <- tasks.updateComment(commentId, doc, RichText.toPlain(doc))
-          _ <- tasks.markAttachments(task.id, RichText.attachmentRefs(doc), old.internal)
+          _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(old.internal)
           _ <- hub.emit(
             op,
             task.projectId,

@@ -64,6 +64,10 @@ class SecuritySpec extends ApiDbSuite {
       det2 <- env.get(rt, s"/api/help/tasks/$k").map(_._2.as[HelpTaskDetailDto].toOption.get)
       _ = assertEquals(det2.attachments.map(_.id), List(aid))
       _ <- env.get(rt, s"/api/help/attachments/$aid").map(r => assertEquals(r._1, Status.Ok))
+      // 公開の添付を内部メモで引用しても、"ユーザ"から見えなくならない
+      _ <-
+        env.post(at, s"/api/tasks/$k/comments", CommentReq(imgDoc("内部", s"/api/attachments/$aid"), Some(true)).asJson)
+      _ <- env.get(rt, s"/api/help/attachments/$aid").map(r => assertEquals(r._1, Status.Ok, "公開のまま"))
     } yield ()
   }
 

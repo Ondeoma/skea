@@ -138,11 +138,14 @@ trait TaskCommentStore extends TxStore {
       AttachmentRow
     ].option)
 
-  /** 本文から参照している添付（そのタスクのもの）を、内部（内部メモに貼ったもの）か公開にする。 */
-  def markAttachments(taskId: UUID, ids: Set[UUID], internal: Boolean): IO[Unit] =
+  /**
+   * 公開の本文から参照している添付（そのタスクのもの）を、公開にする。
+   * 逆（内部メモから参照した公開の添付を内部にする）はしない。相手に見えていたファイルが、引用しただけで消えてしまうため。
+   */
+  def publishAttachments(taskId: UUID, ids: Set[UUID]): IO[Unit] =
     IO.whenA(ids.nonEmpty)(tx(
-      sql"""update attachment set internal = $internal
-            where task_id = $taskId and id = any(${ids.toArray}) and internal <> $internal""".update.run.void
+      sql"""update attachment set internal = false
+            where task_id = $taskId and id = any(${ids.toArray}) and internal""".update.run.void
     ))
 
   def deleteAttachment(id: UUID): IO[Option[String]] =
