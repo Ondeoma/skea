@@ -15,8 +15,11 @@ case class Props(taskKey: String)
 case class State(detail: RV[Option[HelpTaskDetailDto]] = RV(None),
                  error: RV[String] = RV(""),
                  editor: RV[Option[EditorHandle]] = RV(None),
-                 // 本文の編集（起票した本人で、プロジェクトの設定で許しているとき）
+                 // 件名・本文の編集（起票した本人で、プロジェクトの設定で許しているとき）
                  editing: RV[Boolean] = RV(false),
+                 editTitle: RV[String] = RV(""),
+                 // 本文を変えたか（件名だけを直したときに、本文を送り直さない）
+                 descChanged: RV[Boolean] = RV(false),
                  descEditor: RV[Option[EditorHandle]] = RV(None),
                  act: ActionState,
                  upload: ActionState,
@@ -38,12 +41,23 @@ def load(s: State, props: Props): Unit =
 def descForEdit(d: HelpTaskDetailDto): Option[io.circe.Json] =
   d.description.map(j => io.circe.parser.parse(j.noSpaces.replace("\"/api/attachments/", "\"/api/help/attachments/")).getOrElse(j))
 
-def saveDesc(s: State, props: Props): Unit = s.descEditor.v.foreach { ed =>
-  val doc = if (ed.isEmpty()) None else Some(Editor.fromJs(ed.getJSON()))
-  Toasts.report(s.act.run(Api.putUnit(s"/api/help/tasks/${Api.enc(props.taskKey)}/description", HelpDescriptionReq(doc).asJson))) { _ =>
-    s.editing := false
-    Toasts.show("本文を保存しました")
-    load(s, props)
+def startEdit(s: State, d: HelpTaskDetailDto): Unit = {
+  s.editTitle := d.task.title
+  s.descChanged := false
+  s.editing := true
+}
+
+def saveEdit(s: State, props: Props): Unit = s.descEditor.v.foreach { ed =>
+  val title = s.editTitle.v.trim
+  if (title.isEmpty) Toasts.show("件名を入力してください", error = true)
+  else if (!s.act.busy.v) {
+    val desc = Option.when(s.descChanged.v)("description" -> (if (ed.isEmpty()) io.circe.Json.Null else Editor.fromJs(ed.getJSON())))
+    val body = io.circe.Json.fromFields(("title" -> title.asJson) :: desc.toList)
+    Toasts.report(s.act.run(Api.patchUnit(s"/api/help/tasks/${Api.enc(props.taskKey)}", body))) { _ =>
+      s.editing := false
+      Toasts.show("保存しました")
+      load(s, props)
+    }
   }
 }
 
@@ -156,13 +170,14 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
           <dd v-else>{{ HelpFields.show(f.value, f.kind) }}</dd></template>
       </dl>
       <div v-if="d.canEdit && !s.editing.v" class="row desc-head"><span class="grow"></span>
-        <button class="ghost small" @click="s.editing := true">✏️ 本文を編集</button></div>
-      <div v-if="s.editing" class="card desc-edit">
-        <RichEditor :emoji="true" :content="descForEdit(d)" :taskId="Some(d.task.id)" :autofocus="true"
-          :uploadUrl='Some("/api/help/tasks/" + d.task.id + "/attachments")' :onReady="h => s.descEditor := Some(h)" :onSubmit="_ => saveDesc(s, props)" />
-        <div class="row actions"><span class="grow"></span><button class="small" @click="s.editing := false">キャンセル</button>
-          <button class="primary small" @click="saveDesc(s, props)">保存</button></div>
-      </div>
+        <button class="ghost small" @click="startEdit(s, d)">✏️ 件名・本文を編集</button></div>
+      <form v-if="s.editing" class="card desc-edit" @submit.prevent="saveEdit(s, props)">
+        <label class="field"><span>件名</span><input type="text" v-model="s.editTitle" required></label>
+        <RichEditor :emoji="true" :content="descForEdit(d)" :taskId="Some(d.task.id)" 
+          :uploadUrl='Some("/api/help/tasks/" + d.task.id + "/attachments")' :onReady="h => s.descEditor := Some(h)" :onChange="_ => s.descChanged := true" :onSubmit="_ => saveEdit(s, props)" />
+        <div class="row actions"><span class="grow"></span><button type="button" class="small" @click="s.editing := false">キャンセル</button>
+          <button type="submit" class="primary small" :disabled="s.act.busy">保存</button></div>
+      </form>
       <div v-if="d.descriptionHtml.nonEmpty && !s.editing.v" class="card rich desc" v-html="d.descriptionHtml" v-rich="d.descriptionHtml"></div>
 
       <section v-if="d.attachments.nonEmpty" class="atts">

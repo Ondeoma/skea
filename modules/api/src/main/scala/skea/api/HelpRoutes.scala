@@ -63,7 +63,7 @@ final class HelpRoutes(help: HelpStore,
     case req @ GET -> Root / "api" / "help" / "attachments" / UuidVar(aid) => getHelpAttachment(req, aid)
     case req @ GET -> Root / "api" / "help" / "tasks" / id / "shares" => getHelpTaskShares(req, id)
     case req @ PUT -> Root / "api" / "help" / "tasks" / id / "shares" => putHelpTaskShares(req, id)
-    case req @ PUT -> Root / "api" / "help" / "tasks" / id / "description" => putHelpTaskDescription(req, id)
+    case req @ PATCH -> Root / "api" / "help" / "tasks" / id => patchHelpTask(req, id)
     case req @ DELETE -> Root / "api" / "help" / "tasks" / id => deleteHelpTask(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "close" => postHelpTaskClose(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "reopen" => postHelpTaskReopen(req, id)
@@ -654,23 +654,26 @@ final class HelpRoutes(help: HelpStore,
   private def canClose(s: AuthSession, t: TaskCore, r: Role, p: HelpdeskProject): Boolean =
     !r.isAgent && p.requesterClose && t.reporterId.contains(s.user.id)
 
-  /** 窓口で本文を編集できるか: 起票した"ユーザ"本人で、プロジェクトの設定（requesterEdit. 既定はできない）で許しているとき。 */
+  /** 窓口で件名・本文を編集できるか: 起票した"ユーザ"本人で、プロジェクトの設定（requesterEdit. 既定はできない）で許しているとき。 */
   private def canEdit(s: AuthSession, t: TaskCore, r: Role, p: HelpdeskProject): Boolean =
     !r.isAgent && p.requesterEdit && t.reporterId.contains(s.user.id)
 
   /**
-   * 起票した本人が本文を変える。履歴・Webhook・自動化はエージェントの変更と同じ。
+   * 起票した本人が件名・本文を変える（送った項目だけ。ほかの項目は見ない）。履歴・Webhook・自動化はエージェントの変更と同じ。
    * 窓口の画面の画像の URL（/api/help/attachments/…）は、タスクの添付の URL に戻して保存する（表示のときに窓口の URL にする）。
    */
-  private def putHelpTaskDescription(req: Request[IO], id: String): IO[Response[IO]] =
+  private def patchHelpTask(req: Request[IO], id: String): IO[Response[IO]] =
     withHelpTask(req, id)((s, t, r) =>
-      body[HelpDescriptionReq](req)(b =>
+      body[Json](req)(b =>
         help.project(t.projectId).flatMap {
           case Some(p) if canEdit(s, t, r, p) =>
-            val doc = b.description.map(d =>
-              io.circe.parser.parse(d.noSpaces.replace("\"/api/help/attachments/", "\"/api/attachments/")).getOrElse(d)
+            val title = b.hcursor.downField("title").focus.map("title" -> _)
+            val desc = b.hcursor.downField("description").focus.map(d =>
+              "description" -> io.circe.parser.parse(
+                d.noSpaces.replace("\"/api/help/attachments/", "\"/api/attachments/")
+              ).getOrElse(d)
             )
-            respond(IO.pure(svc.parsePatch(Json.obj("description" -> doc.asJson))).flatMap {
+            respond(IO.pure(svc.parsePatch(Json.fromFields(title.toList ++ desc))).flatMap {
               case Left(e) => IO.pure(Left(e))
               case Right(ch) => svc.update(Op(s), t, ch)
             })(_ => Metrics.count("skea.helpdesk.requester_edit") *> NoContent())

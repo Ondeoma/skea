@@ -126,7 +126,7 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
     <label class="check"><input type="checkbox" :checked="s.guest.v" :disabled="!Store.isProjectAdmin.v" @change="s.guest := Dom.checked(event)"> ゲスト登録を許可する（窓口から OIDC でログインした人が、自分でユーザとして参加できる）</label>
     <label class="check"><input type="checkbox" :checked="s.mentionAgents.v" :disabled="!Store.isProjectAdmin.v" @change="s.mentionAgents := Dom.checked(event)"> ユーザがコメントでエージェントをメンションできるようにする（しなければ、その問い合わせを見られるユーザだけ）</label>
     <label class="check"><input type="checkbox" :checked="s.requesterClose.v" :disabled="!Store.isProjectAdmin.v" @change="s.requesterClose := Dom.checked(event)"> 起票したユーザが、窓口で問い合わせを完了にしたり、完了したものを再開したりできるようにする</label>
-    <label class="check"><input type="checkbox" :checked="s.requesterEdit.v" :disabled="!Store.isProjectAdmin.v" @change="s.requesterEdit := Dom.checked(event)"> 起票したユーザが、窓口で問い合わせの本文を編集できるようにする</label>
+    <label class="check"><input type="checkbox" :checked="s.requesterEdit.v" :disabled="!Store.isProjectAdmin.v" @change="s.requesterEdit := Dom.checked(event)"> 起票したユーザが、窓口で問い合わせの件名・本文を編集できるようにする</label>
     <label class="check"><input type="checkbox" :checked="s.requesterDelete.v" :disabled="!Store.isProjectAdmin.v" @change="s.requesterDelete := Dom.checked(event)"> 起票したユーザが、窓口で問い合わせを削除できるようにする（コメント・添付もあわせて消え、元に戻せません）</label>
     <label class="field"><span>ゲスト登録できるメールアドレスのドメイン（カンマ区切り。空ならだれでも）</span>
       <input type="text" v-model="s.domains" placeholder="example.com, example.co.jp" :disabled="!Store.isProjectAdmin.v"></label>

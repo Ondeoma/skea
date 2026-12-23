@@ -7,7 +7,7 @@ import skea.shared.*
 
 import java.util.UUID
 
-/** 窓口で、起票した"ユーザ"が問い合わせの本文を編集する（プロジェクトの設定で許すとき. 既定は許さない）. DB を使う（ApiDbSuite）. */
+/** 窓口で、起票した"ユーザ"が問い合わせの件名・本文を編集する（プロジェクトの設定で許すとき. 既定は許さない）. DB を使う（ApiDbSuite）. */
 class HelpEditSpec extends ApiDbSuite {
 
   private def doc(text: String): Json = Json.obj(
@@ -18,11 +18,12 @@ class HelpEditSpec extends ApiDbSuite {
     ))
   )
 
-  withEnv("本文の編集: 既定はできない. 設定で許すと起票した本人だけが変えられ、窓口の画像の URL は添付の URL に戻す") { env =>
+  withEnv("件名・本文の編集: 既定はできない. 設定で許すと起票した本人だけが変えられ、窓口の画像の URL は添付の URL に戻す") { env =>
     def detail(t: String, key: String) =
       env.get(t, s"/api/help/tasks/$key").map(_._2.as[HelpTaskDetailDto].toOption.get)
-    def edit(t: String, key: String, d: Option[Json]) =
-      env.put(t, s"/api/help/tasks/$key/description", HelpDescriptionReq(d).asJson)
+    def patch(t: String, key: String, b: Json) = env.call(t, Method.PATCH, s"/api/help/tasks/$key", Some(b))
+    def edit(t: String, key: String, d: Option[Json]) = patch(t, key, Json.obj("description" -> d.asJson))
+    def rename(t: String, key: String, title: String) = patch(t, key, Json.obj("title" -> title.asJson))
     for {
       a <- env.user("窓口 三郎")
       (agent, at) = a
@@ -42,6 +43,8 @@ class HelpEditSpec extends ApiDbSuite {
       _ = assert(!d0.canEdit)
       off <- edit(rt, tkey, Some(doc("変えた")))
       _ = assertEquals(off._1, Status.Forbidden)
+      offTitle <- rename(rt, tkey, "変えた件名")
+      _ = assertEquals(offTitle._1, Status.Forbidden)
       // 許す
       _ <- env.put(
         at,
@@ -71,9 +74,24 @@ class HelpEditSpec extends ApiDbSuite {
       // 保存したのはタスクの添付の URL（窓口では、表示のときに窓口の URL にする）
       _ = assert(d2.description.exists(_.noSpaces.contains("\"/api/attachments/0b7c1d0e")), d2.description.toString)
       _ = assert(d2.descriptionHtml.contains("/api/help/attachments/0b7c1d0e"), d2.descriptionHtml)
+      _ = assertEquals(d2.task.title, "質問")
+      prio = env.get(at, s"/api/tasks/$tkey").map(_._2.hcursor.downField("task").get[String]("priority").toOption.get)
+      p0 <- prio
+      // 件名も同じ設定で変えられる. 件名だけを送れば本文は変わらず、件名・本文のほかの項目は見ない
+      named <- patch(rt, tkey, Json.obj("title" -> "直した件名".asJson, "priority" -> "highest".asJson))
+      _ = assertEquals(named._1, Status.NoContent, named._2.noSpaces)
+      d3 <- detail(rt, tkey)
+      _ = assertEquals(d3.task.title, "直した件名")
+      p1 <- prio
+      _ = assertEquals(p1, p0)
+      _ = assertEquals(d3.description, d2.description)
+      blank <- rename(rt, tkey, "  ")
+      _ = assertEquals(blank._1, Status.BadRequest)
       // エージェントは窓口の API では使わない（タスクの画面で編集する）
       byAgent <- edit(at, tkey, Some(doc("エージェント")))
       _ = assertEquals(byAgent._1, Status.Forbidden)
+      titleByAgent <- rename(at, tkey, "エージェント")
+      _ = assertEquals(titleByAgent._1, Status.Forbidden)
     } yield ()
   }
 }
