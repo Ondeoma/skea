@@ -31,6 +31,7 @@ final class HelpRoutes(help: HelpStore,
                        notifier: NotifyService,
                        files: Attachments,
                        pending: PendingUploads,
+                       reactions: CommentReactions,
                        val sessions: SessionAuth,
                        val access: ProjectAccess,
                        cfg: ApiConfig) extends RouteSupport {
@@ -58,6 +59,14 @@ final class HelpRoutes(help: HelpStore,
     case req @ POST -> Root / "api" / "help" / "projects" / UuidVar(pid) / "tasks" => postHelpProjectTasks(req, pid)
     case req @ GET -> Root / "api" / "help" / "tasks" / id => getHelpTask(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "comments" => postHelpTaskComments(req, id)
+    case req @ PUT -> Root / "api" / "help" / "tasks" / id / "comments" / UuidVar(cid) =>
+      putHelpTaskComment(req, id, cid)
+    case req @ DELETE -> Root / "api" / "help" / "tasks" / id / "comments" / UuidVar(cid) =>
+      deleteHelpTaskComment(req, id, cid)
+    case req @ POST -> Root / "api" / "help" / "tasks" / id / "comments" / UuidVar(cid) / "reactions" =>
+      helpReaction(req, id, cid, on = true)
+    case req @ DELETE -> Root / "api" / "help" / "tasks" / id / "comments" / UuidVar(cid) / "reactions" =>
+      helpReaction(req, id, cid, on = false)
     case req @ GET -> Root / "api" / "help" / "tasks" / id / "mention-options" => getHelpTaskMentionOptions(req, id)
     case req @ POST -> Root / "api" / "help" / "tasks" / id / "attachments" => postHelpTaskAttachments(req, id)
     case req @ GET -> Root / "api" / "help" / "attachments" / UuidVar(aid) => getHelpAttachment(req, aid)
@@ -221,6 +230,10 @@ final class HelpRoutes(help: HelpStore,
   /** 本文に埋め込んだ画像・ファイルのリンクも窓口の URL にする（そのタスクの添付だけが読める）。 */
   private def helpHtml(html: String): String = html.replace("\"/api/attachments/", "\"/api/help/attachments/")
 
+  /** helpHtml の逆: 窓口の画面で編集した本文の画像・ファイルの URL を、保存する形（タスクの添付の URL）に戻す。 */
+  private def taskUrls(doc: Json): Json =
+    io.circe.parser.parse(doc.noSpaces.replace("\"/api/help/attachments/", "\"/api/attachments/")).getOrElse(doc)
+
   /** ヘルプデスクのプロジェクトに参加していれば（"ユーザ"でもエージェントでも）処理する。 */
   private def withHelpProject(
     req: Request[IO],
@@ -259,9 +272,10 @@ final class HelpRoutes(help: HelpStore,
       tasks.attachments(t.id).map(_.filterNot(_.internal)),
       help.shareNames(t.id),
       tasks.watchers(t.id),
-      help.formValues(t.id)
+      help.formValues(t.id),
+      projects.commentRules(t.projectId)
     ).tupled.flatMap {
-      case (Some(ht), Some(p), cs, as, names, ws, fs) =>
+      case (Some(ht), Some(p), cs, as, names, ws, fs, rules) =>
         activity.markTaskRead(s.user.id, t.id).whenA(s.isSession) *>
           Ok(HelpTaskDetailDto(
             ht,
@@ -277,7 +291,9 @@ final class HelpRoutes(help: HelpStore,
             fs,
             canClose(s, t, r, p),
             canEdit(s, t, r, p),
-            canDelete(s, t, r, p)
+            canDelete(s, t, r, p),
+            rules.canEdit(r),
+            rules.canDelete(r)
           ))
       case _ => err(ErrorCode.TaskNotFound)
     }
@@ -474,7 +490,8 @@ final class HelpRoutes(help: HelpStore,
     (shareables(s, pid), formFields(pid), projects.layout(pid)).tupled.flatMap {
       case ((_, os, mates), form, layout) =>
         // 優先度・期日は、窓口のフォームに出しているときだけ受け取る（出していなければ無視する）
-        def extra(k: String, v: Option[String]) = v.map(_.trim).filter(_.nonEmpty).filter(_ => layout.helpExtras.contains(k))
+        def extra(k: String, v: Option[String]) =
+          v.map(_.trim).filter(_.nonEmpty).filter(_ => layout.helpExtras.contains(k))
         (if !groups.forall(g => os.exists(_.id == g)) then Left(notSameDomain)
          else if !users.forall(u => mates.exists(_.id == u)) then Left(AppError(ErrorCode.HelpShareUserNotMate))
          else formInput(form, r.fields.getOrElse(Map.empty))) match {
@@ -602,11 +619,15 @@ final class HelpRoutes(help: HelpStore,
   private def getHelpTaskMentionOptions(req: Request[IO], id: String): IO[Response[IO]] =
     withHelpTask(req, id)((s, t, r) => mentionOptions(s, t, r, param(req, "q")).flatMap(Ok(_)))
 
+  /** 窓口のコメントで、メンションを通知してよい人（"ユーザ"は mentionOptions の人だけ. エージェントは決めない）。 */
+  private def mentionable(s: AuthSession, t: TaskCore, r: Role): IO[Option[Set[UUID]]] =
+    if r.isAgent then IO.pure(None) else mentionOptions(s, t, r).map(o => Some(o.map(_.id).toSet))
+
   /** 窓口からのコメント。"ユーザ"のメンションは、mentionOptions の人だけに通知する。 */
   private def postHelpTaskComments(req: Request[IO], id: String): IO[Response[IO]] =
     withHelpTask(req, id)((s, t, r) =>
       body[CommentReq](req)(c =>
-        (if r.isAgent then IO.pure(None) else mentionOptions(s, t, r).map(o => Some(o.map(_.id).toSet))).flatMap(ok =>
+        mentionable(s, t, r).flatMap(ok =>
           respond(svc.addComment(Op(s), t, c.body, internal = false, groupMentions = r.isAgent, mentionable = ok))(
             dto =>
               Metrics.count("skea.helpdesk.replies", "from" -> (if r.isAgent then "agent" else "requester")) *>
@@ -614,6 +635,37 @@ final class HelpRoutes(help: HelpStore,
           )
         )
       )
+    )
+
+  /** 窓口で見えるコメント（このタスクの、内部メモでないもの）だけを扱う。 */
+  private def withHelpComment(req: Request[IO], id: String, cid: UUID)(
+    f: (AuthSession, TaskCore, Role) => IO[Response[IO]]): IO[Response[IO]] =
+    withHelpTask(req, id)((s, t, r) =>
+      tasks.comment(cid).flatMap {
+        case Some(c) if c.taskId == t.id && !c.internal => f(s, t, r)
+        case _ => err(ErrorCode.CommentNotFound)
+      }
+    )
+
+  /** 自分のコメントを編集する（できるかは、エージェントと"ユーザ"で別の設定. TaskService が確かめる）。 */
+  private def putHelpTaskComment(req: Request[IO], id: String, cid: UUID): IO[Response[IO]] =
+    withHelpComment(req, id, cid)((s, t, r) =>
+      body[CommentReq](req)(c =>
+        mentionable(s, t, r).flatMap(ok =>
+          respond(svc.updateComment(Op(s), t, cid, taskUrls(c.body), r, groupMentions = r.isAgent, mentionable = ok))(
+            dto => Ok(dto.copy(html = helpHtml(dto.html)))
+          )
+        )
+      )
+    )
+
+  private def deleteHelpTaskComment(req: Request[IO], id: String, cid: UUID): IO[Response[IO]] =
+    withHelpComment(req, id, cid)((s, t, r) => respond(svc.deleteComment(Op(s), t, cid, r))(_ => NoContent()))
+
+  /** 窓口で見えるコメントなら、"ユーザ"もエージェントもリアクションを付けられる。 */
+  private def helpReaction(req: Request[IO], id: String, cid: UUID, on: Boolean): IO[Response[IO]] =
+    withHelpComment(req, id, cid)((s, t, _) =>
+      reactionEmoji(req, on).flatMap(e => respond(reactions.react(s, t, cid, e, on))(Ok(_)))
     )
 
   private def postHelpTaskAttachments(req: Request[IO], id: String): IO[Response[IO]] =
@@ -668,11 +720,7 @@ final class HelpRoutes(help: HelpStore,
         help.project(t.projectId).flatMap {
           case Some(p) if canEdit(s, t, r, p) =>
             val title = b.hcursor.downField("title").focus.map("title" -> _)
-            val desc = b.hcursor.downField("description").focus.map(d =>
-              "description" -> io.circe.parser.parse(
-                d.noSpaces.replace("\"/api/help/attachments/", "\"/api/attachments/")
-              ).getOrElse(d)
-            )
+            val desc = b.hcursor.downField("description").focus.map(d => "description" -> taskUrls(d))
             respond(IO.pure(svc.parsePatch(Json.fromFields(title.toList ++ desc))).flatMap {
               case Left(e) => IO.pure(Left(e))
               case Right(ch) => svc.update(Op(s), t, ch)

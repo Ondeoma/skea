@@ -4,6 +4,9 @@ import skea.shared.*
 
 import java.util.UUID
 
+import scala.concurrent.Future
+import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
+
 /** ヘルプデスクの"ユーザ"のグループ（親子の階層）の表示の補助. */
 object HelpGroups {
 
@@ -26,6 +29,17 @@ object HelpGroups {
 
   /** ステータスの色付きの表示（窓口の一覧・詳細）. */
   def statusStyle(t: HelpTaskDto): String = s"background:${t.statusColor}"
+}
+
+object Help {
+
+  /** 窓口で編集する本文（画像の URL は窓口のものにする. 保存のときにサーバーがタスクの添付の URL に戻す）. */
+  def forEdit(j: io.circe.Json): io.circe.Json =
+    io.circe.parser.parse(j.noSpaces.replace("\"/api/attachments/", "\"/api/help/attachments/")).getOrElse(j)
+
+  /** 窓口のエディタで引用できる添付済みのファイル（窓口で見えるものだけ）. */
+  def files(taskKey: String): Option[() => Future[List[AttachmentDto]]] =
+    Some(() => Api.helpTask(taskKey).map(_.attachments))
 }
 
 /** 窓口の詳細検索の条件（画面の入力欄）. build で検索欄の構文にする（構文は画面に出し、そのまま直せる）. */

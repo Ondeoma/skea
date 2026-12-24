@@ -27,6 +27,8 @@ case class State(detail: RV[Option[HelpTaskDetailDto]] = RV(None),
                  descChanged: RV[Boolean] = RV(false),
                  descContent: RV[Option[io.circe.Json]] = RV(None),
                  descEditor: RV[Option[EditorHandle]] = RV(None),
+                 // 編集中のコメント（自分のもので、プロジェクトの設定で許しているとき）
+                 editingComment: RV[Option[java.util.UUID]] = RV(None),
                  act: ActionState,
                  upload: ActionState,
                  shares: RV[Option[HelpSharesDto]] = RV(None))
@@ -37,7 +39,9 @@ def initState() = State(act = useAction(), upload = useAction())
 def load(s: State, props: Props, first: Boolean = false): Unit =
   Api.helpTask(props.taskKey).onComplete {
     case Success(d) =>
-      s.detail := Some(d)
+      // 編集中のコメントは前のまま残す（値が変わると、編集欄が作り直されて書きかけが消える）
+      val editing = comments(s).v.filter(c => s.editingComment.v.contains(c.id))
+      s.detail := Some(d.copy(comments = d.comments.map(c => editing.find(_.id == c.id).getOrElse(c))))
       val i = Ident(d.task.id, d.task.projectId)
       if (!s.ident.v.contains(i)) s.ident := Some(i)
       pageTitle(s"${d.task.key} ${d.task.title}")
@@ -46,13 +50,9 @@ def load(s: State, props: Props, first: Boolean = false): Unit =
     case Failure(e) => s.error := e.getMessage
   }
 
-/** 編集する本文（画像の URL は窓口のもの. 保存のときにサーバーがタスクの添付の URL に戻す）. */
-def descForEdit(d: HelpTaskDetailDto): Option[io.circe.Json] =
-  d.description.map(j => io.circe.parser.parse(j.noSpaces.replace("\"/api/attachments/", "\"/api/help/attachments/")).getOrElse(j))
-
 def startEdit(s: State, d: HelpTaskDetailDto): Unit = {
   s.editTitle := d.task.title
-  s.descContent := descForEdit(d)
+  s.descContent := d.description.map(Help.forEdit)
   s.descChanged := false
   s.editing := true
 }
@@ -151,9 +151,6 @@ def upload(s: State, props: Props, e: dom.Event): Unit = s.editor.v.foreach { ed
 def descUploadUrl(i: Ident): Option[String] = Some(s"/api/help/tasks/${i.id}/attachments")
 /** 返信に付けるファイル（返信するまでは一時置き場）. */
 def replyUploadUrl(i: Ident): Option[String] = Some(s"/api/help/projects/${i.projectId}/uploads")
-/** 引用できる添付済みのファイル（窓口で見えるものだけ）. */
-def files(props: Props): Option[() => scala.concurrent.Future[List[AttachmentDto]]] =
-  Some(() => Api.helpTask(props.taskKey).map(_.attachments))
 
 def watchToggle(s: State, props: Props): Unit = s.detail.v.foreach { d =>
   val url = s"/api/help/tasks/${d.task.key}/watch"
@@ -162,8 +159,11 @@ def watchToggle(s: State, props: Props): Unit = s.detail.v.foreach { d =>
 
 def watchLabel(s: State) = s.detail.mapC(d => if (d.exists(_.watching)) "🔔 通知を受け取っています" else "🔕 通知を受け取る")
 
-def mine(c: CommentDto): Boolean = c.author.exists(a => Store.myId.contains(a.id))
-def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
+/** やりとり. 詳細を読み直しても、編集中のコメントの入力欄を作り直さないように、詳細の v-for の外で出す. */
+def comments(s: State) = s.detail.mapC(_.toList.flatMap(_.comments))
+def updateComments(s: State, f: List[CommentDto] => List[CommentDto]): Unit =
+  s.detail := s.detail.v.map(d => d.copy(comments = f(d.comments)))
+def changed(s: State, c: CommentDto): Unit = updateComments(s, _.map(x => if (x.id == c.id) c else x))
 </script>
 
 <template>
@@ -195,7 +195,7 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
     <template v-for="i in s.ident.mapC(_.toList)">
       <form v-if="s.editing" class="card desc-edit" @submit.prevent="saveEdit(s, props)">
         <label class="field"><span>件名</span><input type="text" v-model="s.editTitle" required></label>
-        <RichEditor :emoji="true" :content="s.descContent.v" :taskId="Some(i.id)" :uploadUrl="descUploadUrl(i)" :files="files(props)"
+        <RichEditor :emoji="true" :content="s.descContent.v" :taskId="Some(i.id)" :uploadUrl="descUploadUrl(i)" :files="Help.files(props.taskKey)"
           :onReady="h => s.descEditor := Some(h)" :onChange="_ => s.descChanged := true" :onSubmit="_ => saveEdit(s, props)" />
         <div class="row actions"><span class="grow"></span><button type="button" class="small" @click="s.editing := false">キャンセル</button>
           <button type="submit" class="primary small" :disabled="s.act.busy">保存</button></div>
@@ -227,22 +227,20 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
       </section>
     </template>
 
-    <template v-for="d in s.detail.mapC(_.toList)">
+    <template v-for="i in s.ident.mapC(_.toList)">
       <h2>やりとり</h2>
       <div class="thread">
-        <div v-for="c in d.comments" :key="c.id" :id='"comment-" + c.id' :class="bubble(c)">
-          <div class="who"><Avatar :user="c.author.map(person)" :size="22" /> <b>{{ c.author.map(_.name).getOrElse("") }}</b>
-            <span class="muted small">{{ Fmt.dateTime(c.createdAt) }}</span></div>
-          <div class="rich" v-html="c.html" v-rich="c.html"></div>
-        </div>
-        <p v-if="d.comments.isEmpty" class="muted">まだ返信はありません。担当者から返信があると通知でお知らせします。</p>
+        <HelpComment v-for="c in comments(s)" :key="c.id" :c="c" :taskKey="props.taskKey" :taskId="i.id"
+          :canEdit="s.detail.v.exists(_.canEditComments)" :canDelete="s.detail.v.exists(_.canDeleteComments)" :editing="s.editingComment.v.contains(c.id)"
+          :uploadUrl="replyUploadUrl(i)" :onEdit="e => s.editingComment := e"
+          :onChanged="n => changed(s, n)" :onRemoved="id => updateComments(s, _.filterNot(_.id == id))" />
+        <p v-if="comments(s).mapC(_.isEmpty)" class="muted">まだ返信はありません。担当者から返信があると通知でお知らせします。</p>
       </div>
-
     </template>
 
     <template v-for="i in s.ident.mapC(_.toList)">
       <div class="reply">
-        <RichEditor :emoji="true" placeholder="返信を書く（@でメンション、画像は貼り付けで添付、Ctrl+Enter で送信）" :taskId="Some(i.id)" :uploadUrl="replyUploadUrl(i)" :files="files(props)"
+        <RichEditor :emoji="true" placeholder="返信を書く（@でメンション、画像は貼り付けで添付、Ctrl+Enter で送信）" :taskId="Some(i.id)" :uploadUrl="replyUploadUrl(i)" :files="Help.files(props.taskKey)"
           :mentionUrl='Some("/api/help/tasks/" + i.id + "/mention-options")'
           :onReady="h => s.editor := Some(h)" :onSubmit="_ => reply(s, props)" />
         <div class="row actions">
@@ -266,9 +264,6 @@ def bubble(c: CommentDto): String = if (mine(c)) "msg mine" else "msg"
 .att { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .5rem; color: var(--fg); }
 .att img { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; }
 .thread { display: flex; flex-direction: column; gap: .7rem; margin-bottom: 1rem; }
-.msg { border: 1px solid var(--line); border-radius: 12px; padding: .6rem .9rem; background: var(--card); max-width: 92%; }
-.msg.mine { align-self: flex-end; background: var(--accent-weak); border-color: transparent; }
-.who { display: flex; align-items: center; gap: .4rem; margin-bottom: .3rem; }
 .reply { margin-top: 1rem; }
 .fields { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; padding: .8rem 1rem; margin: 1rem 0 0; }
 .fields dt { margin: 0; } .fields dd { margin: 0; white-space: pre-wrap; }

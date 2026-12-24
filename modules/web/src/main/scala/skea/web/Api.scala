@@ -69,6 +69,11 @@ object Api extends sbirds.web.ApiBase {
     post[CommentDto](s"/api/tasks/$id/comments", CommentReq(body, Some(internal)).asJson)
   def updateComment(cid: UUID, body: Json): Future[CommentDto] =
     put[CommentDto](s"/api/comments/$cid", Json.obj("body" -> body))
+
+  /** リアクションを付ける・外す（path はコメントの API のパス. 付いているものを返す）. */
+  def react(path: String, emoji: String, on: Boolean): Future[List[ReactionDto]] =
+    if (on) post[List[ReactionDto]](s"$path/reactions", ReactionReq(emoji).asJson)
+    else request(dom.HttpMethod.DELETE, s"$path/reactions?emoji=${enc(emoji)}").map(as[List[ReactionDto]])
   def worklogs(id: UUID): Future[List[WorklogDto]] = get[List[WorklogDto]](s"/api/tasks/$id/worklogs")
   def addWorklog(id: UUID, r: WorklogReq): Future[WorklogDto] = post[WorklogDto](s"/api/tasks/$id/worklogs", r.asJson)
   def history(id: UUID): Future[List[EventDto]] = get[List[EventDto]](s"/api/tasks/$id/history?limit=100")

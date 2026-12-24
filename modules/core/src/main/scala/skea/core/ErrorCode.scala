@@ -66,6 +66,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case CommentNotFound extends ErrorCode("SKEA-2029", 404, "コメントが見つかりません")
   case CommentEditNotOwner extends ErrorCode("SKEA-2030", 403, "自分のコメントだけ編集できます")
   case CommentDeleteNotOwner extends ErrorCode("SKEA-2031", 403, "自分のコメントだけ削除できます")
+  case CommentEditNotAllowed extends ErrorCode("SKEA-2064", 403, "このプロジェクトの設定では、コメントを編集できません")
+  case CommentDeleteNotAllowed extends ErrorCode("SKEA-2065", 403, "このプロジェクトの設定では、コメントを削除できません")
   case CommentFileMissing
     extends ErrorCode("SKEA-2063", 400, "コメントに付けたファイルが見つかりません（1 日以上送信しなかったため、消えた可能性があります）。本文から外して、もう一度添付してください")
   case WorklogMinutesInvalid extends ErrorCode("SKEA-2033", 400, "作業時間は1分〜24時間で指定してください")

@@ -19,6 +19,8 @@ case class State(data: RV[Option[HelpdeskSettingsDto]] = RV(None),
                  requesterClose: RV[Boolean] = RV(true),
                  requesterEdit: RV[Boolean] = RV(false),
                  requesterDelete: RV[Boolean] = RV(false),
+                 commentEdit: RV[Boolean] = RV(false),
+                 commentDelete: RV[Boolean] = RV(false),
                  newName: RV[String] = RV(""),
                  newParent: RV[String] = RV(""),
                  newDomain: RV[String] = RV(""),
@@ -45,13 +47,16 @@ def load(s: State): Unit =
     s.requesterClose := d.requesterClose
     s.requesterEdit := d.requesterEdit
     s.requesterDelete := d.requesterDelete
+    s.commentEdit := d.requesterCommentEdit
+    s.commentDelete := d.requesterCommentDelete
   }
 
 def mounted(s: State): Unit = load(s)
 
 def save(s: State): Unit = {
   val ds = s.domains.v.split("[,\\s]+").map(_.trim).filter(_.nonEmpty).toList
-  Toasts.report(Api.putUnit(s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(s.helpdesk.v, s.guest.v, ds, s.doneDays.v.trim.toIntOption, Some(s.manualSprints.v), Some(s.mentionAgents.v), Some(s.requesterClose.v), Some(s.requesterEdit.v), Some(s.requesterDelete.v)).asJson)) { _ =>
+  Toasts.report(Api.putUnit(s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(s.helpdesk.v, s.guest.v, ds, s.doneDays.v.trim.toIntOption, Some(s.manualSprints.v), Some(s.mentionAgents.v), Some(s.requesterClose.v), Some(s.requesterEdit.v), Some(s.requesterDelete.v),
+    Some(s.commentEdit.v), Some(s.commentDelete.v)).asJson)) { _ =>
     Toasts.show("保存しました")
     Store.reloadMeta()
     load(s)
@@ -128,6 +133,9 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
     <label class="check"><input type="checkbox" :checked="s.requesterClose.v" :disabled="!Store.isProjectAdmin.v" @change="s.requesterClose := Dom.checked(event)"> 起票したユーザが、窓口で問い合わせを完了にしたり、完了したものを再開したりできるようにする</label>
     <label class="check"><input type="checkbox" :checked="s.requesterEdit.v" :disabled="!Store.isProjectAdmin.v" @change="s.requesterEdit := Dom.checked(event)"> 起票したユーザが、窓口で問い合わせの件名・本文を編集できるようにする</label>
     <label class="check"><input type="checkbox" :checked="s.requesterDelete.v" :disabled="!Store.isProjectAdmin.v" @change="s.requesterDelete := Dom.checked(event)"> 起票したユーザが、窓口で問い合わせを削除できるようにする（コメント・添付もあわせて消え、元に戻せません）</label>
+    <label class="check"><input type="checkbox" :checked="s.commentEdit.v" :disabled="!Store.isProjectAdmin.v" @change="s.commentEdit := Dom.checked(event)"> ユーザが、窓口で自分のコメントを編集できるようにする</label>
+    <label class="check"><input type="checkbox" :checked="s.commentDelete.v" :disabled="!Store.isProjectAdmin.v" @change="s.commentDelete := Dom.checked(event)"> ユーザが、窓口で自分のコメントを削除できるようにする</label>
+    <p class="muted small">エージェントが自分のコメントを編集・削除できるかは、「一般」の画面で設定します。</p>
     <label class="field"><span>ゲスト登録できるメールアドレスのドメイン（カンマ区切り。空ならだれでも）</span>
       <input type="text" v-model="s.domains" placeholder="example.com, example.co.jp" :disabled="!Store.isProjectAdmin.v"></label>
     <div class="field"><span>スプリントの管理</span>

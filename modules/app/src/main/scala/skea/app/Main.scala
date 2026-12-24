@@ -133,6 +133,7 @@ object Main extends IOApp.Simple {
         mailer = cfg.smtp.map(new SmtpMailer(_))
         tplStore = new TemplateStore(xa)
         emojis = new EmojiStore(xa, cfg.api.customEmojiMax)
+        reactions = new CommentReactions(tasks, emojis)
         tplSvc = new TemplateService(tplStore, projects, svc, sess, lock, cfg.api)
         imports = new ImportService(
           projects,
@@ -218,7 +219,7 @@ object Main extends IOApp.Simple {
               hub,
               engine,
               files,
-              emojis,
+              reactions,
               sess,
               access,
               cfg.api
@@ -233,6 +234,7 @@ object Main extends IOApp.Simple {
               notifier,
               files,
               pending,
+              reactions,
               sess,
               access,
               cfg.api

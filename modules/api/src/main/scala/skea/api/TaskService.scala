@@ -663,15 +663,27 @@ final class TaskService(tasks: TaskStore,
       )
     } yield ()
 
-  def updateComment(op: Op, task: TaskCore, commentId: UUID, body: Json): Res[CommentDto] = {
+  /**
+   * 自分のコメントを編集する（プロジェクトの設定で許しているとき. システム管理者は、ほかの人のものも設定によらずできる）。
+   * role は op の人のプロジェクトでの権限。groupMentions・mentionable は addComment と同じ（窓口からの編集）。
+   */
+  def updateComment(op: Op,
+                    task: TaskCore,
+                    commentId: UUID,
+                    body: Json,
+                    role: Role,
+                    groupMentions: Boolean = true,
+                    mentionable: Option[Set[UUID]] = None): Res[CommentDto] = {
     val written = if body.isString then RichText.fromMarkdown(body.asString.get) else body
-    tasks.comment(commentId).flatMap {
-      case None => IO.pure(Left(AppError(ErrorCode.CommentNotFound)))
-      case Some(old) if !old.author.exists(_.id == op.userId) && !op.s.canAdmin =>
+    (tasks.comment(commentId), projects.commentRules(task.projectId)).tupled.flatMap {
+      case (None, _) => IO.pure(Left(AppError(ErrorCode.CommentNotFound)))
+      case (Some(old), _) if !old.author.exists(_.id == op.userId) && !op.s.canAdmin =>
         IO.pure(Left(AppError(ErrorCode.CommentEditNotOwner)))
-      case Some(_) if !RichText.valid(written) || RichText.isBlank(written) =>
+      case (_, rules) if !rules.canEdit(role) && !op.s.canAdmin =>
+        IO.pure(Left(AppError(ErrorCode.CommentEditNotAllowed)))
+      case _ if !RichText.valid(written) || RichText.isBlank(written) =>
         IO.pure(Left(AppError(ErrorCode.CommentRequired)))
-      case Some(old) =>
+      case (Some(old), _) =>
         withFiles(op, task, written, Some(old.body), old.internal)(doc =>
           for {
             _ <- tasks.updateComment(commentId, doc, RichText.toPlain(doc))
@@ -683,8 +695,8 @@ final class TaskService(tasks: TaskStore,
               EventKind.CommentUpdated,
               Json.obj("commentId" -> commentId.asJson)
             )
-            now <- mentioned(task.projectId, doc)
-            before <- mentioned(task.projectId, old.body)
+            now <- mentioned(task.projectId, doc, groupMentions).map(m => mentionable.fold(m)(m.intersect))
+            before <- mentioned(task.projectId, old.body, groupMentions)
             _ <- mention(op, task, Some(commentId), now -- before, "コメント", old.internal, Some(RichText.toPlain(doc)))
             _ <- notifyCommentEdit(op, task, old, doc, now -- before)
             c <- tasks.comment(commentId)
@@ -693,12 +705,15 @@ final class TaskService(tasks: TaskStore,
     }
   }
 
+  /** 自分のコメントを削除する（プロジェクトの設定で許しているとき. プロジェクトの管理者は、ほかの人のものも設定によらずできる）。 */
   def deleteComment(op: Op, task: TaskCore, commentId: UUID, role: Role): Res[Unit] =
-    tasks.comment(commentId).flatMap {
-      case None => IO.pure(Left(AppError(ErrorCode.CommentNotFound)))
-      case Some(old) if !old.author.exists(_.id == op.userId) && role < Role.Admin =>
+    (tasks.comment(commentId), projects.commentRules(task.projectId)).tupled.flatMap {
+      case (None, _) => IO.pure(Left(AppError(ErrorCode.CommentNotFound)))
+      case (Some(old), _) if !old.author.exists(_.id == op.userId) && role < Role.Admin =>
         IO.pure(Left(AppError(ErrorCode.CommentDeleteNotOwner)))
-      case Some(_) =>
+      case (_, rules) if !rules.canDelete(role) && role < Role.Admin =>
+        IO.pure(Left(AppError(ErrorCode.CommentDeleteNotAllowed)))
+      case _ =>
         tasks.deleteComment(commentId) *>
           hub.emit(
             op,

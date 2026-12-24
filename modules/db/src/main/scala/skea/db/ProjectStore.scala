@@ -82,10 +82,15 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
   // ---------------------------------------------------------------- プロジェクト
 
   private val projCols =
-    fr"""p.id, p.key, p.name, p.description, l.id, l.name, l.avatar_url, p.archived, p.created_at, p.helpdesk, p.helpdesk_manual_sprints, p.comment_fold
+    fr"""p.id, p.key, p.name, p.description, l.id, l.name, l.avatar_url, p.archived, p.created_at, p.helpdesk, p.helpdesk_manual_sprints, p.comment_fold,
+         p.comment_edit, p.comment_delete
          from project p left join app_user l on l.id = p.lead_id"""
 
-  private type ProjRow = (UUID, String, String, String, Option[UserBrief], Boolean, Instant, Boolean, Boolean, Int)
+  private type ProjRow =
+    (UUID, String, String, String, Option[UserBrief], Boolean, Instant, Boolean, Boolean, Int, Boolean, Boolean)
+
+  private def projDto(r: ProjRow, role: Role): ProjectDto =
+    ProjectDto(r._1, r._2, r._3, r._4, r._5, r._6, role.asString, r._7, r._8, r._9, r._10, r._11, r._12)
 
   def list(s: AuthSession, includeArchived: Boolean): IO[List[ProjectDto]] = tx {
     for {
@@ -95,7 +100,7 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
         (if includeArchived then Fragment.empty else fr"and not p.archived") ++
         fr"""order by p.position collate "C", p.name""")
         .query[ProjRow].to[List]
-    } yield rows.map(r => ProjectDto(r._1, r._2, r._3, r._4, r._5, r._6, roles(r._1).asString, r._7, r._8, r._9, r._10))
+    } yield rows.map(r => projDto(r, roles(r._1)))
   }
 
   /** すべてのプロジェクト（管理画面. メンバーでないものも、名前と人数だけ）。visible は s が見られるか。 */
@@ -140,7 +145,7 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def dtoC(id: UUID, role: Role): ConnectionIO[Option[ProjectDto]] =
     (fr"select" ++ projCols ++ fr"where p.id = $id").query[ProjRow].option
-      .map(_.map(r => ProjectDto(r._1, r._2, r._3, r._4, r._5, r._6, role.asString, r._7, r._8, r._9, r._10)))
+      .map(_.map(projDto(_, role)))
 
   /** 作成者を管理者のメンバーにし、既定のステータス（作業前・進行中・待機中・完了）を作る。 */
   def create(key: String, name: String, description: String, creator: UUID): IO[Either[AppError, UUID]] = tx {
@@ -175,11 +180,19 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
       r.description.map(v => fr"description = $v"),
       r.leadId.map(v => fr"lead_id = $v"),
       r.archived.map(v => fr"archived = $v"),
-      r.commentFold.map(v => fr"comment_fold = ${v.max(0).min(CommentFoldMax)}")
+      r.commentFold.map(v => fr"comment_fold = ${v.max(0).min(CommentFoldMax)}"),
+      r.commentEdit.map(v => fr"comment_edit = $v"),
+      r.commentDelete.map(v => fr"comment_delete = $v")
     ).flatten
     if sets.isEmpty then ().pure[ConnectionIO]
     else (fr"update project" ++ Sql.set(sets) ++ fr"where id = $id").update.run.void
   }
+
+  /** 自分のコメントを編集・削除できるか（エージェントと"ユーザ"の設定）。 */
+  def commentRules(id: UUID): IO[CommentRules] = tx(
+    sql"""select comment_edit, comment_delete, help_requester_comment_edit, help_requester_comment_delete
+          from project where id = $id""".query[CommentRules].unique
+  )
 
   /** すべてのタスクを 1 つのアクティブスプリントに置くヘルプデスクか（スプリントの操作を止める）。 */
   def fixedSprint(id: UUID): IO[Boolean] =

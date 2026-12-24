@@ -40,6 +40,18 @@ object Role {
   }
 }
 
+/**
+ * 自分のコメントを編集・削除できるか（プロジェクトの設定）。エージェント（ふつうのプロジェクトではメンバー）と、
+ * ヘルプデスクの"ユーザ"で別に決める。
+ */
+final case class CommentRules(agentEdit: Boolean,
+                              agentDelete: Boolean,
+                              requesterEdit: Boolean,
+                              requesterDelete: Boolean) {
+  def canEdit(r: Role): Boolean = if r.isAgent then agentEdit else requesterEdit
+  def canDelete(r: Role): Boolean = if r.isAgent then agentDelete else requesterDelete
+}
+
 /** APIキーのスコープ。 */
 enum Scope {
   case Read, Write, Admin

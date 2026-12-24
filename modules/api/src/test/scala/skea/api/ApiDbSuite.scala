@@ -48,6 +48,7 @@ abstract class ApiDbSuite extends DbSuite {
     val pending = new PendingUploads(help, files)
     val svc = new TaskService(tasks, projects, access, hub, notifier, files, pending)
     val emoji = new EmojiStore(xa)
+    val reactions = new CommentReactions(tasks, emoji)
     val jira = Client.fromHttpApp(jiraApp)
     val engine = new AutomationEngine(
       integ,
@@ -103,7 +104,7 @@ abstract class ApiDbSuite extends DbSuite {
           hub,
           engine,
           files,
-          emoji,
+          reactions,
           sess,
           access,
           apiCfg
@@ -118,6 +119,7 @@ abstract class ApiDbSuite extends DbSuite {
           notifier,
           files,
           pending,
+          reactions,
           sess,
           access,
           apiCfg

@@ -31,6 +31,10 @@ object ApiCatalog {
       "自分の問い合わせの件名・本文を変える {title?, description?}（プロジェクトの設定で許しているとき）"
     ),
     Endpoint("POST", "/api/help/tasks/{key}/comments", "問い合わせにコメントする {body}"),
+    Endpoint("PUT", "/api/help/tasks/{key}/comments/{commentId}", "窓口で自分のコメントを編集 {body}（プロジェクトの設定で許しているとき）"),
+    Endpoint("DELETE", "/api/help/tasks/{key}/comments/{commentId}", "窓口で自分のコメントを削除（プロジェクトの設定で許しているとき）"),
+    Endpoint("POST", "/api/help/tasks/{key}/comments/{commentId}/reactions", "窓口でコメントにリアクション {emoji}"),
+    Endpoint("DELETE", "/api/help/tasks/{key}/comments/{commentId}/reactions?emoji={emoji}", "窓口でリアクションを外す"),
     Endpoint("GET", "/api/help/tasks/{key}/mention-options", "問い合わせのコメントでメンションできる人"),
     Endpoint(
       "GET",
@@ -41,7 +45,11 @@ object ApiCatalog {
     Endpoint("POST", "/api/projects", "プロジェクトを作る（管理者） {key, name, description?}"),
     Endpoint("GET", "/api/projects/by-key/{key}", "キーでプロジェクトを取得"),
     Endpoint("GET", "/api/projects/{projectId}/meta", "プロジェクトの設定一式（ステータス・ラベル・スプリント・カスタムフィールド・メンバー）"),
-    Endpoint("PATCH", "/api/projects/{projectId}", "プロジェクトを変える {name?, description?, leadId?, archived?}"),
+    Endpoint(
+      "PATCH",
+      "/api/projects/{projectId}",
+      "プロジェクトを変える {name?, description?, leadId?, archived?, commentFold?, commentEdit?, commentDelete?}（commentEdit・commentDelete はメンバーが自分のコメントを編集・削除できるか）"
+    ),
     Endpoint("DELETE", "/api/projects/{projectId}", "プロジェクトを削除する（管理者）"),
     Endpoint("GET", "/api/projects/{projectId}/members", "メンバーと権限"),
     Endpoint("PUT", "/api/projects/{projectId}/members", "メンバーの権限を設定 {userId, role: view|edit|admin}"),
@@ -189,8 +197,8 @@ object ApiCatalog {
       "前に取り込んだタスクの説明・コメントの添付の印（「📎 名前」など）を、付いている添付の画像・リンクにする（管理者. " +
         "本体と添付を分けて取り込んだときの直し. 結果は {embedded, documents}）"
     ),
-    Endpoint("PUT", "/api/comments/{commentId}", "コメントを編集"),
-    Endpoint("DELETE", "/api/comments/{commentId}", "コメントを削除"),
+    Endpoint("PUT", "/api/comments/{commentId}", "自分のコメントを編集 {body}（プロジェクトの設定 commentEdit で許しているとき）"),
+    Endpoint("DELETE", "/api/comments/{commentId}", "自分のコメントを削除（プロジェクトの設定 commentDelete で許しているとき。プロジェクトの管理者はほかの人のものも）"),
     Endpoint("GET", "/api/tasks/{taskId}/attachments", "添付ファイル"),
     Endpoint(
       "POST",

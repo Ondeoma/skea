@@ -2,8 +2,10 @@ package skea.api
 
 import cats.effect.*
 import org.http4s.*
+import org.http4s.circe.CirceEntityCodec.*
 import skea.core.*
 import skea.db.*
+import skea.shared.ReactionReq
 import sbirds.http.{Csrf, RouteHelpers}
 
 import java.util.UUID
@@ -44,6 +46,10 @@ trait RouteSupport extends RouteHelpers {
           else f(s)
         }
     }
+
+  /** リアクションの絵文字（付けるときは本文の emoji、外すときは ?emoji=）。 */
+  protected def reactionEmoji(req: Request[IO], on: Boolean): IO[Option[String]] =
+    if on then req.as[ReactionReq].attempt.map(_.toOption.map(_.emoji)) else IO.pure(param(req, "emoji"))
 
   /** システム管理者のみ（APIキーは admin スコープが必要）。 */
   protected def admin(req: Request[IO])(f: AuthSession => IO[Response[IO]]): IO[Response[IO]] =

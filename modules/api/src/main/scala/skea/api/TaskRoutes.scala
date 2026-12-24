@@ -23,7 +23,7 @@ final class TaskRoutes(tasks: TaskStore,
                        hub: EventHub,
                        automation: AutomationEngine,
                        files: Attachments,
-                       emoji: EmojiStore,
+                       reactions: CommentReactions,
                        val sessions: SessionAuth,
                        val access: ProjectAccess,
                        cfg: ApiConfig) extends RouteSupport {
@@ -108,37 +108,14 @@ final class TaskRoutes(tasks: TaskStore,
         )
     }
 
-  /** リアクションを付ける・外す（絵文字 1 つか、登録したカスタム絵文字。閲覧できる人なら付けられる）。 */
+  /** リアクションを付ける・外す（閲覧できる人なら付けられる）。 */
   private def reaction(req: Request[IO], cid: UUID, on: Boolean): IO[Response[IO]] =
     authed(req)(s =>
       tasks.commentAuthor(cid).flatMap {
         case None => err(ErrorCode.CommentNotFound)
-        case Some((tid, _)) => respond(access.task(s, tid.toString, Role.View))((t, _) => {
-            val emojiName =
-              if on then req.as[ReactionReq].attempt.map(_.toOption.map(_.emoji)) else IO.pure(param(req, "emoji"))
-            // 絵文字 1 つ（選ぶ欄の検索で出る、分類にない絵文字も）か、登録済みのカスタム絵文字（:名前:）だけ。外すときは何でも外せる
-            val usable = emojiName.flatMap {
-              case Some(e) if !on || Reactions.all.contains(e) || sbirds.shared.Emoji.isOne(e) => IO.pure(Some(e))
-              case Some(e) =>
-                Reactions.customName(e).fold(IO.pure(None: Option[String]))(n => emoji.find(n).map(_.map(_ => e)))
-              case None => IO.pure(None)
-            }
-            usable.flatMap {
-              case Some(e) if s.canWrite =>
-                tasks.react(cid, s.user.id, e, on) *>
-                  tasks.event(
-                    t.projectId,
-                    Some(t.id),
-                    Some(s.user.id),
-                    s.viaString,
-                    "comment.reacted",
-                    Json.obj("commentId" -> cid.asJson)
-                  ) *>
-                  tasks.comment(cid).flatMap(c => Ok(c.map(_.reactions).getOrElse(Nil)))
-              case Some(_) => err(ErrorCode.ApiKeyReadOnly)
-              case None => err(ErrorCode.ReactionEmojiInvalid)
-            }
-          })
+        case Some((tid, _)) => respond(access.task(s, tid.toString, Role.View))((t, _) =>
+            reactionEmoji(req, on).flatMap(e => respond(reactions.react(s, t, cid, e, on))(Ok(_)))
+          )
       }
     )
 
@@ -448,8 +425,8 @@ final class TaskRoutes(tasks: TaskStore,
     authed(req)(s =>
       tasks.commentAuthor(cid).flatMap {
         case None => err(ErrorCode.CommentNotFound)
-        case Some((tid, _)) => respond(access.task(s, tid.toString, Role.Edit))((t, _) =>
-            body[CommentReq](req)(r => respond(svc.updateComment(Op(s), t, cid, r.body))(Ok(_)))
+        case Some((tid, _)) => respond(access.task(s, tid.toString, Role.Edit))((t, role) =>
+            body[CommentReq](req)(r => respond(svc.updateComment(Op(s), t, cid, r.body, role))(Ok(_)))
           )
       }
     )

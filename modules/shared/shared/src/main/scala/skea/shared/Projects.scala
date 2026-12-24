@@ -17,7 +17,10 @@ final case class ProjectDto(id: UUID,
                             helpdesk: Boolean,
                             helpdeskManualSprints: Boolean = false,
                             // コメントがこの数を超えたら古いものを畳む（0 なら畳まない）
-                            commentFold: Int = 5) derives Encoder.AsObject, Decoder {
+                            commentFold: Int = 5,
+                            // メンバー（ヘルプデスクではエージェント）が、自分のコメントを編集・削除できるか
+                            commentEdit: Boolean = true,
+                            commentDelete: Boolean = true) derives Encoder.AsObject, Decoder {
 
   /** すべてのタスクを 1 つのアクティブスプリントに置くヘルプデスク（バックログ・スプリントの操作を出さない）. */
   def fixedSprint: Boolean = helpdesk && !helpdeskManualSprints
@@ -42,7 +45,9 @@ final case class UpdateProjectReq(name: Option[String],
                                   description: Option[String],
                                   leadId: Option[UUID],
                                   archived: Option[Boolean],
-                                  commentFold: Option[Int] = None)
+                                  commentFold: Option[Int] = None,
+                                  commentEdit: Option[Boolean] = None,
+                                  commentDelete: Option[Boolean] = None)
   derives Encoder.AsObject, Decoder
 final case class ReorderReq(ids: List[UUID]) derives Encoder.AsObject, Decoder
 
