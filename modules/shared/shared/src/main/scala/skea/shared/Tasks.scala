@@ -196,7 +196,8 @@ final case class TransferTaskReq(projectId: UUID, statusId: Option[UUID] = None,
 /**
  * 別のプロジェクトへ移すと変わること（移す前の確認）. subtasks は一緒に移るサブタスクの数, statusId は移した後のステータス,
  * newLabels は移す先に作るラベル, lostFields は値を引き継げないフィールド, lostAssignees は担当から外れる人,
- * parent は親タスクから外れるか, dependencies は消える依存関係, watchers・shares は外れるウォッチャー・共有の数.
+ * parent は親タスクから外れるか, dependencies は消える依存関係, watchers・shares は外れるウォッチャー・共有の数,
+ * hidden は、窓口へ移すので内部にするコメント・添付の数.
  */
 final case class TransferPreviewDto(subtasks: Int,
                                     statusId: UUID,
@@ -206,7 +207,11 @@ final case class TransferPreviewDto(subtasks: Int,
                                     parent: Boolean,
                                     dependencies: Int,
                                     watchers: Int,
-                                    shares: Int) derives Encoder.AsObject, Decoder
+                                    shares: Int,
+                                    hidden: Int) derives Encoder.AsObject, Decoder
+
+/** コメント・添付を、窓口の"ユーザ"に見せない（内部）か、見せる（公開）か. */
+final case class InternalReq(internal: Boolean) derives Encoder.AsObject, Decoder
 
 /** 一括更新. patch は全タスクに同じ変更（TaskPatch）. addLabelIds・removeLabelIds は、各タスクのラベルに足す・外す（ほかのラベルは残す） */
 final case class BulkUpdateReq(taskIds: List[UUID],

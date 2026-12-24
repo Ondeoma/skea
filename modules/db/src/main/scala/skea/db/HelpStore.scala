@@ -507,7 +507,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   )
 
   /** ids のうち有効な人（q は名前・メールアドレスの絞り込み）。 */
-  def usersIn(ids: Set[UUID], q: Option[String] = None): IO[List[UserBrief]] = tx(usersInC(ids, q))
+  def usersIn(ids: Set[UUID], q: Option[String] = None): IO[List[UserBrief]] =
+    tx(usersInC(ids, q))
 
   private def usersInC(ids: Set[UUID], q: Option[String]): ConnectionIO[List[UserBrief]] = {
     val arr = ids.toArray

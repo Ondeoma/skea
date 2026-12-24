@@ -21,7 +21,8 @@ final case class CrossCardDto(task: TaskDto,
 
 /** プロジェクトのステータス（ボードの列の並びの元. statuses はそのプロジェクトの並びの順）. */
 final case class CrossStatusDto(name: String, category: String, color: String) derives Encoder.AsObject, Decoder
-final case class CrossProjectDto(key: String, name: String, statuses: List[CrossStatusDto]) derives Encoder.AsObject, Decoder
+final case class CrossProjectDto(key: String, name: String, statuses: List[CrossStatusDto]) derives Encoder.AsObject,
+    Decoder
 
 /**
  * ボード. doneDays は完了の列に出す日数（完了してからの日数がそれ以内のものだけ）.

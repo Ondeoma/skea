@@ -64,7 +64,7 @@ class ImportMigrationSpec extends ApiDbSuite {
       fid = defs.map(f => f.name -> f.id.toString).toMap
       row = ImportRow(
         "注文が反映されない",
-        ref = Some("KHT-1"),
+        ref = Some("ABC-1"),
         reporter = Some(rq.name),
         comments = List(
           ImportComment.raw("15/Nov/26 10:05 AM;問い合わせ 一郎;よろしくお願いします"),
@@ -86,7 +86,7 @@ class ImportMigrationSpec extends ApiDbSuite {
       // 取り込み
       r <- env.post(at, s"/api/projects/$pid/import", ImportReq(List(row), dryRun = false).asJson).map(result)
       _ = assertEquals((r.created, r.comments, r.internalComments), (1, 2, 1))
-      k = r.keys("KHT-1")
+      k = r.keys("ABC-1")
       det <- env.get(at, s"/api/tasks/$k").map(_._2.as[TaskDetailDto].toOption.get)
       // 報告者が"ユーザ"なので、問い合わせの印が付く
       _ = assert(det.task.inquiry, "問い合わせの印")
@@ -97,9 +97,9 @@ class ImportMigrationSpec extends ApiDbSuite {
       _ = assertEquals((sh.groups.map(_.id), sh.users.map(_.id)), (List(b2b), List(rq.id)))
       cs <- comments(at, k)
       _ = assertEquals(cs.map(c => (c.internal, c.author.map(_.id))), List((false, Some(rq.id)), (true, Some(adm.id))))
-      // 取り込み直し: タスクは作らず、新しいコメント（OA の内部メモ）と内部の添付だけを足す
+      // 取り込み直し: タスクは作らず、新しいコメント（内部メモ）と内部の添付だけを足す
       again = row.copy(
-        comments = row.comments :+ ImportComment("OA-7 で修正しました", at = Some("2026-11-20 10:00"), internal = true),
+        comments = row.comments :+ ImportComment("OLD-7 で修正しました", at = Some("2026-11-20 10:00"), internal = true),
         attachments = List(ImportAttachment(
           s"$site/rest/api/3/attachment/content/20001",
           name = Some("ログ.txt"),
@@ -116,7 +116,7 @@ class ImportMigrationSpec extends ApiDbSuite {
       det2 <- env.get(at, s"/api/tasks/$k").map(_._2.as[TaskDetailDto].toOption.get)
       _ = assertEquals(det2.attachments.map(x => (x.fileName, x.internal)), List(("ログ.txt", true)))
       // コメントだけの行（タイトルなし. ref は取り込んだ課題のキー）も足せる. 同じものは足さない
-      memo = ImportRow("", ref = Some("KHT-1"), comments = List(ImportComment("OA のメモ", internal = true)))
+      memo = ImportRow("", ref = Some("ABC-1"), comments = List(ImportComment("内部のメモ", internal = true)))
       r3 <- env.post(at, s"/api/projects/$pid/import", ImportReq(List(memo, again), dryRun = false, jira = auth).asJson)
         .map(result)
       _ = assertEquals((r3.created, r3.appended, r3.comments, r3.attachments, r3.skipped), (0, 2, 1, 0, 4))
@@ -127,21 +127,21 @@ class ImportMigrationSpec extends ApiDbSuite {
         s"/api/projects/$pid/import",
         ImportReq(
           List(
-            ImportRow("社内作業", ref = Some("KHT-2"), reporter = Some(me)),
-            ImportRow("電話", ref = Some("KHT-3"), inquiry = Some(true))
+            ImportRow("社内作業", ref = Some("ABC-2"), reporter = Some(me)),
+            ImportRow("電話", ref = Some("ABC-3"), inquiry = Some(true))
           ),
           dryRun = false
         ).asJson
       ).map(result)
       inq = (key: String) =>
         env.get(at, s"/api/tasks/${own.keys(key)}").map(_._2.as[TaskDetailDto].toOption.get.task.inquiry)
-      _ <- (inq("KHT-2"), inq("KHT-3")).tupled.map(x => assertEquals(x, (false, true)))
+      _ <- (inq("ABC-2"), inq("ABC-3")).tupled.map(x => assertEquals(x, (false, true)))
       _ <- env.post(
         at,
         s"/api/projects/$pid/import",
-        ImportReq(List(ImportRow("", ref = Some("KHT-2"), inquiry = Some(true))), dryRun = false).asJson
+        ImportReq(List(ImportRow("", ref = Some("ABC-2"), inquiry = Some(true))), dryRun = false).asJson
       )
-      _ <- inq("KHT-2").map(x => assert(x, "取り込み直しで印を付け直す"))
+      _ <- inq("ABC-2").map(x => assert(x, "取り込み直しで印を付け直す"))
     } yield ()
   }
 

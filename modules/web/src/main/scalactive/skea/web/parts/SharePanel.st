@@ -73,8 +73,8 @@ def empty(s: State) = s.shares.mapC(x => x.groups.isEmpty && x.users.isEmpty)
     <p v-if="empty(s)" class="muted small">起票者のほかには見えません</p>
     <template v-if="props.canEdit">
       <Combo :live="Some(options(s))" :small="true" :keep="false" placeholder="＋ グループ・ユーザに共有" :onChange="v => add(s, props, v)" />
-      <label class="small notify"><input type="checkbox" :checked="s.notifyNew.v" @change="s.notifyNew := Dom.checked(event)"> 共有先に通知する</label>
-      <label class="small notify"><input type="checkbox" :checked="s.watch.v" @change="s.watch := Dom.checked(event)"> ウォッチャーにも登録する</label>
+      <label class="small notify"><input type="checkbox" :checked="s.notifyNew.v" @change="s.notifyNew := event.checked"> 共有先に通知する</label>
+      <label class="small notify"><input type="checkbox" :checked="s.watch.v" @change="s.watch := event.checked"> ウォッチャーにも登録する</label>
     </template>
   </div>
 </template>

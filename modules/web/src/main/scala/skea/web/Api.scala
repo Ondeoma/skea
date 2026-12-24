@@ -23,11 +23,6 @@ object Api extends sbirds.web.ApiBase {
     dom.fetch("/api/me", init(dom.HttpMethod.GET)).toFuture.flatMap { res =>
       if (!res.ok) Future.successful(None) else res.text().toFuture.map(t => parse(t).flatMap(_.as[MeDto]).toOption)
     }
-  def devLogin(name: String, email: String, admin: Boolean, returnTo: String): Future[Json] =
-    post[Json](
-      "/auth/dev-login",
-      Json.obj("name" -> name.asJson, "email" -> email.asJson, "admin" -> admin.asJson, "returnTo" -> returnTo.asJson)
-    )
 
   /** ログアウトして、次に開く URL（IdP のログアウト画面か「/」）を返す. */
   def logout(): Future[String] = post[Json]("/auth/logout").map(_.hcursor.get[String]("redirect").getOrElse("/"))
@@ -69,6 +64,12 @@ object Api extends sbirds.web.ApiBase {
     post[CommentDto](s"/api/tasks/$id/comments", CommentReq(body, Some(internal)).asJson)
   def updateComment(cid: UUID, body: Json): Future[CommentDto] =
     put[CommentDto](s"/api/comments/$cid", Json.obj("body" -> body))
+
+  /** コメント・添付を、窓口の"ユーザ"に見せるかを切り替える. */
+  def setCommentInternal(cid: UUID, internal: Boolean): Future[CommentDto] =
+    put[CommentDto](s"/api/comments/$cid/internal", InternalReq(internal).asJson)
+  def setAttachmentInternal(aid: UUID, internal: Boolean): Future[Unit] =
+    putUnit(s"/api/attachments/$aid/internal", InternalReq(internal).asJson)
 
   /** リアクションを付ける・外す（path はコメントの API のパス. 付いているものを返す）. */
   def react(path: String, emoji: String, on: Boolean): Future[List[ReactionDto]] =

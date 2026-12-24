@@ -27,7 +27,7 @@ final class CrossBoardStore(xa: Transactor[IO], tasks: TaskStore, help: HelpStor
                from task t join project p on p.id = t.project_id join status s on s.id = t.status_id
                  left join sprint sp on sp.id = t.sprint_id
                where t.deleted_at is null and not p.archived
-                 and ((t.project_id = any(${agentPs.toArray}) and sp.state <> 'planned') or (t.project_id = any(${requesterPs.toArray}) and""" ++
+                 and ((t.project_id = any(${agentPs.toArray}) and sp.state <> 'planned') or (t.project_id = any(${requesterPs.toArray}) and p.helpdesk and""" ++
         help.visibleTo(userId) ++
         fr"""))
                  and (s.category <> 'done' or coalesce(t.resolved_at, t.updated_at) > now() - make_interval(days => $doneDays))
@@ -41,7 +41,13 @@ final class CrossBoardStore(xa: Transactor[IO], tasks: TaskStore, help: HelpStor
       tx(sql"""select p.key, p.name, s.name, s.category, s.color
                from project p join status s on s.project_id = p.id
                where p.id = any(${ids.toArray}) and not p.archived
-               order by p.position collate "C", p.name, p.id, s.position""".query[(String, String, String, String, String)].to[List])
+               order by p.position collate "C", p.name, p.id, s.position""".query[(
+        String,
+        String,
+        String,
+        String,
+        String
+      )].to[List])
         .map(rs =>
           rs.groupBy(r => (r._1, r._2)).toList
             .sortBy((k, _) => rs.indexWhere(r => (r._1, r._2) == k))

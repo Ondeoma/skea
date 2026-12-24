@@ -131,7 +131,8 @@ object ApiCatalog {
     Endpoint(
       "POST",
       "/api/tasks/{taskId}/transfer",
-      "別のプロジェクトへ移す {projectId, statusId?, version?}（サブタスクも。キーは新しくなり、前のキーでも開ける）"
+      "別のプロジェクトへ移す {projectId, statusId?, version?}（サブタスクも。キーは新しくなり、前のキーでも開ける。" +
+        "ふつうのプロジェクトから窓口へ移すと、それまでのコメント・添付はすべて内部になる）"
     ),
     Endpoint("POST", "/api/tasks/bulk", "一括更新 {taskIds, patch, addLabelIds?, removeLabelIds?}"),
     Endpoint("POST", "/api/tasks/bulk-delete", "一括削除 {taskIds}（子タスクも消える）"),
@@ -198,6 +199,11 @@ object ApiCatalog {
         "本体と添付を分けて取り込んだときの直し. 結果は {embedded, documents}）"
     ),
     Endpoint("PUT", "/api/comments/{commentId}", "自分のコメントを編集 {body}（プロジェクトの設定 commentEdit で許しているとき）"),
+    Endpoint(
+      "PUT",
+      "/api/comments/{commentId}/internal",
+      "コメントを窓口の\"ユーザ\"に見せない・見せる {internal}（ヘルプデスク。本文に貼った添付もそろえる。通知はしない）"
+    ),
     Endpoint("DELETE", "/api/comments/{commentId}", "自分のコメントを削除（プロジェクトの設定 commentDelete で許しているとき。プロジェクトの管理者はほかの人のものも）"),
     Endpoint("GET", "/api/tasks/{taskId}/attachments", "添付ファイル"),
     Endpoint(
@@ -205,6 +211,11 @@ object ApiCatalog {
       "/api/tasks/{taskId}/attachments",
       "添付ファイルを追加（multipart/form-data の file）。ヘルプデスクの内部メモに貼るものは ?internal=true を付ける" +
         "（付けないと窓口の\"ユーザ\"に見え、内部メモに貼っても隠れない）"
+    ),
+    Endpoint(
+      "PUT",
+      "/api/attachments/{attachmentId}/internal",
+      "添付ファイルを窓口の\"ユーザ\"に見せない・見せる {internal}（ヘルプデスク）"
     ),
     Endpoint("DELETE", "/api/attachments/{attachmentId}", "添付ファイルを削除"),
     Endpoint("GET", "/api/tasks/{taskId}/automations", "手動で実行できる自動化のルール"),
@@ -250,6 +261,11 @@ object ApiCatalog {
       "共通のリポジトリ連携を追加（管理者. 変更・取得などは /api/repos/{repoId} と同じ） {provider, name, webUrl, apiUrl?, token?, allRepos?}"
     ),
     Endpoint("PUT", "/api/admin/scm/projects", "使い方をまとめて変える（管理者） [{projectId, usage: {mode, repos}}]"),
+    Endpoint(
+      "PUT",
+      "/api/admin/scm/projects/{projectId}/keys",
+      "共通のリポジトリ連携で、カスタムフィールドの値から探す移行元のキーを登録する（管理者. 置き換え） {keys: [NEW]}"
+    ),
     Endpoint("POST", "/api/admin/scm/repos/{repoId}/share", "プロジェクトのリポジトリ連携を、全プロジェクト共通にする（管理者）"),
     Endpoint("POST", "/api/admin/scm/repos/{repoId}/unshare", "共通のリポジトリ連携を、プロジェクトの連携に戻す（管理者） {projectId}"),
     Endpoint("GET", "/api/admin/projects", "すべてのプロジェクトの名前と人数（管理者. 自分がメンバーでないものも. 中身は返さない）"),

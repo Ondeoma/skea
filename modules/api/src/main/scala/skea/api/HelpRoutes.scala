@@ -264,6 +264,13 @@ final class HelpRoutes(help: HelpStore,
       respond(helpTask(s, id))((t, r) => f(s, t, r))
     )
 
+  /** 書き込むとき: "ユーザ"か、編集できるエージェント（閲覧だけのエージェントは、ふつうの画面と同じく書けない）。 */
+  private def withHelpWrite(req: Request[IO],
+                            id: String)(f: (AuthSession, TaskCore, Role) => IO[Response[IO]]): IO[Response[IO]] =
+    withHelpTask(req, id)((s, t, r) =>
+      if r.isAgent && r < Role.Edit then err(ErrorCode.ProjectEditRequired) else f(s, t, r)
+    )
+
   private def detail(s: AuthSession, t: TaskCore, r: Role): IO[Response[IO]] =
     (
       help.task(t.id, s.user.id),
@@ -472,9 +479,8 @@ final class HelpRoutes(help: HelpStore,
         }
     }
 
-  /** 問い合わせを作る（s は起票する人。代理の起票なら、caller が代理で起票したことを社内メモに残す）。 */
   /**
-   * 問い合わせを作る。"ユーザ"が作るときは、説明のメンションを共有を付けた後に出す（見られる人と、許されたエージェントにだけ.
+   * 問い合わせを作る（s は起票する人。代理の起票なら、caller が代理で起票したことを社内メモに残す）。"ユーザ"が作るときは、説明のメンションを共有を付けた後に出す（見られる人と、許されたエージェントにだけ.
    * 共有する前は共有先の人も見られないため）。
    */
   private def createRequest(s: AuthSession,
@@ -562,7 +568,6 @@ final class HelpRoutes(help: HelpStore,
     }
   }
 
-  /** 窓口の問い合わせの担当者（問い合わせる側は選べない）: プロジェクトのリーダー. 担当者にできない人（無効・プロジェクトを外れた）なら空. */
   /**
    * 新しい問い合わせを入れるスプリント（アクティブスプリント. なければバックログ）. スプリントを自動で管理するヘルプデスクでは、
    * DB のトリガーがアクティブスプリントに置き直す. ふつうのスプリント管理なら、エージェントがあとでバックログなどへ移せる.
@@ -570,6 +575,7 @@ final class HelpRoutes(help: HelpStore,
   private def activeSprint(pid: UUID): IO[Option[UUID]] =
     projects.sprints(pid, includeClosed = false).map(_.find(_.state == "active").map(_.id))
 
+  /** 窓口の問い合わせの担当者（問い合わせる側は選べない）: プロジェクトのリーダー. 担当者にできない人（無効・プロジェクトを外れた）なら空. */
   private def leadAssignee(pid: UUID): IO[Option[UUID]] =
     (projects.find(pid), projects.audience(pid)).mapN((p, a) =>
       p.flatMap(_.leadId).filter(id => a.exists(_.id == id))
@@ -580,7 +586,8 @@ final class HelpRoutes(help: HelpStore,
 
   /**
    * 窓口のコメントでメンションできる人: そのタスクを見られる人（自分を除く）と、エージェント（エージェント本人か、
-   * プロジェクトの設定 mentionAgents で許されているとき）。同じ人はエージェントとして出す。q は名前・メールアドレスの絞り込み。
+   * プロジェクトの設定 mentionAgents で許されているとき）。同じ人はエージェントとして出す。
+   * q は名前・メールアドレスの絞り込み（メールアドレスは返さない）。
    */
   private def mentionOptions(s: AuthSession,
                              t: TaskCore,
@@ -590,12 +597,15 @@ final class HelpRoutes(help: HelpStore,
       val agents =
         if r.isAgent || p.exists(_.mentionAgents) then projects.audience(t.projectId, q)
         else IO.pure(Nil)
-      agents.map { as =>
-        val agentIds = as.map(_.id).toSet
-        (vs.filterNot(u => agentIds(u.id)).map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = false)) ++
-          as.map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = true))).filterNot(_.id == s.user.id)
-      }
+      agents.map(mentionList(s, vs, _))
     }
+
+  /** メンションの候補の並び（"ユーザ"・エージェントの順. 両方に居る人はエージェントとして出し、自分は除く）。 */
+  private def mentionList(s: AuthSession, users: List[UserBrief], agents: List[UserBrief]): List[MentionOptionDto] = {
+    val agentIds = agents.map(_.id).toSet
+    (users.filterNot(u => agentIds(u.id)).map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = false)) ++
+      agents.map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = true))).filterNot(_.id == s.user.id)
+  }
 
   /**
    * 問い合わせを作るときにメンションできる人: 共有先に選べる人（同じグループの人. 共有すると届く）と、エージェント
@@ -608,11 +618,7 @@ final class HelpRoutes(help: HelpStore,
         (
           help.usersIn(mates.map(_.id).toSet, q),
           if role.isAgent || p.mentionAgents then projects.audience(pid, q) else IO.pure(Nil)
-        ).tupled.flatMap { (us, as) =>
-          val agentIds = as.map(_.id).toSet
-          Ok((us.filterNot(u => agentIds(u.id)).map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = false)) ++
-            as.map(u => MentionOptionDto(u.id, u.name, u.avatarUrl, agent = true))).filterNot(_.id == s.user.id))
-        }
+        ).flatMapN((us, as) => Ok(mentionList(s, us, as)))
       }
     })
 
@@ -625,7 +631,7 @@ final class HelpRoutes(help: HelpStore,
 
   /** 窓口からのコメント。"ユーザ"のメンションは、mentionOptions の人だけに通知する。 */
   private def postHelpTaskComments(req: Request[IO], id: String): IO[Response[IO]] =
-    withHelpTask(req, id)((s, t, r) =>
+    withHelpWrite(req, id)((s, t, r) =>
       body[CommentReq](req)(c =>
         mentionable(s, t, r).flatMap(ok =>
           respond(svc.addComment(Op(s), t, c.body, internal = false, groupMentions = r.isAgent, mentionable = ok))(
@@ -640,7 +646,7 @@ final class HelpRoutes(help: HelpStore,
   /** 窓口で見えるコメント（このタスクの、内部メモでないもの）だけを扱う。 */
   private def withHelpComment(req: Request[IO], id: String, cid: UUID)(
     f: (AuthSession, TaskCore, Role) => IO[Response[IO]]): IO[Response[IO]] =
-    withHelpTask(req, id)((s, t, r) =>
+    withHelpWrite(req, id)((s, t, r) =>
       tasks.comment(cid).flatMap {
         case Some(c) if c.taskId == t.id && !c.internal => f(s, t, r)
         case _ => err(ErrorCode.CommentNotFound)
@@ -669,7 +675,7 @@ final class HelpRoutes(help: HelpStore,
     )
 
   private def postHelpTaskAttachments(req: Request[IO], id: String): IO[Response[IO]] =
-    withHelpTask(req, id)((s, t, _) =>
+    withHelpWrite(req, id)((s, t, _) =>
       if !files.available then err(ErrorCode.AttachmentStorageNotConfigured)
       else
         withUpload(req, cfg.maxUploadBytes)(up =>
@@ -723,7 +729,7 @@ final class HelpRoutes(help: HelpStore,
             val desc = b.hcursor.downField("description").focus.map(d => "description" -> taskUrls(d))
             respond(IO.pure(svc.parsePatch(Json.fromFields(title.toList ++ desc))).flatMap {
               case Left(e) => IO.pure(Left(e))
-              case Right(ch) => svc.update(Op(s), t, ch)
+              case Right(ch) => mentionable(s, t, r).flatMap(ok => svc.update(Op(s), t, ch, ok))
             })(_ => Metrics.count("skea.helpdesk.requester_edit") *> NoContent())
           case _ => err(ErrorCode.HelpEditNotAllowed)
         }

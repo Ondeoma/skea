@@ -35,7 +35,6 @@ trait TaskImportStore extends TxStore {
     else
       tx(Update[(String, UUID)]("update task set import_ref = ? where id = ?").updateMany(refs.map(_.swap))).void
 
-  /** プロジェクトの取り込んだタスク（元の課題キー → タスクのID・キー）。 */
   /** プロジェクトのキーと、使っている番号（番号 → 削除したタスクか）. 取り込みで元の課題キーの番号をそろえるときに確かめる. */
   def numbers(projectId: UUID): IO[(String, Map[Long, Boolean])] = tx(
     for {

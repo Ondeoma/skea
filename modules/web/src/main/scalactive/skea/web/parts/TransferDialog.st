@@ -55,7 +55,8 @@ def notes(s: State) = s.preview.mapC(_.toList.flatMap { p =>
     Option.when(p.lostAssignees.nonEmpty)(s"移動先のメンバーではないので、担当から外れます: ${p.lostAssignees.mkString("、")}"),
     Option.when(p.dependencies > 0)(s"移さないタスクとの依存関係 ${p.dependencies} 件が外れます。"),
     Option.when(p.watchers > 0)(s"移動先を見られないウォッチャー ${p.watchers} 人が外れます。"),
-    Option.when(p.shares > 0)(s"問い合わせの共有 ${p.shares} 件が外れます。")
+    Option.when(p.shares > 0)(s"問い合わせの共有 ${p.shares} 件が外れます。"),
+    Option.when(p.hidden > 0)(s"窓口へ移すので、これまでのコメント・添付 ${p.hidden} 件は内部（🔒）になり、問い合わせの相手には見えません。後から 1 つずつ公開にできます。")
   ).flatten
 })
 def sprintNote(s: State): String =

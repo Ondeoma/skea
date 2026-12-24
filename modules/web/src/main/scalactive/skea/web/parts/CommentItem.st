@@ -27,14 +27,23 @@ def remove(props: Props): Unit =
     Toasts.report(Api.delete(s"/api/comments/${props.c.id}")) { _ => props.onRemoved(props.c.id); Store.changed() }
   }
 
+/** 窓口の"ユーザ"に見せるかを切り替える（公開にするときは確かめる. 通知はしない）. */
+def setInternal(props: Props, internal: Boolean): Unit = {
+  def run() = Toasts.report(Api.setCommentInternal(props.c.id, internal)) { n =>
+    props.onChanged(n)
+    Store.changed()
+  }
+  if (internal) run()
+  else Dialog.confirm("このコメントを公開しますか？\n問い合わせした\"ユーザ\"に、本文と、本文に貼ったファイルが見えるようになります（通知はしません）。", "公開する")(run())
+}
+
 /** コメントの URL（タスクの画面の URL. モーダルで開いていても同じ）. */
 def link(props: Props): String = s"/tasks/${props.taskKey}#comment-${props.c.id}"
 
 def copyLink(props: Props): Unit = {
-  dom.window.navigator.clipboard.writeText(dom.window.location.origin + link(props))
+  sbirds.web.Dom.copy(dom.window.location.origin + link(props), "コメントへのリンクをコピーしました")
   // タスクの画面のときだけアドレスバーにも付ける（カンバンなどのモーダルでは URL を変えない）
   if (dom.window.location.pathname == s"/tasks/${props.taskKey}") dom.window.history.replaceState(null, "", s"#comment-${props.c.id}")
-  Toasts.show("コメントへのリンクをコピーしました")
 }
 
 def mine(props: Props): Boolean = props.c.author.exists(a => Store.myId.contains(a.id))
@@ -63,6 +72,7 @@ def viaLabel(c: CommentDto): String = c.via match {
         <span class="muted small">{{ edited(props.c) }} {{ viaLabel(props.c) }}</span>
         <span v-if="props.c.internal" class="badge-internal" title="問い合わせした&quot;ユーザ&quot;には見えません">🔒 内部メモ</span>
         <span class="grow"></span>
+        <button v-if="props.canEdit && Store.helpdesk.v" class="ghost small" @click="setInternal(props, !props.c.internal)">{{ if (props.c.internal) "公開にする" else "内部にする" }}</button>
         <button v-if="editable(props)" class="ghost small" @click="props.onEdit(Some(props.c.id))">編集</button>
         <button v-if="removable(props)" class="ghost small" @click="remove(props)">削除</button>
       </div>

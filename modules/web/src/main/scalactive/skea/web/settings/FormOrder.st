@@ -1,6 +1,5 @@
 <script lang="scala">
 import skea.web.*
-import skea.web.parts.*
 import io.circe.syntax.*
 import skea.shared.*
 
@@ -81,7 +80,7 @@ def isMore(k: String): Boolean = k == FormLayout.More
       <div class="extras">
         <span class="small">標準の項目も出す:</span>
         <label v-for="k in FormLayout.helpOptional" :key="k" class="small check">
-          <input type="checkbox" :checked="extraOn(k)" :disabled="!Store.isProjectAdmin.v" @change="setExtra(k, Dom.checked(event))"> {{ label(k, true) }}
+          <input type="checkbox" :checked="extraOn(k)" :disabled="!Store.isProjectAdmin.v" @change="setExtra(k, event.checked)"> {{ label(k, true) }}
         </label>
       </div>
       <ol class="order">

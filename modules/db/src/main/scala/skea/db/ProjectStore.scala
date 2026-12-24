@@ -316,8 +316,10 @@ final class ProjectStore(xa: Transactor[IO]) extends TxStore(xa) {
           ) z where u is not null order by g, at desc nulls last""".query[UUID].to[List]
   ).map(_.distinct)
 
-  /** プロジェクトを閲覧できる有効なユーザー（メンションの候補・通知の宛先の確認）。ヘルプデスクの"ユーザ"は含めない。 */
-  /** q を渡すと、名前かメールアドレスに q を含む人だけ（メンションの候補. メールアドレスは返さない）。 */
+  /**
+   * プロジェクトを閲覧できる有効なユーザー（メンションの候補・通知の宛先の確認）。ヘルプデスクの"ユーザ"は含めない。
+   * q を渡すと、名前かメールアドレスに q を含む人だけ（メールアドレスは返さない）。
+   */
   def audience(projectId: UUID, q: Option[String] = None): IO[List[UserBrief]] =
     tx(audienceC(projectId, q = q))
 

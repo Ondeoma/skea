@@ -199,6 +199,13 @@ def descFiles(key: String): Option[() => scala.concurrent.Future[List[Attachment
 def removeAttachment(s: State, props: Props, a: AttachmentDto): Unit =
   Dialog.confirm(s"「${a.fileName}」を削除しますか？", "削除する") { Toasts.report(Api.delete(s"/api/attachments/${a.id}"))(_ => load(s, props)) }
 
+/** 窓口の"ユーザ"に見せるかを切り替える（公開にするときは確かめる）. */
+def toggleInternal(s: State, props: Props, a: AttachmentDto): Unit = {
+  def run() = Toasts.report(Api.setAttachmentInternal(a.id, !a.internal))(_ => load(s, props))
+  if (!a.internal) run()
+  else Dialog.confirm(s"「${a.fileName}」を公開しますか？\n問い合わせした\"ユーザ\"に見えるようになります。", "公開する")(run())
+}
+
 def runRule(s: State, r: ManualRuleDto): Unit = t(s).foreach { x =>
   Toasts.report(Api.postUnit(s"/api/tasks/${x.id}/automations/${r.id}/run")) { _ =>
     Toasts.show(s"「${r.name}」を実行しました（数秒で反映されます）")
@@ -224,8 +231,7 @@ def transfer(s: State, props: Props): Unit = t(s).foreach { x =>
 def addSubtask(s: State): Unit = t(s).foreach(x => Store.createDialog := Some((x.projectId, Some(x.id))))
 
 def copyKey(s: State): Unit = t(s).foreach { x =>
-  dom.window.navigator.clipboard.writeText(s"${x.key} ${x.title}")
-  Toasts.show("タスクIDとタイトルをコピーしました")
+  sbirds.web.Dom.copy(s"${x.key} ${x.title}", "タスクIDとタイトルをコピーしました")
 }
 
 def canEdit(s: State) = s.detail.mapC(_.exists(d => Roles.rank(d.role) >= 2))
@@ -318,7 +324,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
               <h3>フィールド</h3>
               <span class="grow"></span>
               <label v-if="emptyCount(s).mapC(_ > 0)" class="small muted check">
-                <input type="checkbox" :checked="s.showEmpty" @change="setShowEmpty(s, Dom.checked(event))"> 未入力のフィールドも表示（{{ emptyCount(s) }}）
+                <input type="checkbox" :checked="s.showEmpty" @change="setShowEmpty(s, event.checked)"> 未入力のフィールドも表示（{{ emptyCount(s) }}）
               </label>
             </div>
             <div v-if="shownFields(s).mapC(_.nonEmpty)" class="cf-grid">
@@ -379,8 +385,9 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
                     <span v-else>📄</span>
                   </a>
                   <a :href="a.url" target="_blank" rel="noopener" class="grow ell small">{{ a.fileName }}</a>
-                  <span v-if="a.internal" class="small" title="内部メモに貼ったもの（問い合わせした&quot;ユーザ&quot;には見えません）">🔒</span>
+                  <span v-if="a.internal" class="small" title="内部の添付（問い合わせした&quot;ユーザ&quot;には見えません）">🔒</span>
                   <span class="muted small">{{ Formats.bytes(a.size) }}</span>
+                  <button v-if="computed { canEdit(s).v && Store.helpdesk.v }" class="ghost small" @click="toggleInternal(s, props, a)">{{ if (a.internal) "公開にする" else "内部にする" }}</button>
                   <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button>
                 </div>
               </div>
@@ -390,8 +397,9 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
                     <img v-if="isImage(a)" :src="a.url" alt="" loading="lazy">
                     <span v-else class="file-icon">📄</span>
                   </a>
-                  <div class="small att-name"><span v-if="a.internal" title="内部メモに貼ったもの（問い合わせした&quot;ユーザ&quot;には見えません）">🔒 </span><a :href="a.url" target="_blank" rel="noopener">{{ a.fileName }}</a></div>
-                  <div class="muted small">{{ Formats.bytes(a.size) }} <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button></div>
+                  <div class="small att-name"><span v-if="a.internal" title="内部の添付（問い合わせした&quot;ユーザ&quot;には見えません）">🔒 </span><a :href="a.url" target="_blank" rel="noopener">{{ a.fileName }}</a></div>
+                  <div class="muted small">{{ Formats.bytes(a.size) }} <button v-if="computed { canEdit(s).v && Store.helpdesk.v }" class="ghost small" @click="toggleInternal(s, props, a)">{{ if (a.internal) "公開にする" else "内部にする" }}</button>
+                  <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button></div>
                 </div>
               </div>
             </template>
@@ -455,11 +463,11 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
             </div>
             <div class="dates">
               <label class="field"><span>開始日</span>
-                <input type="date" :value='d.task.startDate.getOrElse("")' :disabled="canEdit(s).mapC(!_)" @change='patch(s, props, "startDate" -> opt(Dom.value(event)))'>
+                <input type="date" :value='d.task.startDate.getOrElse("")' :disabled="canEdit(s).mapC(!_)" @change='patch(s, props, "startDate" -> opt(event.value))'>
               </label>
               <label class="field"><span>期日</span>
                 <input type="date" :class='overdue(s).mapC(o => if (o) "overdue" else "")' :value='d.task.dueDate.getOrElse("")' :disabled="canEdit(s).mapC(!_)"
-                  @change='patch(s, props, "dueDate" -> opt(Dom.value(event)))'>
+                  @change='patch(s, props, "dueDate" -> opt(event.value))'>
               </label>
             </div>
             <div class="field"><span>作業時間</span>
@@ -471,7 +479,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
             <div class="field"><span>ラベル</span>
               <div class="chips">
                 <label v-for="l in labels" :key="l.id" class="lab">
-                  <input type="checkbox" :checked="d.task.labelIds.contains(l.id)" :disabled="canEdit(s).mapC(!_)" @change="toggleLabel(s, props, l, Dom.checked(event))">
+                  <input type="checkbox" :checked="d.task.labelIds.contains(l.id)" :disabled="canEdit(s).mapC(!_)" @change="toggleLabel(s, props, l, event.checked)">
                   <span class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span>
                 </label>
               </div>

@@ -82,7 +82,7 @@ def toggleLabel(s: State, props: Props, l: LabelDto, on: Boolean): Unit = {
 }
 
 def copy(s: State, props: Props, text: String, msg: String): Unit = {
-  dom.window.navigator.clipboard.writeText(text); close(s, props); Toasts.show(msg)
+  sbirds.web.Dom.copy(text, msg); close(s, props)
 }
 def link(props: Props): String = dom.window.location.origin + "/tasks/" + props.task.key
 
@@ -161,7 +161,7 @@ def remove(s: State, props: Props): Unit = {
         </template>
         <template v-if='s.page.mapC(_ == "labels")'>
           <label v-for="l in labels(s)" :key="l.id" class="item check">
-            <input type="checkbox" :checked="labelOn(s, props, l)" @change="toggleLabel(s, props, l, Dom.checked(event))">
+            <input type="checkbox" :checked="labelOn(s, props, l)" @change="toggleLabel(s, props, l, event.checked)">
             <span class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span></label>
           <p v-if="computed { s.meta.v.isDefined && labels(s).v.isEmpty }" class="muted small pad">ラベルはまだありません</p>
         </template>

@@ -73,6 +73,4 @@ final class SessionAuth(users: UserStore, cfg: ApiConfig, mcp: Option[McpAccessT
   /** claims: LoginResult.sessionClaims（開発用のログインでは None）. */
   def issue(user: User, claims: Option[String] = None): IO[ResponseCookie] =
     cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, claims))
-
-  /** セッションを消す. Cookie を消す指示を返す. */
 }

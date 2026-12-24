@@ -14,7 +14,11 @@ import java.time.Instant
 import java.util.UUID
 
 /** ユーザー・グループ・セッション・ログイン途中の状態・APIキー。 */
-final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
+final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa)
+  with sbirds.db.ApiKeys
+  with sbirds.db.KeyedAvatar
+  with sbirds.db.UserAdmin
+  with sbirds.db.UserGroups {
 
   private val userCols = fr"u.id, u.sub, u.name, u.email, u.avatar_url, u.is_admin, u.disabled, u.timezone"
 
@@ -53,21 +57,6 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
 
   def findC(id: UUID): ConnectionIO[Option[User]] =
     (fr"select" ++ userCols ++ fr"from app_user u where u.id = $id").query[User].option
-
-  /** ログイン時に IdP の groups クレームで所属を置き換える。 */
-  def syncGroups(userId: UUID, names: List[String]): IO[Unit] = tx {
-    val ns = names.map(_.trim).filter(_.nonEmpty).distinct
-    for {
-      ids <- ns.traverse(n =>
-        sql"""insert into user_group (id, name) values (${UUID.randomUUID()}, $n)
-              on conflict (name) do update set name = excluded.name returning id""".query[UUID].unique
-      )
-      _ <- sql"delete from group_member where user_id = $userId".update.run
-      _ <- ids.traverse_(g =>
-        sql"insert into group_member (group_id, user_id) values ($g, $userId) on conflict do nothing".update.run
-      )
-    } yield ()
-  }
 
   def groupsOf(userId: UUID): ConnectionIO[List[Group]] =
     sql"select g.id, g.name from user_group g join group_member m on m.group_id = g.id where m.user_id = $userId order by g.name"
@@ -121,30 +110,6 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
         .map((id, n, e, a, ad, d, r, l, g) => UserDto(id, n, e, a, ad, d, l, g, r)).to[List]
     }
 
-  def update(id: UUID, isAdmin: Option[Boolean], disabled: Option[Boolean]): IO[Boolean] = tx {
-    val sets = List(isAdmin.map(v => fr"is_admin = $v"), disabled.map(v => fr"disabled = $v")).flatten
-    if sets.isEmpty then findC(id).map(_.isDefined)
-    else
-      for {
-        n <- (fr"update app_user" ++ Sql.set(sets) ++ fr"where id = $id").update.run
-        _ <- if disabled.contains(true) then sql"delete from session where user_id = $id".update.run
-        else 0.pure[ConnectionIO]
-      } yield n > 0
-  }
-
-  /** 画面から登録したアイコン（S3 のキー）. */
-  def avatarKey(id: UUID): IO[Option[String]] =
-    tx(sql"select avatar_key from app_user where id = $id".query[Option[String]].option.map(_.flatten))
-
-  /** アイコンを登録する（key が None なら外し、IdP のアイコンに戻す）. 前のキーを返す. */
-  def setAvatar(id: UUID, key: Option[String], url: Option[String]): IO[Option[String]] = tx(
-    for {
-      old <- sql"select avatar_key from app_user where id = $id".query[Option[String]].option.map(_.flatten)
-      _ <-
-        sql"update app_user set avatar_key = $key, avatar_url = coalesce($url, idp_avatar_url) where id = $id".update.run
-    } yield old
-  )
-
   /**
    * アイコンを sruru と連携しているあいだに上げ直した・外したとき: IdP のアイコンの URL に版を付け直す
    * （sruru の URL は変わらず、ブラウザに数分控えられるため）. IdP の URL がまだ無い人はそのまま（次のログインで入る）.
@@ -153,13 +118,6 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
 
   /** アイコンの sruru との連携の切り替え（AvatarSync.poll の onChange. 中身は IdpAvatar.Copied.apply）. */
   def applyAvatarSync(on: Boolean): IO[Int] = tx(IdpAvatar.Copied.apply(on))
-
-  def updateMe(id: UUID, name: Option[String], timezone: Option[String]): IO[Unit] = tx {
-    val sets =
-      List(name.map(_.trim).filter(_.nonEmpty).map(v => fr"name = $v"), timezone.map(v => fr"timezone = $v")).flatten
-    if sets.isEmpty then ().pure[ConnectionIO]
-    else (fr"update app_user" ++ Sql.set(sets) ++ fr"where id = $id").update.run.void
-  }
 
   /** 名前・メール・ID でユーザーを探す（自動化・API の指定用）。 */
   /** ids の有効なユーザーの (ID, 名前, メールアドレス)。 */
@@ -331,12 +289,6 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
       ).to[List]
   )
 
-  def revokeKey(userId: UUID, id: UUID): IO[Boolean] = tx(
-    sql"update api_key set revoked_at = now() where id = $id and user_id = $userId and revoked_at is null".update.run.map(
-      _ > 0
-    )
-  )
-
   /** 有効なキー。最終使用日時は1分単位で記録する。 */
   def findKey(hash: Array[Byte],
               now: Instant): IO[Option[(User, List[Group], UUID, List[String], Option[List[UUID]])]] = tx(
@@ -347,7 +299,7 @@ final class UserStore(xa: Transactor[IO]) extends SessionTxStore(xa) {
       case Some((kid, uid, scopes, projects)) =>
         for {
           _ <-
-            sql"update api_key set last_used_at = $now where id = $kid and (last_used_at is null or last_used_at < $now - interval '1 minute')".update.run
+            touchKey(kid, now)
           u <- findC(uid)
           gs <- groupsOf(uid)
         } yield u.map(x => (x, gs, kid, scopes, projects))

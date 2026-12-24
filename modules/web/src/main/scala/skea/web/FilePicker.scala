@@ -1,5 +1,6 @@
 package skea.web
 
+import io.github.ondeoma.scalactive.st.EventValues.*
 import org.scalajs.dom
 import skea.shared.*
 
@@ -90,7 +91,7 @@ object FilePicker {
     box.addEventListener(
       "keydown",
       (e: dom.KeyboardEvent) =>
-        if (!sbirds.web.Dom.composing(e)) {
+        if (!e.composing) {
           val n = math.max(shown.size, 1)
           def take(f: => Unit): Unit = { e.preventDefault(); e.stopPropagation(); f }
           e.key match {

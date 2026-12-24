@@ -31,6 +31,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case UploadFileMissing extends ErrorCode("SKEA-1024", 400, "file がありません")
   case RequestTooLarge extends ErrorCode("SKEA-1027", 413, "送信する内容が大きすぎます")
   case TooManyRequests extends ErrorCode("SKEA-1028", 429, "短い時間に要求が多すぎます。しばらく待ってからもう一度試してください")
+  case TooManyStreams extends ErrorCode("SKEA-1030", 429, "同時に開いている画面が多すぎます")
   case UploadTooLarge extends ErrorCode("SKEA-1025", 413, "ファイルが大きすぎます（上限 …MB）")
   case ApiKeyAdminWithProjects
     extends ErrorCode("SKEA-1029", 400, "admin スコープのキーはプロジェクトで絞り込めません（プロジェクトを選ぶときは read・write にしてください）")
@@ -187,6 +188,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case ScmSharedOverlap extends ErrorCode("SKEA-5028", 409, "同じサービスの同じ範囲を見る、共通の接続がもうあります")
   case ScmUsageInvalid extends ErrorCode("SKEA-5029", 400, "使うリポジトリを owner/repo の形で 1 つ以上（200 件まで）指定してください")
   case ScmRateLimited extends ErrorCode("SKEA-5030", 429, "相手のサービスの API の回数の上限に当たりました（しばらくしてから、もう一度取得します）")
+  case ScmKeysInvalid extends ErrorCode("SKEA-5031", 400, "移行元のキーは NEW のような英大文字・数字 2〜10 文字で、100 個までで指定してください")
   case FilterNameTaken extends ErrorCode("SKEA-6001", 409, "同じ名前の条件があります")
   case SaveRejected extends ErrorCode("SKEA-6002", 400, "保存できませんでした（…）")
   case FilterNameAndQueryRequired extends ErrorCode("SKEA-6003", 400, "名前と条件を入力してください")

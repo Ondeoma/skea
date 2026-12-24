@@ -229,10 +229,24 @@ final class TaskStore(xa: Transactor[IO])
     }
 
   /**
-   * 「コミットのリンクにも使う」カスタムフィールド（テキスト）の値に、キーのどれかを含むタスク（キー → タスク. projectId が無ければ全プロジェクト）。
-   * 値の中のキーは、前後が英数字・-・_ でない所だけを数える（INS-1 で INS-12 を拾わない）。
+   * 「コミットのリンクにも使う」カスタムフィールド（テキスト）の値に、キーのどれかを含む、そのプロジェクトのタスク（キー → タスク）。
+   * 値の中のキーは、前後が英数字・-・_ でない所だけを数える（NEW-1 で NEW-12 を拾わない）。
    */
-  def idsByFieldKeys(projectId: Option[UUID], keys: List[String]): IO[List[(String, UUID)]] =
+  def idsByFieldKeys(projectId: UUID, keys: List[String]): IO[List[(String, UUID)]] =
+    fieldKeys(keys, fr"and t.project_id = $projectId")
+
+  /** 同じ探し方で、移行元のキー（NEW-123 の NEW）をシステム管理者が登録したプロジェクトのタスクだけ（全プロジェクト共通の接続）. */
+  def idsByRegisteredKeys(keys: List[String]): IO[List[(String, UUID)]] = {
+    val prefixes = keys.map(_.takeWhile(_ != '-')).distinct
+    fieldKeys(
+      keys,
+      fr"""and t.project_id in (select project_id from project_scm_key where prefix = any(${prefixes.toArray}))
+           and exists(select 1 from project_scm_key pk
+                      where pk.project_id = t.project_id and pk.prefix = split_part(k.m[2], '-', 1))"""
+    )
+  }
+
+  private def fieldKeys(keys: List[String], scope: Fragment): IO[List[(String, UUID)]] =
     if keys.isEmpty then IO.pure(Nil)
     else
       tx(
@@ -242,9 +256,6 @@ final class TaskStore(xa: Transactor[IO])
                   and f.project_id = t.project_id
                 cross join lateral regexp_matches(upper(v.value #>> '{}'),
                   '(^|[^A-Z0-9_-])([A-Z][A-Z0-9]{1,9}-[1-9][0-9]*)(?![A-Z0-9_])', 'g') as k(m)
-              where k.m[2] = any(${keys.toArray}) and t.deleted_at is null""" ++
-          projectId.fold(Fragment.empty)(p => fr"and t.project_id = $p")).query[(String, UUID)].to[List]
+              where k.m[2] = any(${keys.toArray}) and t.deleted_at is null""" ++ scope).query[(String, UUID)].to[List]
       )
-
-  // ---------------------------------------------------------------- 変更履歴
 }

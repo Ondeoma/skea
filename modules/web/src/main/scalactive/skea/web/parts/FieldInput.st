@@ -29,16 +29,16 @@ def kind(props: Props): String = props.field.kind
 
 <template>
   <input v-if='kind(props) == "text"' type="text" :value="str(props)" :disabled="props.disabled"
-    @input="text(props, Dom.value(event), true)" @change="text(props, Dom.value(event), false)">
+    @input="text(props, event.value, true)" @change="text(props, event.value, false)">
   <textarea v-else-if='kind(props) == "textarea"' :disabled="props.disabled" v-html="Html.escape(str(props))"
-    @input="text(props, Dom.value(event), true)" @change="text(props, Dom.value(event), false)"></textarea>
+    @input="text(props, event.value, true)" @change="text(props, event.value, false)"></textarea>
   <span v-else-if='kind(props) == "url"' class="row">
     <input type="url" class="grow" :value="str(props)" :disabled="props.disabled" placeholder="https://"
-      @input="text(props, Dom.value(event), true)" @change="text(props, Dom.value(event), false)">
+      @input="text(props, event.value, true)" @change="text(props, event.value, false)">
     <a v-if="Urls.isHttp(str(props))" :href="Fmt.href(str(props))" target="_blank" rel="noopener noreferrer" class="small">開く</a>
   </span>
   <input v-else-if='kind(props) == "datetime"' type="datetime-local" :value="Fmt.localInput(str(props))" :disabled="props.disabled"
-    @input="text(props, Fmt.fromLocalInput(Dom.value(event)), true)" @change="text(props, Fmt.fromLocalInput(Dom.value(event)), false)">
+    @input="text(props, Fmt.fromLocalInput(event.value), true)" @change="text(props, Fmt.fromLocalInput(event.value), false)">
   <Combo v-else-if='kind(props) == "select"' :options="Opt.names(props.field.options)" :value="str(props)" clearLabel="（未選択）"
     :disabled="props.disabled" :onChange="v => props.onChange(opt(v))" />
   <div v-else-if='kind(props) == "radio"' class="chips">
@@ -47,6 +47,6 @@ def kind(props: Props): String = props.field.kind
   </div>
   <div v-else class="chips">
     <label v-for="o in props.field.options" class="chip"><input type="checkbox" :checked="isChecked(s, o)" :disabled="props.disabled"
-      @change="toggle(s, props, o, Dom.checked(event))"> {{ o }}</label>
+      @change="toggle(s, props, o, event.checked)"> {{ o }}</label>
   </div>
 </template>

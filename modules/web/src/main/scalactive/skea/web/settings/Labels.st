@@ -27,8 +27,8 @@ def remove(l: LabelDto): Unit =
   <section>
     <h2>ラベル</h2>
     <div v-for="l in labels" :key="l.id" class="row lrow">
-      <input type="color" :value="l.color" :disabled="Store.isProjectAdmin.mapC(!_)" @change="save(l, l.name, Dom.value(event))">
-      <input type="text" :value="l.name" :disabled="Store.isProjectAdmin.mapC(!_)" @change="save(l, Dom.value(event), l.color)">
+      <input type="color" :value="l.color" :disabled="Store.isProjectAdmin.mapC(!_)" @change="save(l, l.name, event.value)">
+      <input type="text" :value="l.name" :disabled="Store.isProjectAdmin.mapC(!_)" @change="save(l, event.value, l.color)">
       <span class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span>
       <button v-if="Store.isProjectAdmin" class="ghost small" @click="remove(l)">削除</button>
     </div>

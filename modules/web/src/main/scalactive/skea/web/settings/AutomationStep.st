@@ -183,25 +183,25 @@ def ifModeCls(s: Automations.State, m: String) = computed { if (ifMode(s).v == m
         <div v-for="x in ifRows(props.s)" :key="x._2" class="cond-row" data-testid="if-row">
           <Combo :live="Some(AutomationCondition.condFieldOpts)" :shows="Some(ifRowShows(props.s, x._2, 0))" :small="true" placeholder="項目" :onChange="v => setIfRow(props.s, x._2, y => (v, y._2, y._3))" />
           <Combo :options="Opt.of(AutomationCondition.condOps)" :shows="Some(ifRowShows(props.s, x._2, 1))" :small="true" :onChange="v => setIfRow(props.s, x._2, y => (y._1, v, y._3))" />
-          <input v-if="AutomationCondition.noValue(x._1._2) == false" type="text" class="small grow" :value="x._1._3" placeholder="値（差し込みの値も可）" @change="setIfRow(props.s, x._2, y => (y._1, y._2, Dom.value(event)))">
+          <input v-if="AutomationCondition.noValue(x._1._2) == false" type="text" class="small grow" :value="x._1._3" placeholder="値（差し込みの値も可）" @change="setIfRow(props.s, x._2, y => (y._1, y._2, event.value))">
           <button type="button" class="ghost small" title="削除" @click="removeIfRow(props.s, x._2)">✕</button>
         </div>
         <button type="button" class="small" data-testid="add-if-row" @click="addIfRow(props.s)">＋ 条件を足す</button>
       </template>
       <label v-if="ifComplex(props.s)" class="field"><span>条件（JSON）</span>
-        <textarea class="code small-code" :value='stepJsonText(props.s, "condition")' @change='setStepJson(props.s, "condition", Dom.value(event))'></textarea></label>
+        <textarea class="code small-code" :value='stepJsonText(props.s, "condition")' @change='setStepJson(props.s, "condition", event.value)'></textarea></label>
     </template>
     <div v-for="f in fieldsOf(props.s)" :key="f.key" class="field">
       <span>{{ f.label }}</span>
       <div v-if='f.kind == "text"' class="textrow">
-        <input type="text" class="grow" :value="stepStr(props.s, f.key)" :placeholder="f.hint" :data-testid='"f-" + f.key' @change="setStep(props.s, f.key, Dom.value(event))">
+        <input type="text" class="grow" :value="stepStr(props.s, f.key)" :placeholder="f.hint" :data-testid='"f-" + f.key' @change="setStep(props.s, f.key, event.value)">
         <Combo :options="smartOpts" :keep="false" :small="true" placeholder="{ }" :onChange="v => appendStep(props.s, f.key, v)" />
       </div>
       <template v-if='f.kind == "textarea"'>
-        <textarea class="desc" :value="stepStr(props.s, f.key)" :data-testid='"f-" + f.key' @change="setStep(props.s, f.key, Dom.value(event))"></textarea>
+        <textarea class="desc" :value="stepStr(props.s, f.key)" :data-testid='"f-" + f.key' @change="setStep(props.s, f.key, event.value)"></textarea>
         <div class="row"><Combo :options="smartOpts" :keep="false" :small="true" placeholder="{ } 値を差し込む" :onChange="v => appendStep(props.s, f.key, v)" /></div>
       </template>
-      <textarea v-if='f.kind == "json"' class="code small-code" :value="stepJsonText(props.s, f.key)" @change="setStepJson(props.s, f.key, Dom.value(event))"></textarea>
+      <textarea v-if='f.kind == "json"' class="code small-code" :value="stepJsonText(props.s, f.key)" @change="setStepJson(props.s, f.key, event.value)"></textarea>
       <Combo v-if='Set("text", "textarea", "json")(f.kind) == false' :live="Some(optsFor(f.kind))" :shows="Some(stepShows(props.s, f))"
         :clearLabel="clearLabelFor(f.kind)" :onChange="v => setStep(props.s, f.key, v)" />
       <small v-if='f.hint.nonEmpty && f.kind != "text"' class="muted">{{ f.hint }}</small>

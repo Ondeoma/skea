@@ -15,7 +15,8 @@ final case class ScmTarget(taskId: UUID, projectId: UUID)
 /**
  * コミット・プルリクエスト・ブランチの文章から、結び付けるタスクを決める.
  * - プロジェクトの連携: そのプロジェクトのキー（SKEA-12）と、「コミットのリンクにも使う」カスタムフィールドの値のキー（移行元の Jira の課題キーなど）。
- * - 共通の接続: 全プロジェクトのキー. 見つからないキーだけ、フィールドの値で探す（複数のタスク・プロジェクトにあれば、そのすべて）。
+ * - 共通の接続: 全プロジェクトのキー. 見つからないキーだけ、フィールドの値で探す. ただし、そのキー（NEW-123 の NEW）を
+ *   システム管理者が登録したプロジェクトだけ（プロジェクトの管理者がフィールドに書いただけでは、見られないリポジトリのものを引き寄せられない）。
  *   そのうえで、今のプロジェクトが共通の接続を使い、同じリポジトリを自分の連携で見ていないものだけにする.
  */
 final class ScmTargets(integ: IntegrationStore, tasks: TaskStore, projects: ProjectStore, scm: ScmStore) {
@@ -42,13 +43,13 @@ final class ScmTargets(integ: IntegrationStore, tasks: TaskStore, projects: Proj
     projects.find(pid).flatMap {
       case None => IO.pure(Map.empty)
       case Some(p) =>
-        (tasks.idsByKeys(Some(p.id), keys.filter(_.startsWith(p.key + "-"))), tasks.idsByFieldKeys(Some(p.id), keys))
+        (tasks.idsByKeys(Some(p.id), keys.filter(_.startsWith(p.key + "-"))), tasks.idsByFieldKeys(p.id, keys))
           .mapN((own, byField) => group(own.toList ++ byField))
     }
 
   private def anywhere(keys: List[String]): IO[Map[String, List[UUID]]] =
     tasks.idsByKeys(None, keys).flatMap(own =>
-      tasks.idsByFieldKeys(None, keys.filterNot(own.contains)).map(byField => group(own.toList ++ byField))
+      tasks.idsByRegisteredKeys(keys.filterNot(own.contains)).map(byField => group(own.toList ++ byField))
     )
 
   /** 共通の接続 r で、そのプロジェクトにそのリポジトリのものを結び付けてよいか. */

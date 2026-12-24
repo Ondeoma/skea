@@ -1,7 +1,6 @@
 package skea.api
 
 import cats.effect.IO
-import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
@@ -80,6 +79,8 @@ class ScmSharedSpec extends ApiDbSuite {
         x._2.hcursor.get[Int]("linked").toOption.get
       }
     }
+    def keys(pid: UUID, key: String, token: String = admin): IO[Status] =
+      env.put(token, s"/api/admin/scm/projects/$pid/keys", ScmKeys(List(key)).asJson).map(_._1)
     def usage(pid: UUID, u: ScmUsage): IO[Status] =
       env.put(admin, s"/api/projects/$pid/scm", u.asJson).map(_._1)
   }
@@ -92,7 +93,7 @@ class ScmSharedSpec extends ApiDbSuite {
     }
   )
 
-  withWorld("共通の接続: キーでそれぞれのプロジェクトに、移行元のキーは見つかったすべてに結び付ける") { w =>
+  withWorld("共通の接続: キーでそれぞれのプロジェクトに、移行元のキーは登録したプロジェクトのすべてに結び付ける") { w =>
     for {
       a <- w.project("A")
       b <- w.project("B")
@@ -117,8 +118,19 @@ class ScmSharedSpec extends ApiDbSuite {
         List((3, s"${b1.key} 画面", "OPEN"))
       )))
       id <- w.connect("/api/admin/scm/repos")
-      n <- w.poll(id)
-      _ = assertEquals(n, 5)
+      // 登録していなければ、フィールドに書いただけでは結び付けない. 別のキーの登録でも同じ
+      _ <- w.keys(b, TestKeys.project("Z")).map(assertEquals(_, Status.NoContent))
+      _ <- w.poll(id).map(assertEquals(_, 3))
+      _ <- w.shas(aj).map(assertEquals(_, Set.empty[String]))
+      _ <- w.shas(bj).map(assertEquals(_, Set.empty[String]))
+      // 片方に登録すると、そのプロジェクトだけ
+      _ <- w.keys(a, s" ${legacy.toLowerCase}- ").map(assertEquals(_, Status.NoContent))
+      _ = repos.updateAndGet(_.view.mapValues(r => r.copy(updated = now.plusSeconds(5))).toMap)
+      _ <- w.poll(id).map(assertEquals(_, 1))
+      _ <- w.shas(bj).map(assertEquals(_, Set.empty[String]))
+      _ <- w.keys(b, legacy)
+      _ = repos.updateAndGet(_.view.mapValues(r => r.copy(updated = now.plusSeconds(10))).toMap)
+      _ <- w.poll(id).map(assertEquals(_, 1))
       _ <- w.shas(a1).map(assertEquals(_, Set("c1")))
       _ <- w.detail(b1).map(d => assertEquals((d.commits.map(_.sha), d.pulls.map(_.number)), (List("c1"), List(3))))
       _ <- w.shas(aj).map(assertEquals(_, Set("c2")))
@@ -126,6 +138,23 @@ class ScmSharedSpec extends ApiDbSuite {
       _ <- w.shas(other).map(assertEquals(_, Set.empty[String]))
       adm <- w.env.get(w.admin, "/api/admin/scm").map(_._2.as[AdminScmDto].toOption.get)
       _ = assertEquals(adm.repos.find(_.repo.id == id).map(x => (x.tasks, x.projects)), Some((4, 2)))
+      _ = assertEquals(adm.projects.find(_.projectId == b).map(_.keys), Some(List(legacy)))
+      // メンバーでないプロジェクトも、システム管理者は一覧から登録できる
+      sys <- w.env.user("別の管理者")
+      _ <- w.env.users.update(sys._1.id, Some(true), None)
+      seen <- w.env.get(sys._2, "/api/admin/scm").map(_._2.as[AdminScmDto].toOption.get)
+      _ = assertEquals(seen.projects.find(_.projectId == b).map(p => (p.keys, p.visible)), Some((List(legacy), false)))
+      _ <- w.keys(b, legacy, sys._2).map(assertEquals(_, Status.NoContent))
+      // 登録できるのはシステム管理者だけ（プロジェクトの管理者は、登録されたキーを見るだけ）
+      m <- w.env.user("一般 四郎")
+      _ <-
+        w.env.put(w.admin, s"/api/projects/$a/members", Json.obj("userId" -> m._1.id.asJson, "role" -> "admin".asJson))
+      _ <- w.keys(a, "OTHER", m._2).map(assertEquals(_, Status.Forbidden))
+      _ <- w.env.get(m._2, s"/api/projects/$a/scm").map(x =>
+        assertEquals(x._2.as[ProjectScmDto].map(_.keys), Right(List(legacy)))
+      )
+      _ <- w.keys(a, "1BAD").map(assertEquals(_, Status.BadRequest))
+      _ <- w.keys(UUID.randomUUID(), legacy).map(assertEquals(_, Status.NotFound))
     } yield ()
   }
 
@@ -271,7 +300,6 @@ class ScmSharedSpec extends ApiDbSuite {
   withWorld("止まった連携の知らせ: 認証の失敗はすぐ、ほかは 1 時間続いたら出し、直れば消える. 管理者だけが読める") { w =>
     import doobie.implicits.*
     import doobie.postgres.implicits.*
-    import sbirds.db.*
     for {
       a <- w.project("A")
       now <- IO.realTimeInstant

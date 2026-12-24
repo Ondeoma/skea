@@ -80,7 +80,7 @@ def toggleLabel(s: State, f: CustomFieldDto) = s.expanded.mapC(e => if (e(f.id))
     </div>
     <p v-if="Store.helpdesk" class="muted small">ヘルプデスク: 「窓口のフォームに出す」にした項目は、窓口の「新しい問い合わせ」でユーザが入力し、問い合わせの画面でユーザにも見えます（必須もこの設定のとおり）。</p>
     <p class="muted small">作成フォームや窓口での項目の順は「フォームの並び」で決められます。</p>
-    <p class="muted small">「コミットのリンクにも使う」にしたフィールドは、値に書いたキー（移行元の課題キーなど）でも、リポジトリのコミット・プルリクエスト・ブランチをタスクにリンクします。前からあるコミットは、リポジトリの設定の「過去の分を取り込む」で紐付けます。</p>
+    <p class="muted small">「コミットのリンクにも使う」にしたフィールドは、値に書いたキー（移行元の課題キーなど）でも、リポジトリのコミット・プルリクエスト・ブランチをタスクにリンクします。全プロジェクト共通の接続では、システム管理者が登録した移行元のキーだけが対象です（リポジトリの設定で確かめられます）。前からあるコミットは、リポジトリの設定の「過去の分を取り込む」で紐付けます。</p>
     <p class="muted small">検索では <code>field:名前=値</code> で絞り込めます。自動化では <code>&#123;&#123;task.fields.名前&#125;&#125;</code> で参照できます。</p>
     <Modal v-if="s.editing.mapC(_.isDefined)" :onClose="_ => s.editing := None">
       <form @submit.prevent="save(s)">
@@ -89,7 +89,7 @@ def toggleLabel(s: State, f: CustomFieldDto) = s.expanded.mapC(e => if (e(f.id))
           <div class="field"><span>種類</span><Combo :bind="Some(s.kind)" :options="FieldKind.all.map(k => Opt(k, FieldKind.label(k)))" /></div>
           <label v-if="hasOptions(s)" class="field"><span>選択肢（1行に1つ）</span><textarea v-model="s.options"></textarea></label>
           <label class="small block"><input type="checkbox" v-model="s.required"> 必須（作成フォームで * を付ける）</label>
-          <label v-if="isText(s)" class="small block"><input type="checkbox" v-model="s.scmKey"> コミットのリンクにも使う（値に含まれるキー〈例: 移行元の Jira の INS-123〉が書かれたコミット・プルリクエスト・ブランチも、このタスクにリンクする）</label>
+          <label v-if="isText(s)" class="small block"><input type="checkbox" v-model="s.scmKey"> コミットのリンクにも使う（値に含まれるキー〈例: 移行元の Jira の NEW-123〉が書かれたコミット・プルリクエスト・ブランチも、このタスクにリンクする）</label>
           <template v-if="Store.helpdesk">
             <label class="small block"><input type="checkbox" v-model="s.helpForm"> 窓口のフォームに出す（ユーザが新しい問い合わせで入力し、値を見られる）</label>
             <label v-if="s.helpForm" class="field"><span>入力のヒント（窓口のフォームで項目の下に出す）</span>

@@ -34,6 +34,21 @@ final class ScmStore(xa: Transactor[IO]) extends TxStore(xa) {
           on conflict (project_id) do update set mode = excluded.mode, repos = excluded.repos""".update.run.void
   )
 
+  // ---------------------------------------------------------------- 移行元のキー
+
+  def keys(projectId: UUID): IO[List[String]] =
+    tx(sql"select prefix from project_scm_key where project_id = $projectId order by prefix".query[String].to[List])
+
+  def allKeys: IO[Map[UUID, List[String]]] =
+    tx(sql"select project_id, prefix from project_scm_key order by prefix".query[(UUID, String)].to[List])
+      .map(_.groupMap(_._1)(_._2))
+
+  def setKeys(projectId: UUID, keys: List[String]): IO[Unit] = tx(
+    sql"delete from project_scm_key where project_id = $projectId and prefix <> all(${keys.toArray})".update.run *>
+      sql"""insert into project_scm_key (project_id, prefix) select $projectId, unnest(${keys.toArray}::text[])
+            on conflict do nothing""".update.run.void
+  )
+
   /**
    * 取得が止まっている連携（アーカイブしたプロジェクトのものは除く）. 認証・権限の失敗はすぐに、ほかの失敗（つながらない・回数の上限など、
    * 待てば直ることがあるもの）は、最後に取得できてから 1 時間たったら入れる.

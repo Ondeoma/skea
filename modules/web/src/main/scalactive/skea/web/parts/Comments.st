@@ -146,7 +146,7 @@ def newClass(s: State) = s.internal.mapC(i => if (i && Store.helpdesk.v) "new in
         :onReady="h => s.editor := Some(h)" :onSubmit="_ => post(s, props)" :onChange="j => changed(s, props, j)" />
       <div class="row actions">
         <label v-if="Store.helpdesk" class="small internal-toggle" title="問い合わせした&quot;ユーザ&quot;には見えず、通知もしません">
-          <input type="checkbox" :checked="s.internal.v" @change="s.internal := Dom.checked(event)"> 🔒 内部メモ（エージェントのみ）</label>
+          <input type="checkbox" :checked="s.internal.v" @change="s.internal := event.checked"> 🔒 内部メモ（エージェントのみ）</label>
         <span class="muted small grow">{{ s.draftNote }}</span>
         <button v-if="s.draftNote.mapC(_.nonEmpty)" class="ghost small" @click="discard(s, props)">下書きを破棄</button>
         <button class="primary" :disabled="s.act.busy" @click="post(s, props)">{{ postLabel(s) }}</button>

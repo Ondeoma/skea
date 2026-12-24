@@ -43,6 +43,13 @@ object EventText {
   def changedFields(detail: Json): List[String] =
     detail.hcursor.downField("changes").as[List[Json]].getOrElse(Nil).flatMap(_.hcursor.get[String]("field").toOption)
 
+  /** コメントの変更の内容（comment.updated. internal があれば、内部と公開の切り替え）. */
+  def commentChange(detail: Json): String = detail.hcursor.get[Boolean]("internal").toOption match {
+    case Some(true) => "内部メモにしました"
+    case Some(false) => "公開にしました"
+    case None => "編集しました"
+  }
+
   /** 「SKEA-1 を作成しました」のような述部（操作した人の名前は呼び出し側で前に付ける）. taskKey がなければ「このタスク」. */
   def describe(kind: String, detail: Json, taskKey: Option[String]): String = {
     // タスクID の後ろだけ空白を入れる（「SKEA-1 を作成」「このタスクを作成」）
@@ -57,7 +64,7 @@ object EventText {
         if (to.isEmpty) s"$from を別のプロジェクトに移しました" else s"$from を別のプロジェクトから移しました（今は $to）"
       case EventKind.StatusChanged => s"${subj}を「${str(detail, "to")}」にしました"
       case EventKind.CommentAdded => s"${subj}にコメントしました"
-      case EventKind.CommentUpdated => s"${subj}のコメントを編集しました"
+      case EventKind.CommentUpdated => s"${subj}のコメントを${commentChange(detail)}"
       case EventKind.CommentDeleted => s"${subj}のコメントを削除しました"
       case EventKind.WorklogAdded =>
         s"${subj}に作業時間${detail.hcursor.get[Int]("minutes").toOption.fold("")(m => " " + Minutes.format(m))}を記録しました"

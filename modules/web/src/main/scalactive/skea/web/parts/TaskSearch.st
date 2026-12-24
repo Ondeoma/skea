@@ -383,12 +383,12 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
       <div v-for="f in fieldChoices(s, props)" :key="f.id" class="cf"><span>{{ f.name }}</span>
         <Combo v-if="f.options.nonEmpty" :options="Opt.names(f.options)" :shows='Some(fieldCond(s, f.name))' clearLabel="指定なし" :small="true"
           :onChange="v => setField(s, props, f.name, v)" />
-        <input v-else type="text" :value="fieldCond(s, f.name)" placeholder="含む文字" @change="setField(s, props, f.name, Dom.value(event))">
+        <input v-else type="text" :value="fieldCond(s, f.name)" placeholder="含む文字" @change="setField(s, props, f.name, event.value)">
       </div>
       <div class="cf date"><span>作成日</span>
         <div class="row nowrap">
-          <input type="date" :value='cond(s, "created", ">=")' @change='setCond(s, props, "created", ">=", Dom.value(event))'>〜
-          <input type="date" :value='cond(s, "created", "<=")' @change='setCond(s, props, "created", "<=", Dom.value(event))'>
+          <input type="date" :value='cond(s, "created", ">=")' @change='setCond(s, props, "created", ">=", event.value)'>〜
+          <input type="date" :value='cond(s, "created", "<=")' @change='setCond(s, props, "created", "<=", event.value)'>
         </div>
         <div class="presets"><a href="#" @click.prevent='preset(s, props, "created", today, "")'>今日</a>
           <a href="#" @click.prevent='preset(s, props, "created", daysAgo(7), "")'>7日以内</a>
@@ -396,8 +396,8 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
       </div>
       <div class="cf date"><span>更新日</span>
         <div class="row nowrap">
-          <input type="date" :value='cond(s, "updated", ">=")' @change='setCond(s, props, "updated", ">=", Dom.value(event))'>〜
-          <input type="date" :value='cond(s, "updated", "<=")' @change='setCond(s, props, "updated", "<=", Dom.value(event))'>
+          <input type="date" :value='cond(s, "updated", ">=")' @change='setCond(s, props, "updated", ">=", event.value)'>〜
+          <input type="date" :value='cond(s, "updated", "<=")' @change='setCond(s, props, "updated", "<=", event.value)'>
         </div>
         <div class="presets"><a href="#" @click.prevent='preset(s, props, "updated", today, "")'>今日</a>
           <a href="#" @click.prevent='preset(s, props, "updated", daysAgo(7), "")'>7日以内</a>
@@ -405,8 +405,8 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
       </div>
       <div class="cf date"><span>期日</span>
         <div class="row nowrap">
-          <input type="date" :value='cond(s, "due", ">=")' @change='setCond(s, props, "due", ">=", Dom.value(event))'>〜
-          <input type="date" :value='cond(s, "due", "<=")' @change='setCond(s, props, "due", "<=", Dom.value(event))'>
+          <input type="date" :value='cond(s, "due", ">=")' @change='setCond(s, props, "due", ">=", event.value)'>〜
+          <input type="date" :value='cond(s, "due", "<=")' @change='setCond(s, props, "due", "<=", event.value)'>
         </div>
         <div class="presets"><a href="#" @click.prevent='preset(s, props, "due", "", today)'>今日まで</a>
           <a href="#" @click.prevent='preset(s, props, "due", today, Fmt.addDays(today, 7))'>7日以内</a></div>
@@ -447,7 +447,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
         <Combo :live="Some(labelOpts)" :keep="false" :small="true" placeholder="ラベルを足す…" :onChange="v => bulkLabel(s, props, v, true)" />
         <Combo :live="Some(labelOpts)" :keep="false" :small="true" placeholder="ラベルを外す…" :onChange="v => bulkLabel(s, props, v, false)" />
       </template>
-      <label class="small bulk-due">期日: <input type="date" data-testid="bulk-due" @change='bulkSet(s, props, "dueDate", Dom.value(event))'></label>
+      <label class="small bulk-due">期日: <input type="date" data-testid="bulk-due" @change='bulkSet(s, props, "dueDate", event.value)'></label>
       <button class="small ghost" @click='bulkSet(s, props, "dueDate", "none")'>期日を空に</button>
       <span class="grow"></span>
       <button class="small danger" data-testid="bulk-delete" @click="bulkDelete(s, props)">🗑 削除</button>
@@ -459,7 +459,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
       <div class="cols-wrap">
         <button class="small" @click="s.colsOpen := !s.colsOpen.v">列を選ぶ ▾</button>
         <div v-if="s.colsOpen" class="cols-menu" @mouseleave="s.colsOpen := false">
-          <label v-for="c in columns" class="small"><input type="checkbox" :checked="hasCol(s, c._1)" @change="toggleCol(s, c._1, Dom.checked(event))"> {{ c._2 }}</label>
+          <label v-for="c in columns" class="small"><input type="checkbox" :checked="hasCol(s, c._1)" @change="toggleCol(s, c._1, event.checked)"> {{ c._2 }}</label>
         </div>
       </div>
       <label class="small"><input type="checkbox" v-model="s.edit"> その場で編集</label>
@@ -467,13 +467,13 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
     <div class="table-wrap">
       <table class="list">
         <thead><tr>
-          <th><input type="checkbox" @change="toggleAll(s, Dom.checked(event))"></th>
+          <th><input type="checkbox" @change="toggleAll(s, event.checked)"></th>
           <th v-for="c in visibleCols(s)">{{ colLabel(c) }}</th>
         </tr></thead>
         <tbody v-for="g in groups(s)">
           <tr v-if="g._1.nonEmpty" class="ghead"><td :colspan="colSpan(s)"><b>{{ g._1 }}</b> <span class="muted small">{{ g._2.size }} 件</span></td></tr>
           <tr v-for="h in g._2" :key="h.task.id" :class='s.edit.mapC(e => if (e) "" else "clickable")'>
-            <td><input type="checkbox" :checked="isSel(s, h.task.id)" @change="toggle(s, h.task.id, Dom.checked(event))"></td>
+            <td><input type="checkbox" :checked="isSel(s, h.task.id)" @change="toggle(s, h.task.id, event.checked)"></td>
             <td v-for="c in visibleCols(s)" :class='"c-" + c' @click="rowClick(s, h, c)">
               <RouterLink v-if='c == "key"' :to='"/tasks/" + h.task.key' class="key">{{ h.task.key }}</RouterLink>
               <span v-if='c == "key" && h.task.inquiry' class="inq-chip" :title="Fmt.inquiryTitle(h.task)">📨</span>
@@ -503,7 +503,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
               <span v-if='c == "labels"'><span v-for="l in labelsOf(h.task)" class="label-chip" :style='"background:" + l.color'>{{ l.name }}</span></span>
               <template v-if='c == "start" || c == "due"'>
                 <input v-if="s.edit" type="date" class="date-in" :value='(if (c == "due") h.task.dueDate else h.task.startDate).getOrElse("")'
-                  @change='edit(s, props, h, (if (c == "due") "dueDate" else "startDate") -> (if (Dom.value(event).isEmpty) Json.Null else Json.fromString(Dom.value(event))))'>
+                  @change='edit(s, props, h, (if (c == "due") "dueDate" else "startDate") -> (if (event.value.isEmpty) Json.Null else Json.fromString(event.value)))'>
                 <span v-else :class='if (c == "due" && overdue(h.task)) "nowrap small overdue" else "nowrap small"'>{{ (if (c == "due") h.task.dueDate else h.task.startDate).map(Fmt.day).getOrElse("") }}</span>
               </template>
               <span v-if='c == "spent"' class="small">{{ if (h.task.spentMinutes > 0) Minutes.format(h.task.spentMinutes) else "" }}</span>

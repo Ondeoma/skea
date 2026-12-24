@@ -19,6 +19,7 @@ import java.util.UUID
 /**
  * タスクを別のプロジェクトへ移す（サブタスクも一緒に）。タスクの ID は変わらないので、コメント・添付・リンク・作業時間・履歴はそのまま付いてくる。
  * プロジェクトごとのもの（ステータス・ラベル・カスタムフィールド）は、移す先の同じ名前のものに付け替える。
+ * ふつうのプロジェクトから窓口（ヘルプデスク）へ移すときは、それまでのコメントと添付をすべて内部にする（後から 1 つずつ公開にできる）。
  */
 trait TaskTransferStore extends TxStore {
   this: TaskStore =>
@@ -48,6 +49,10 @@ trait TaskTransferStore extends TxStore {
                               and (group_id is not null or user_id <> all(${people.members.toArray}))""".query[
                 Int
               ].unique
+              hidden <- sql"""select (select count(*) from comment
+                                      where task_id = any($ids) and not internal and deleted_at is null)
+                                   + (select count(*) from attachment where task_id = any($ids) and not internal)
+                              where ${entersHelpdesk(t.projectId, dest)}""".query[Int].option
             } yield Right(TransferPreviewDto(
               p.rows.size - 1,
               p.statusOf(p.rows.head),
@@ -57,7 +62,8 @@ trait TaskTransferStore extends TxStore {
               t.parentId.isDefined,
               deps,
               watchers,
-              shares
+              shares,
+              hidden.getOrElse(0)
             ))
         }
     }
@@ -168,6 +174,11 @@ trait TaskTransferStore extends TxStore {
       _ <- sql"delete from notification where task_id = any($ids) and user_id <> all($members)".update.run
       _ <- sql"update notification set project_id = $dest where task_id = any($ids)".update.run
       _ <- sql"update task_event set project_id = $dest where task_id = any($ids)".update.run
+      // 窓口の"ユーザ"に、社内だけのつもりで書いたものが見えないように
+      _ <- sql"""update comment set internal = true
+                 where task_id = any($ids) and not internal and ${entersHelpdesk(t.projectId, dest)}""".update.run
+      _ <- sql"""update attachment set internal = true
+                 where task_id = any($ids) and not internal and ${entersHelpdesk(t.projectId, dest)}""".update.run
       // 元のプロジェクトの自動化で、まだ動いていないもの
       _ <- sql"delete from automation_queue where task_id = any($ids) and done_at is null".update.run
       after <- coreC(t.id).map(_.get)
@@ -201,6 +212,10 @@ trait TaskTransferStore extends TxStore {
 }
 
 object TaskTransferStore {
+
+  /** ふつうのプロジェクトから窓口へ移すか（窓口どうしなら、すでに相手に見えていたものはそのまま）. */
+  private def entersHelpdesk(from: UUID, dest: UUID): Fragment =
+    fr0"(exists(select 1 from project where id = $dest and helpdesk) and not exists(select 1 from project where id = $from and helpdesk))"
 
   /** 移す先の人. assignable は担当者にできる人、members は"ユーザ"も含めて参加している人. */
   final case class People(assignable: Set[UUID], members: Set[UUID])

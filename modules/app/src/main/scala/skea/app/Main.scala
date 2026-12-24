@@ -145,8 +145,8 @@ object Main extends IOApp.Simple {
           help,
           cfg.api
         )
-        topic <- Resource.eval(fs2.concurrent.Topic[IO, skea.api.FeedItem])
-        feed = new EventFeed(tasks, topic)
+        feedHub <- Resource.eval(sbirds.http.FeedHub[skea.api.FeedItem]())
+        feed = new EventFeed(tasks, feedHub)
         cache <- Resource.eval(LinkServiceRoutes.newCache)
         _ <- Resource.eval(startupNotes(cfg))
         // IdP（sruru）で使えなくなった利用者を止める（知らせの受け口と、1 日 1 回の照らし合わせ. OIDC を使うときだけ）

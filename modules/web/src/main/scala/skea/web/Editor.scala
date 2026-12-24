@@ -2,6 +2,7 @@ package skea.web
 
 import io.circe.Json
 import io.circe.parser.parse
+import io.github.ondeoma.scalactive.st.EventValues.*
 import org.scalajs.dom
 import skea.shared.*
 
@@ -288,7 +289,7 @@ object Editor {
         (p: js.Dynamic) => {
           val n = math.max(items.length, 1)
           // 変換を確定する Enter などは、候補を選ぶ操作にしない
-          if (sbirds.web.Dom.composing(p.event.asInstanceOf[dom.Event])) false
+          if (p.event.asInstanceOf[dom.Event].composing) false
           else p.event.asInstanceOf[dom.KeyboardEvent].key match {
             case "ArrowDown" => selected = (selected + 1) % n; draw(); true
             case "ArrowUp" => selected = (selected + items.length - 1) % n; draw(); true

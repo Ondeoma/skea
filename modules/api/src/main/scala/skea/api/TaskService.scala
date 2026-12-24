@@ -235,7 +235,8 @@ final class TaskService(tasks: TaskStore,
         case _ => Left(AppError(ErrorCode.TaskDescriptionInvalid))
       }
 
-  def update(op: Op, task: TaskCore, ch: TaskChanges): Res[TaskDto] =
+  /** mentionable を渡すと、説明のメンションはその人へのものだけを通知し、まとめてのメンションは無視する（窓口からの編集）。 */
+  def update(op: Op, task: TaskCore, ch: TaskChanges, mentionable: Option[Set[UUID]] = None): Res[TaskDto] =
     needWrite(op) match {
       case Left(f) => IO.pure(Left(f))
       case Right(_) => peopleOk(
@@ -248,7 +249,9 @@ final class TaskService(tasks: TaskStore,
         }.flatMap {
           case Left(f) => IO.pure(Left(f))
           case Right(r) =>
-            afterUpdate(op, r).flatMap(_ => tasks.dto(task.id).map(_.toRight(AppError(ErrorCode.TaskNotFound))))
+            afterUpdate(op, r, mentionable).flatMap(_ =>
+              tasks.dto(task.id).map(_.toRight(AppError(ErrorCode.TaskNotFound)))
+            )
         }
     }
 
@@ -336,7 +339,7 @@ final class TaskService(tasks: TaskStore,
     }
 
   /** 変更履歴・通知・Webhook・自動化。並び順だけの変更は履歴に残さない。 */
-  private def afterUpdate(op: Op, r: UpdateResult): IO[Unit] = {
+  private def afterUpdate(op: Op, r: UpdateResult, mentionable: Option[Set[UUID]] = None): IO[Unit] = {
     val a = r.after
     if r.changes.isEmpty then
       // 並び順だけが変わった（他の人の画面のカンバンを更新するため、軽い履歴を残す）
@@ -426,10 +429,10 @@ final class TaskService(tasks: TaskStore,
         )
         _ <- r.changes.find(_.field == "description").traverse_ { _ =>
           (
-            a.description.fold(IO.pure(Set.empty[UUID]))(mentioned(a.projectId, _)),
-            r.before.description.fold(IO.pure(Set.empty[UUID]))(mentioned(a.projectId, _))
+            a.description.fold(IO.pure(Set.empty[UUID]))(mentioned(a.projectId, _, mentionable.isEmpty)),
+            r.before.description.fold(IO.pure(Set.empty[UUID]))(mentioned(a.projectId, _, mentionable.isEmpty))
           ).tupled.flatMap((newM, oldM) =>
-            mention(op, a, None, newM -- oldM, "説明")
+            mention(op, a, None, mentionable.fold(newM)(newM.intersect) -- oldM, "説明")
           )
         }
       } yield ()
@@ -576,7 +579,7 @@ final class TaskService(tasks: TaskStore,
   /**
    * コメントを追加する。internal は内部コメント（ヘルプデスクのエージェントだけに見え、"ユーザ"には通知しない）。
    * 送信する前に貼ったファイル（一時置き場）は、ここでタスクの添付にする（内部コメントなら内部の添付）。
-   * 公開のコメントに貼った内部の添付は公開にする。groupMentions が false なら、まとめてのメンションは無視する（窓口からの返信）。
+   * 公開のコメントに貼った内部の添付は公開にする（エージェントが書いたときだけ. "ユーザ"が URL を書いても公開にしない）。groupMentions が false なら、まとめてのメンションは無視する（窓口からの返信）。
    * mentionable を渡すと、その人へのメンションだけを通知する（窓口の"ユーザ"がメンションできる人）。
    * as・at は作成者・日時の指定（移行. 管理者だけ）、notify が false なら出来事・通知・メンションを出さない。
    */
@@ -600,7 +603,8 @@ final class TaskService(tasks: TaskStore,
             "comment.add",
             "task.id" -> task.id.toString
           )(tasks.addComment(task.id, Some(as.getOrElse(op.userId)), doc, RichText.toPlain(doc), op.via, internal, at))
-          _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(internal)
+          _ <-
+            tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(internal || mentionable.isDefined)
           _ <- sbirds.observe.Metrics.count("skea.comments.added", "via" -> op.via, "internal" -> internal.toString)
           _ <- IO.whenA(notify)(notifyComment(op, task, c, doc, internal, groupMentions, mentionable))
         } yield Right(c)
@@ -687,7 +691,8 @@ final class TaskService(tasks: TaskStore,
         withFiles(op, task, written, Some(old.body), old.internal)(doc =>
           for {
             _ <- tasks.updateComment(commentId, doc, RichText.toPlain(doc))
-            _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(old.internal)
+            _ <- tasks.publishAttachments(task.id, RichText.attachmentRefs(doc)).unlessA(old.internal ||
+              mentionable.isDefined)
             _ <- hub.emit(
               op,
               task.projectId,
@@ -704,6 +709,23 @@ final class TaskService(tasks: TaskStore,
         )
     }
   }
+
+  /**
+   * コメントを内部にする・公開にする（ヘルプデスクで、窓口の"ユーザ"に見せるか. 編集できるエージェントなら、ほかの人のものも）。
+   * 本文に貼った添付もそろえる。"ユーザ"への通知はしない。
+   */
+  def setCommentInternal(op: Op, task: TaskCore, c: CommentDto, internal: Boolean): Res[CommentDto] =
+    if !op.s.canWrite then IO.pure(Left(AppError(ErrorCode.ApiKeyReadOnly)))
+    else if c.internal == internal then IO.pure(Right(c))
+    else
+      tasks.setCommentInternal(task.id, c.id, internal, RichText.attachmentRefs(c.body)) *>
+        hub.emit(
+          op,
+          task.projectId,
+          Some(task.id),
+          EventKind.CommentUpdated,
+          Json.obj("commentId" -> c.id.asJson, "internal" -> internal.asJson)
+        ) *> tasks.comment(c.id).map(_.toRight(AppError(ErrorCode.CommentNotFound)))
 
   /** 自分のコメントを削除する（プロジェクトの設定で許しているとき. プロジェクトの管理者は、ほかの人のものも設定によらずできる）。 */
   def deleteComment(op: Op, task: TaskCore, commentId: UUID, role: Role): Res[Unit] =

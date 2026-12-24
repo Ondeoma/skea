@@ -4,7 +4,6 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
-import skea.core.*
 import skea.shared.*
 
 import java.util.UUID
@@ -185,6 +184,71 @@ class TransferSpec extends ApiDbSuite {
       _ <- env.projects.update(pd, UpdateProjectReq(None, None, None, Some(true)))
       arch <- env.post(tk, s"/api/tasks/${m.id}/transfer", TransferTaskReq(pd).asJson)
       _ = assertEquals(arch._1, Status.BadRequest)
+    } yield ()
+  }
+
+  withEnv("ふつうのプロジェクトから窓口へ移すと、コメント・添付はすべて内部になり、1 つずつ公開にできる") { env =>
+    def attach(task: UUID, by: UUID, name: String) =
+      env.tasks.addAttachment(task, s"t/$name", name, 3, "text/plain", "x", by)
+    def comment(tk: String, task: UUID, body: String) =
+      env.post(tk, s"/api/tasks/$task/comments", Json.obj("body" -> body.asJson))
+        .map(r => r._2.as[CommentDto].fold(e => fail(s"$r: $e"), identity))
+    for {
+      a <- env.user("非公開 一郎")
+      (me, tk) = a
+      r <- env.user("非公開 ユーザ")
+      (rq, rt) = r
+      dev <- env.projects.create(keyOf(), "開発", "", me.id).map(_.toOption.get)
+      hs <- List("窓口A", "窓口B").traverse(n => env.projects.create(keyOf(), n, "", me.id).map(_.toOption.get))
+      _ <- hs.traverse_(p =>
+        env.put(tk, s"/api/projects/$p/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson) *>
+          env.put(tk, s"/api/projects/$p/members", SetMemberReq(rq.id, Roles.Requester).asJson)
+      )
+      _ <- env.put(tk, s"/api/projects/$dev/members", SetMemberReq(rq.id, Roles.Edit).asJson)
+      // 報告者が、移す先では"ユーザ"になる人
+      t <- env.post(rt, s"/api/projects/$dev/tasks", CreateTaskReq("相談").asJson).map(task)
+      sub <- env.post(tk, s"/api/projects/$dev/tasks", CreateTaskReq("子", parentId = Some(t.id)).asJson).map(task)
+      f1 <- attach(t.id, me.id, "a.txt")
+      f2 <- attach(t.id, me.id, "b.txt")
+      c1 <- comment(tk, t.id, s"社内の話 [a](/api/attachments/$f1)")
+      _ <- comment(tk, t.id, "もう 1 件")
+      _ <- comment(tk, sub.id, "子の話")
+      pv <-
+        env.get(tk, s"/api/tasks/${t.id}/transfer?projectId=${hs.head}").map(_._2.as[TransferPreviewDto].toOption.get)
+      _ = assertEquals(pv.hidden, 5)
+      m <- env.post(tk, s"/api/tasks/${t.id}/transfer", TransferTaskReq(hs.head).asJson).map(task)
+      help = (k: String) =>
+        env.get(rt, s"/api/help/tasks/$k").map { x =>
+          val c = x._2.hcursor
+          assertEquals(x._1, Status.Ok)
+          (
+            c.downField("comments").values.toList.flatten.flatMap(_.hcursor.get[UUID]("id").toOption),
+            c.downField("attachments").values.toList.flatten.flatMap(_.hcursor.get[UUID]("id").toOption)
+          )
+        }
+      _ <- help(m.key).map(assertEquals(_, (Nil, Nil)))
+      subs <- env.tasks.comments(sub.id)
+      _ = assertEquals(subs.map(_.internal), List(true))
+      // "ユーザ"は切り替えられない. エージェントが公開にすると、貼った添付も一緒に見える
+      no <- env.put(rt, s"/api/comments/${c1.id}/internal", InternalReq(false).asJson)
+      _ = assertEquals(no._1, Status.NotFound)
+      no2 <- env.put(rt, s"/api/attachments/$f2/internal", InternalReq(false).asJson)
+      _ = assertEquals(no2._1, Status.NotFound)
+      _ <- env.put(tk, s"/api/comments/${c1.id}/internal", InternalReq(false).asJson).map(x =>
+        assertEquals(x._1, Status.Ok)
+      )
+      _ <- help(m.key).map(assertEquals(_, (List(c1.id), List(f1))))
+      _ <- env.put(tk, s"/api/attachments/$f2/internal", InternalReq(false).asJson)
+      _ <- help(m.key).map(x => assertEquals((x._1, x._2.toSet), (List(c1.id), Set(f1, f2))))
+      // 窓口どうしの移動では、もう見えていたものはそのまま
+      pv2 <-
+        env.get(tk, s"/api/tasks/${t.id}/transfer?projectId=${hs(1)}").map(_._2.as[TransferPreviewDto].toOption.get)
+      _ = assertEquals(pv2.hidden, 0)
+      m2 <- env.post(tk, s"/api/tasks/${t.id}/transfer", TransferTaskReq(hs(1)).asJson).map(task)
+      _ <- help(m2.key).map(x => assertEquals((x._1, x._2.toSet), (List(c1.id), Set(f1, f2))))
+      // 内部に戻すと、そのコメントだけに貼った添付も隠れる
+      _ <- env.put(tk, s"/api/comments/${c1.id}/internal", InternalReq(true).asJson)
+      _ <- help(m2.key).map(assertEquals(_, (Nil, List(f2))))
     } yield ()
   }
 }

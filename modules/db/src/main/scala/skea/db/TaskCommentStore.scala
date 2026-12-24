@@ -80,6 +80,26 @@ trait TaskCommentStore extends TxStore {
   def updateComment(id: UUID, body: Json, text: String): IO[Unit] =
     tx(sql"update comment set body = $body, body_text = $text, updated_at = now() where id = $id".update.run.void)
 
+  /**
+   * コメントを内部にする・公開にする。本文に貼った添付もそろえる
+   * （内部にするときは、タスクの説明やほかの公開のコメントからも参照しているものは公開のまま）。
+   */
+  def setCommentInternal(taskId: UUID, id: UUID, internal: Boolean, files: Set[UUID]): IO[Unit] = tx(
+    sql"update comment set internal = $internal where id = $id and task_id = $taskId".update.run *>
+      (if internal then
+         sql"""update attachment a set internal = true
+               where a.task_id = $taskId and a.id = any(${files.toArray}) and not a.internal
+                 and not exists(select 1 from comment c
+                                where c.task_id = a.task_id and not c.internal and c.deleted_at is null
+                                  and c.body::text like '%/api/attachments/' || a.id::text || '%')
+                 and not exists(select 1 from task t
+                                where t.id = a.task_id
+                                  and t.description::text like '%/api/attachments/' || a.id::text || '%')"""
+       else
+         sql"update attachment set internal = false where task_id = $taskId and id = any(${files.toArray}) and internal"
+      ).update.run.void
+  )
+
   def deleteComment(id: UUID): IO[Unit] = tx(sql"update comment set deleted_at = now() where id = $id".update.run.void)
 
   def commentAuthor(id: UUID): IO[Option[(UUID, Option[UUID])]] =
@@ -147,6 +167,9 @@ trait TaskCommentStore extends TxStore {
       sql"""update attachment set internal = false
             where task_id = $taskId and id = any(${ids.toArray}) and internal""".update.run.void
     ))
+
+  def setAttachmentInternal(id: UUID, internal: Boolean): IO[Unit] =
+    tx(sql"update attachment set internal = $internal where id = $id".update.run.void)
 
   def deleteAttachment(id: UUID): IO[Option[String]] =
     tx(sql"delete from attachment where id = $id returning s3_key".query[String].option)

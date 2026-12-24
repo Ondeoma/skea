@@ -61,7 +61,7 @@ def rowJson(r: (String, String, String)): Json =
       <div v-for="r in condIndexed(props.s)" :key="r._2" class="cond-row" data-testid="cond-row">
         <Combo :live="Some(condFieldOpts)" :shows="Some(rowShows(props.s, r._2, 0))" :small="true" placeholder="項目" :onChange="v => setRow(props.s, r._2, x => (v, x._2, x._3))" />
         <Combo :options="Opt.of(condOps)" :shows="Some(rowShows(props.s, r._2, 1))" :small="true" :onChange="v => setRow(props.s, r._2, x => (x._1, v, x._3))" />
-        <input v-if="noValue(r._1._2) == false" type="text" class="small grow" :value="r._1._3" placeholder="値（差し込みの値も可）" @change="setRow(props.s, r._2, x => (x._1, x._2, Dom.value(event)))">
+        <input v-if="noValue(r._1._2) == false" type="text" class="small grow" :value="r._1._3" placeholder="値（差し込みの値も可）" @change="setRow(props.s, r._2, x => (x._1, x._2, event.value))">
         <button type="button" class="ghost small" title="削除" @click="props.s.condRows := props.s.condRows.v.patch(r._2, Nil, 1)">✕</button>
       </div>
       <button type="button" class="small" data-testid="add-cond" @click='props.s.condRows := props.s.condRows.v :+ (("task.status.name", "eq", ""))'>＋ 条件を足す</button>

@@ -12,7 +12,6 @@ import sbirds.auth.{IdpDirectory, OidcClient, OidcConfig, UserEvent}
 import sbirds.http.{UserEventRoutes, UserReconciler}
 import skea.shared.*
 import doobie.implicits.*
-import doobie.postgres.implicits.*
 
 import java.util.UUID
 

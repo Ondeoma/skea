@@ -420,7 +420,7 @@ final class ScmService(integ: IntegrationStore,
                             st.copy(
                               state = "failed",
                               finishedAt = Some(t),
-                              errors = List(Option(e.getMessage).getOrElse("取得できませんでした").take(300))
+                              errors = List(ScmService.explain(e))
                             ).asJson
                           )
                         )
@@ -456,7 +456,7 @@ final class ScmService(integ: IntegrationStore,
           branches = st.branches + b
         )
         one.handleError(e =>
-          st.copy(errors = (st.errors :+ s"$n: ${Option(e.getMessage).getOrElse("読めませんでした").take(200)}").take(10))
+          st.copy(errors = (st.errors :+ s"$n: ${ScmService.explain(e)}").take(10))
         ).flatTap(x => integ.setBackfill(r.id, x.asJson).whenA((i + 1) % 10 == 0))
       })
     } <* Integrations.called("scm.backfill", "ok")
@@ -464,7 +464,11 @@ final class ScmService(integ: IntegrationStore,
   /** トークンを登録したリポジトリを5分ごとに確認する（複数ノードでも1つだけが動く）。 */
   def pollLoop: IO[Nothing] =
     Periodic.run(1.minute, 5.minutes, ErrorCode.ScmPollingFailed)(
-      lock.exclusive("scm-poll", 4.minutes)(integ.pollableRepos.flatMap(_.traverse_(r => poll(r).void)))
+      lock.exclusive("scm-poll", 4.minutes)(integ.pollableRepos.flatMap(_.traverse_(r =>
+        // 応答の遅い相手が 1 つあっても、ほかのリポジトリの確認を止めない
+        poll(r).void.timeout(ScmService.PollTimeout)
+          .handleErrorWith(e => Log.report(ErrorCode.ScmPollFailed, s"${r.id}: ${ScmApi.failure(e)}", e))
+      )))
     )
 }
 
@@ -482,6 +486,9 @@ object ScmService {
 
   /** 一括監視で、プルリクエストを続けて断られたら（403）、残りを試さず、トークンの権限の問題とみなす数。 */
   val DeniedPulls = 3
+
+  /** 1 つの登録（一括監視なら配下のリポジトリの全部）の確認に掛けてよい時間（続きは次の回）. */
+  val PollTimeout: FiniteDuration = 10.minutes
 
   /** 相手の API の回数の上限に当たったとき、次に読むまでの時間。 */
   val RateLimitWait: FiniteDuration = 15.minutes
@@ -505,6 +512,6 @@ object ScmService {
     case Some(403) => "権限がありません（トークンに読み取りの権限があるか確かめてください）"
     case Some(429) => "API の回数の上限に当たりました（15 分待ってから読みます）"
     case Some(s) => s"HTTP $s が返りました"
-    case None => Option(e.getMessage).getOrElse(e.toString).take(200)
+    case None => ScmApi.failure(e)
   }
 }

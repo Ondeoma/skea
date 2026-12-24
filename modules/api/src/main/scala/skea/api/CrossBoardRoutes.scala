@@ -62,9 +62,13 @@ final class CrossBoardRoutes(store: CrossBoardStore,
       }
     )
 
-  /** "ユーザ"に見せるカード（作業時間・ラベル・スプリント・優先度・コメント数（内部のものを含む）は出さない）。 */
+  /** "ユーザ"に見せるカード（窓口の画面に出ない、予定の日付・親子・種類・作業時間・ラベル・スプリント・優先度・コメント数は出さない）。 */
   private def forRequester(t: TaskDto): TaskDto =
     t.copy(
+      parentId = None,
+      startDate = None,
+      dueDate = None,
+      taskType = "",
       sprintId = None,
       spentMinutes = 0,
       labelIds = Nil,

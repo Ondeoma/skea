@@ -28,7 +28,9 @@ final case class ScmHookError(status: Int, detail: String) extends Exception(s"H
  * - Bitbucket: リポジトリ（/repositories/{ws/repo}/hooks）・ワークスペース（/workspaces/{ws}/hooks. 画面では作れない）
  * - spiwakawaka: リポジトリ（/api/repos/{ns/name}/hooks）. まとめての Webhook は無いので、一括監視では配下のリポジトリごとに登録する.
  */
-final class ScmHooks(http: Client[IO], api: ScmApi) {
+final class ScmHooks(client: Client[IO], api: ScmApi) {
+
+  private val http = ScmApi.bounded(client)
 
   /** spiwakawaka の一括監視で、登録するリポジトリの上限. */
   val MaxRepos = 200
@@ -209,6 +211,6 @@ object ScmHooks {
     case ScmHookError(403, _) => s"権限がありません（${permissionHint(p)}）"
     case ScmHookError(404, _) => "見つかりません（名前・URL と、トークンでその先を見られるかを確かめてください）"
     case ScmHookError(s, d) => s"HTTP $s: ${d.linesIterator.nextOption().getOrElse("").take(200)}"
-    case other => Option(other.getMessage).getOrElse(other.toString).take(200)
+    case other => ScmApi.failure(other)
   }
 }

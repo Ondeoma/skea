@@ -4,7 +4,7 @@ import sbirds.shared.FractionalIndex
 import io.circe.Json
 import io.circe.parser.parse
 
-import skea.shared.{Minutes, TaskKeyText}
+import skea.shared.{Minutes, ScmKeys, TaskKeyText}
 
 import java.time.LocalDate
 import java.util.UUID
@@ -21,22 +21,29 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(TaskKeys.parse("SKEA"), None)
   }
 
+  test("ScmKeys: 区切りと大文字・末尾の - をそろえ、キーの形でないものは断る") {
+    def clean(s: String) = ScmKeys.clean(ScmKeys(ScmKeys.split(s))).map(_.keys)
+    assertEquals(clean("new, old-\u3000NEW、A1"), Some(List("A1", "NEW", "OLD")))
+    assertEquals(clean(" "), Some(Nil))
+    List("NEW-1", "N", "1A", "ABCDEFGHIJK", "日本").foreach(k => assertEquals(clean(k), None, k))
+  }
+
   test("TaskKeyText: 本文の中の位置と、タスクの URL のパス") {
     assertEquals(
-      TaskKeyText.find("前 SKEA-12、LION-20 と SKEA-12"),
-      List(2 -> "SKEA-12", 10 -> "LION-20", 20 -> "SKEA-12")
+      TaskKeyText.find("前 SKEA-12、DEMO-20 と SKEA-12"),
+      List(2 -> "SKEA-12", 10 -> "DEMO-20", 20 -> "SKEA-12")
     )
     // 入力中: 半角・全角のスペース、句読点、行の終わりで区切る. 続きがあるかもしれないものは待つ
-    List("LION-20 ", "LION-20\u3000コメント", "LION-20、", "LION-20の件", "LION-20\u00a0", "LION-20").foreach(t =>
-      assertEquals(TaskKeyText.typed(t), List(0 -> "LION-20"), t)
+    List("DEMO-20 ", "DEMO-20\u3000コメント", "DEMO-20、", "DEMO-20の件", "DEMO-20\u00a0", "DEMO-20").foreach(t =>
+      assertEquals(TaskKeyText.typed(t), List(0 -> "DEMO-20"), t)
     )
-    List("LION-20-fix ", "LION-20a", "feature/LION-20 ", "LION-20.txt", "LION- ").foreach(t =>
+    List("DEMO-20-fix ", "DEMO-20a", "feature/DEMO-20 ", "DEMO-20.txt", "DEMO- ").foreach(t =>
       assertEquals(TaskKeyText.typed(t), Nil, t)
     )
-    assertEquals(TaskKeyText.ofPath("/tasks/lion-20"), Some("LION-20"))
-    assertEquals(TaskKeyText.ofPath("/p/LION/tasks/LION-20/"), Some("LION-20"))
-    assertEquals(TaskKeyText.ofPath("/api/tasks/LION-20"), None)
-    assertEquals(TaskKeyText.ofPath("/tasks/LION-20/history"), None)
+    assertEquals(TaskKeyText.ofPath("/tasks/demo-20"), Some("DEMO-20"))
+    assertEquals(TaskKeyText.ofPath("/p/DEMO/tasks/DEMO-20/"), Some("DEMO-20"))
+    assertEquals(TaskKeyText.ofPath("/api/tasks/DEMO-20"), None)
+    assertEquals(TaskKeyText.ofPath("/tasks/DEMO-20/history"), None)
   }
 
   test("RichText: 本文に置いたタスクへのリンク（taskMention）") {
@@ -44,10 +51,10 @@ class CoreSpec extends munit.FunSuite {
       s"""{"type":"doc","content":[{"type":"paragraph","content":[{"type":"taskMention","attrs":{"key":"$key"}},{"type":"text","text":" と同じ"}]}]}"""
     ).toOption.get
     assertEquals(
-      RichText.toHtml(doc("LION-20")),
-      """<p><a class="task-ref" href="/tasks/LION-20">LION-20</a> と同じ</p>"""
+      RichText.toHtml(doc("DEMO-20")),
+      """<p><a class="task-ref" href="/tasks/DEMO-20">DEMO-20</a> と同じ</p>"""
     )
-    assertEquals(RichText.toPlain(doc("LION-20")), "LION-20 と同じ")
+    assertEquals(RichText.toPlain(doc("DEMO-20")), "DEMO-20 と同じ")
     assertEquals(RichText.toHtml(doc("<b>")), "<p> と同じ</p>")
   }
 
@@ -188,12 +195,12 @@ class CoreSpec extends munit.FunSuite {
       """<h1>見出し</h1><ul><li><p>a</p></li><li><p><strong>b</strong></p></li></ul><p>本文 <a href="https://example.com" target="_blank" rel="noopener noreferrer nofollow">リンク</a></p>"""
     )
     assert(RichText.isBlank(RichText.fromPlain("  ")))
-    // 表（TI-1 のコメントのように行末に「  」が付いていても）は表として描く
+    // 表（行末に「  」が付いていても）は表として描く
     assertEquals(
       RichText.toHtml(RichText.fromMarkdown("| 画面 | 修正前 |  \n|---|---|  \n| 一覧 | `x` |")),
       "<table><tbody><tr><th><p>画面</p></th><th><p>修正前</p></th></tr><tr><td><p>一覧</p></td><td><p><code>x</code></p></td></tr></tbody></table>"
     )
-    // 見出しの形でない「#」で始まる行で止まらない（以前は同じ行を繰り返してメモリを使い果たした）
+    // 見出しの形でない「#」で始まる行で止まらない
     assertEquals(
       RichText.toHtml(RichText.fromMarkdown("#123 の続き\n#!/bin/sh\n####### 7つ\n本文")),
       "<p>#123 の続き<br>#!/bin/sh<br>####### 7つ<br>本文</p>"
@@ -326,20 +333,21 @@ class CoreSpec extends munit.FunSuite {
     )
     def doc(blocks: Json*) = Json.obj("type" -> Json.fromString("doc"), "content" -> Json.fromValues(blocks))
     // 見つからなかった添付の名前の中の課題キーは、課題リンクの差し替えで変えない（印あり・印なしとも）
-    val clip = doc(para(text("📎 OA-385対応.png")), para(text("📎 OA-385対応.png", Some("jira-attachment:OA-385対応.png"))))
-    assertEquals(ImportLinks.rewrite(clip, Map("OA-385" -> "INS-1258")), None)
+    val clip =
+      doc(para(text("📎 OLD-385対応.png")), para(text("📎 OLD-385対応.png", Some("jira-attachment:OLD-385対応.png"))))
+    assertEquals(ImportLinks.rewrite(clip, Map("OLD-385" -> "NEW-1258")), None)
     // ほかの文の課題キーは、今までどおり差し替える
-    assert(ImportLinks.rewrite(doc(para(text("OA-385 を見る"))), Map("OA-385" -> "INS-1258")).isDefined)
+    assert(ImportLinks.rewrite(doc(para(text("OLD-385 を見る"))), Map("OLD-385" -> "NEW-1258")).isDefined)
     // 前の取り込みで差し替えてしまったもの
-    val broken = doc(para(text("📎 "), text("INS-1258", Some("/tasks/INS-1258")), text("対応.png")))
-    val files = Map("OA-385対応.png" -> JiraWiki.Embed("/api/attachments/i1", image = true))
+    val broken = doc(para(text("📎 "), text("NEW-1258", Some("/tasks/NEW-1258")), text("対応.png")))
+    val files = Map("OLD-385対応.png" -> JiraWiki.Embed("/api/attachments/i1", image = true))
     assertEquals(JiraWiki.resolveAttachments(broken, files.get), None)
-    val (out, n) = JiraWiki.resolveAttachments(broken, files.get, Map("INS-1258" -> "OA-385").get).get
+    val (out, n) = JiraWiki.resolveAttachments(broken, files.get, Map("NEW-1258" -> "OLD-385").get).get
     assertEquals(n, 1)
-    assertEquals(RichText.toHtml(out), """<img src="/api/attachments/i1" alt="OA-385対応.png" loading="lazy">""")
+    assertEquals(RichText.toHtml(out), """<img src="/api/attachments/i1" alt="OLD-385対応.png" loading="lazy">""")
     // ふつうの文の中の課題リンクは、添付の名前として扱わない
-    val prose = doc(para(text("📎 は "), text("INS-1258", Some("/tasks/INS-1258")), text(" を見て")))
-    assertEquals(JiraWiki.resolveAttachments(prose, files.get, Map("INS-1258" -> "OA-385").get), None)
+    val prose = doc(para(text("📎 は "), text("NEW-1258", Some("/tasks/NEW-1258")), text(" を見て")))
+    assertEquals(JiraWiki.resolveAttachments(prose, files.get, Map("NEW-1258" -> "OLD-385").get), None)
   }
 
   test("Automation: 条件と差し込みの値") {

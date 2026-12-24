@@ -1,5 +1,6 @@
 package skea.api
 
+import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
@@ -54,6 +55,30 @@ class CommentRulesSpec extends ApiDbSuite {
       mine <- env.post(rt, s"$help/comments", text("ユーザの返信")).map(cidOf)
       reply <- env.post(at, s"/api/tasks/$tkey/comments", text("エージェントの返信")).map(cidOf)
       memo <- env.post(at, s"/api/tasks/$tkey/comments", CommentReq("内部".asJson, Some(true)).asJson).map(cidOf)
+
+      // "ユーザ"が内部メモの添付の URL を返信に書いても、添付は公開にならない（エージェントが書けば公開になる）
+      t <- env.get(at, s"/api/tasks/$tkey").map(_._2.as[TaskDetailDto].toOption.get.task)
+      file <- env.tasks.addAttachment(t.id, s"test/$tkey", "社内.png", 10, "image/png", "", agent.id, internal = true)
+      image = Json.obj(
+        "type" -> "doc".asJson,
+        "content" -> Json.arr(Json.obj(
+          "type" -> "image".asJson,
+          "attrs" -> Json.obj("src" -> s"/api/attachments/$file".asJson)
+        ))
+      )
+      isInternal = env.tasks.attachment(file).map(_.exists(_.internal))
+      shown <- env.post(rt, s"$help/comments", CommentReq(image).asJson)
+      _ = assert(shown._1.isSuccess, shown._2.noSpaces)
+      _ <- isInternal.map(assertEquals(_, true))
+      // 閲覧だけのエージェントは、窓口からも返信できない
+      v <- env.user("見るだけ 六子")
+      (viewer, vt) = v
+      _ <- env.put(ot, s"/api/projects/$pid/members", SetMemberReq(viewer.id, "view").asJson)
+      _ <- env.post(vt, s"$help/comments", text("だめ")).map(r => assertEquals(r._1, Status.Forbidden))
+      pub <- env.post(at, s"/api/tasks/$tkey/comments", CommentReq(image).asJson)
+      _ = assert(pub._1.isSuccess, pub._2.noSpaces)
+      _ <- isInternal.map(assertEquals(_, false))
+      _ <- List(shown, pub).traverse_(r => env.delete(ot, s"/api/comments/${cidOf(r)}"))
 
       // 既定: エージェントはでき、"ユーザ"はできない
       d0 <- detail(rt)

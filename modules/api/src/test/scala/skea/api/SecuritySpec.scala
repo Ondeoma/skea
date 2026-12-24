@@ -1,10 +1,8 @@
 package skea.api
 
-import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
-import skea.core.*
 import skea.shared.*
 
 import java.util.UUID

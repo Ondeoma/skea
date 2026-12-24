@@ -35,6 +35,8 @@ def state(r: SharedRepoDto): String =
       <p class="muted small">システム管理者がつないだリポジトリです。このプロジェクトで何も設定しなくても、タスクIDのあるコミットなどがリンクされます。</p>
       <div v-for="r in d.shared" class="row small shared"><b>{{ RepoList.label(r.provider) }}</b><a :href="Fmt.href(r.webUrl)" target="_blank" rel="noopener">{{ RepoList.rangeName(r.name, r.allRepos) }}</a>
         <span :class='if (r.failing) "error" else "muted"'>{{ state(r) }}</span></div>
+      <p class="small">カスタムフィールドの値から探す移行元のキー：<b>{{ if (d.keys.isEmpty) "なし" else d.keys.mkString("、") }}</b>
+        <span class="muted">（追加はシステム管理者に頼んでください）</span></p>
       <ScmUsageEditor :usage="d.usage" :onSave="u => save(s, u)" />
     </div>
     <h3>このプロジェクトだけの連携</h3>

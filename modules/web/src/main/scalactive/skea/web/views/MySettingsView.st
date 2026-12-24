@@ -161,7 +161,7 @@ val personalNote: String = "自分だけが使うタスクのテンプレート�
       <p><PushToggle /></p>
       <p class="muted small">画面内の通知はすべて届きます。メールでも受け取る種類を選んでください。</p>
       <div class="chips">
-        <label v-for="p in s.prefs" class="chip"><input type="checkbox" :checked="p.email" @change="setPref(s, p.kind, Dom.checked(event))"> {{ NotificationKind.label(p.kind) }}</label>
+        <label v-for="p in s.prefs" class="chip"><input type="checkbox" :checked="p.email" @change="setPref(s, p.kind, event.checked)"> {{ NotificationKind.label(p.kind) }}</label>
       </div>
     </section>
 
@@ -178,7 +178,7 @@ val personalNote: String = "自分だけが使うタスクのテンプレート�
       <template v-if="isChat(l) && l.connected">
         <p class="muted small">{{ l.name }} にも送る種類:</p>
         <div class="chips">
-          <label v-for="p in s.prefs" class="chip"><input type="checkbox" :checked="p.chat" @change="setPref(s, p.kind, Dom.checked(event), true)"> {{ NotificationKind.label(p.kind) }}</label>
+          <label v-for="p in s.prefs" class="chip"><input type="checkbox" :checked="p.chat" @change="setPref(s, p.kind, event.checked, true)"> {{ NotificationKind.label(p.kind) }}</label>
         </div>
       </template>
     </section>

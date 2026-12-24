@@ -176,6 +176,4 @@ trait TaskScmStore extends TxStore {
             where repo_name = $repoName and head_sha = $sha and""" ++ reachable(fr0"task_pull", repoId)).update.run
     )
   }
-
-  /** キーの一覧から、そのプロジェクトのタスクを探す。 */
 }

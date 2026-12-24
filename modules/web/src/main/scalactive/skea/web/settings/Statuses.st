@@ -44,8 +44,8 @@ val catOpts: List[Opt] = StatusCategory.all.map(c => Opt(c, StatusCategory.label
     <h2>ステータス</h2>
     <p class="muted small">カンバンの列になります（上から左→右の順）。カテゴリが「完了」のステータスにしたタスクは完了扱いになります。</p>
     <div v-for="st in statuses" :key="st.id" class="row srow">
-      <input type="color" :value="st.color" :disabled="Store.isProjectAdmin.mapC(!_)" @change="save(st, st.name, st.category, Dom.value(event))">
-      <input type="text" :value="st.name" :disabled="Store.isProjectAdmin.mapC(!_)" @change="save(st, Dom.value(event), st.category, st.color)">
+      <input type="color" :value="st.color" :disabled="Store.isProjectAdmin.mapC(!_)" @change="save(st, st.name, st.category, event.value)">
+      <input type="text" :value="st.name" :disabled="Store.isProjectAdmin.mapC(!_)" @change="save(st, event.value, st.category, st.color)">
       <Combo :options="catOpts" :value="st.category" :small="true" :disabled="!Store.isProjectAdmin.v" :onChange="v => save(st, st.name, v, st.color)" />
       <template v-if="Store.isProjectAdmin">
         <button class="ghost small" @click="move(st, -1)">↑</button><button class="ghost small" @click="move(st, 1)">↓</button>

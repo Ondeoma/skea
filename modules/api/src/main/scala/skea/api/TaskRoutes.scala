@@ -61,10 +61,12 @@ final class TaskRoutes(tasks: TaskStore,
     case req @ PUT -> Root / "api" / "tasks" / id / "draft" => putTaskDraft(req, id)
     case req @ DELETE -> Root / "api" / "tasks" / id / "draft" => deleteTaskDraft(req, id)
     case req @ PUT -> Root / "api" / "comments" / UuidVar(cid) => putComment(req, cid)
+    case req @ PUT -> Root / "api" / "comments" / UuidVar(cid) / "internal" => putCommentInternal(req, cid)
     case req @ DELETE -> Root / "api" / "comments" / UuidVar(cid) => deleteComment(req, cid)
     case req @ GET -> Root / "api" / "tasks" / id / "attachments" => getTaskAttachments(req, id)
     case req @ POST -> Root / "api" / "tasks" / id / "attachments" => postTaskAttachments(req, id)
     case req @ GET -> Root / "api" / "attachments" / UuidVar(aid) => getAttachment(req, aid)
+    case req @ PUT -> Root / "api" / "attachments" / UuidVar(aid) / "internal" => putAttachmentInternal(req, aid)
     case req @ DELETE -> Root / "api" / "attachments" / UuidVar(aid) => deleteAttachment(req, aid)
     case req @ GET -> Root / "api" / "tasks" / id / "automations" => getTaskAutomations(req, id)
     case req @ POST -> Root / "api" / "tasks" / id / "automations" / UuidVar(rid) / "run" =>
@@ -431,6 +433,17 @@ final class TaskRoutes(tasks: TaskStore,
       }
     )
 
+  /** コメントを、窓口の"ユーザ"に見せるかを切り替える. */
+  private def putCommentInternal(req: Request[IO], cid: UUID): IO[Response[IO]] =
+    authed(req)(s =>
+      tasks.comment(cid).flatMap {
+        case None => err(ErrorCode.CommentNotFound)
+        case Some(c) => respond(access.task(s, c.taskId.toString, Role.Edit))((t, _) =>
+            body[InternalReq](req)(r => respond(svc.setCommentInternal(Op(s), t, c, r.internal))(Ok(_)))
+          )
+      }
+    )
+
   private def deleteComment(req: Request[IO], cid: UUID): IO[Response[IO]] =
     authed(req)(s =>
       tasks.commentAuthor(cid).flatMap {
@@ -463,6 +476,26 @@ final class TaskRoutes(tasks: TaskStore,
         case Some(a) =>
           respond(access.task(s, a.taskId.toString, Role.View))((_, _) =>
             files.download(a.key, a.fileName, a.contentType)
+          )
+      }
+    )
+
+  /** 添付を、窓口の"ユーザ"に見せるかを切り替える. */
+  private def putAttachmentInternal(req: Request[IO], aid: UUID): IO[Response[IO]] =
+    authed(req)(s =>
+      tasks.attachment(aid).flatMap {
+        case None => err(ErrorCode.AttachmentNotFound)
+        case Some(a) =>
+          respond(access.task(s, a.taskId.toString, Role.Edit))((t, _) =>
+            body[InternalReq](req)(r =>
+              (tasks.setAttachmentInternal(aid, r.internal) *>
+                hub.touched(
+                  Op(s),
+                  t,
+                  "attachments",
+                  (if r.internal then "hidden" else "published") -> a.fileName.asJson
+                )).whenA(a.internal != r.internal) *> NoContent()
+            )
           )
       }
     )

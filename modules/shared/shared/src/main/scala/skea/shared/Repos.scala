@@ -84,6 +84,22 @@ object ScmUsage {
   }
 }
 
+/** 共通の接続で、カスタムフィールドの値から探してよい移行元のキー（NEW-123 の NEW）. プロジェクトごとにシステム管理者が登録する. */
+final case class ScmKeys(keys: List[String]) derives Encoder.AsObject, Decoder
+
+object ScmKeys {
+  val Max = 100
+
+  /** 書いた文字を分ける（空白〈全角も〉・読点・カンマ区切り）. */
+  def split(text: String): List[String] = text.split("[\\s\u3000,、，]+").toList.filter(_.nonEmpty)
+
+  /** 入力をそろえる（大文字にし、末尾の - と重複を除いて並べる）. 正しくなければ None. */
+  def clean(k: ScmKeys): Option[ScmKeys] = {
+    val keys = k.keys.map(_.trim.toUpperCase.stripSuffix("-")).filter(_.nonEmpty).distinct.sorted
+    Option.when(keys.size <= Max && keys.forall(_.matches("[A-Z][A-Z0-9]{1,9}")))(ScmKeys(keys))
+  }
+}
+
 /** プロジェクトの設定に出す、共通の接続（トークン・Webhook の URL・秘密の値は含めない）. */
 final case class SharedRepoDto(provider: String,
                                name: String,
@@ -93,13 +109,21 @@ final case class SharedRepoDto(provider: String,
                                lastHookAt: Option[Timestamp],
                                failing: Boolean) derives Encoder.AsObject, Decoder
 
-final case class ProjectScmDto(usage: ScmUsage, shared: List[SharedRepoDto]) derives Encoder.AsObject, Decoder
+/** keys は、共通の接続でフィールドの値から探す移行元のキー. */
+final case class ProjectScmDto(usage: ScmUsage, shared: List[SharedRepoDto], keys: List[String])
+  derives Encoder.AsObject, Decoder
 
 /** 管理画面の、共通の接続と結び付いているタスク・プロジェクトの数. */
 final case class AdminRepoDto(repo: RepoDto, tasks: Int, projects: Int) derives Encoder.AsObject, Decoder
 
-/** 管理画面の、プロジェクトごとの使い方. ownRepos はそのプロジェクトだけの連携の数. */
-final case class AdminScmProjectDto(projectId: UUID, key: String, name: String, usage: ScmUsage, ownRepos: Int)
+/** 管理画面の、プロジェクトごとの使い方（メンバーでないものも）. ownRepos はそのプロジェクトだけの連携の数、visible は自分が開けるか. */
+final case class AdminScmProjectDto(projectId: UUID,
+                                    key: String,
+                                    name: String,
+                                    usage: ScmUsage,
+                                    keys: List[String],
+                                    ownRepos: Int,
+                                    visible: Boolean)
   derives Encoder.AsObject, Decoder
 
 final case class AdminScmDto(repos: List[AdminRepoDto], projects: List[AdminScmProjectDto]) derives Encoder.AsObject,

@@ -265,7 +265,7 @@ def projectKey = Store.meta.mapC(_.map(_.project.key).getOrElse(""))
             <Combo :live="Some(memberOpts(s))" :shows="Some(personShows(s, n))" clearLabel="（空にする）" :small="true"
               :onChange="v => s.people := s.people.v.updated(n, v)" />
             <input v-if="personShows(s, n).mapC(_ == NewPerson)" type="text" class="small" maxlength="100" placeholder="作る人の名前"
-              :value="newName(s, n)" @input="s.newNames := s.newNames.v.updated(n, Dom.value(event))">
+              :value="newName(s, n)" @input="s.newNames := s.newNames.v.updated(n, event.value)">
           </div>
         </div>
       </template>

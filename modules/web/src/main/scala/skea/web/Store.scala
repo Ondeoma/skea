@@ -164,7 +164,6 @@ object Store {
 
   /** 変更を確認する. 自分以外（または自動化・API）の変更はトーストで知らせる. */
   def poll(): Unit = if (me.v.isDefined) {
-    lastPoll = js.Date.now()
     meta.v.foreach { m =>
       Api.changes(m.project.id, since).foreach { c =>
         if (c.events.nonEmpty) {
@@ -194,42 +193,16 @@ object Store {
 
   // ---------------------------------------------------------------- 即時の反映（SSE）
 
-  private var stream: Option[dom.EventSource] = None
-  private var streamFor: Option[UUID] = None
-  private var pending: Option[Int] = None
-  private var lastPoll = 0.0
-
-  /** 知らせが続けて届いてもまとめて1回だけ取りに行く. */
-  private def soon(): Unit =
-    if (pending.isEmpty) pending = Some(dom.window.setTimeout(() => { pending = None; poll() }, 250))
-
-  private def live: Boolean = stream.exists(_.readyState == dom.EventSource.OPEN)
-
   /** 表示中のプロジェクトの変更と、自分への通知の知らせを受ける（プロジェクトが変わったらつなぎ直す）. */
-  def connect(): Unit = if (me.v.isDefined) {
-    val pid = meta.v.map(_.project.id)
-    if (stream.isEmpty || streamFor != pid) {
-      stream.foreach(_.close())
-      val es = new dom.EventSource("/api/stream" + pid.fold("")(p => s"?projectId=$p"))
-      es.addEventListener("change", (_: dom.MessageEvent) => soon())
-      es.addEventListener("notify", (_: dom.MessageEvent) => soon())
-      stream = Some(es)
-      streamFor = pid
-    }
-  }
+  private val live = new sbirds.web.LiveStream(
+    () => Option.when(me.v.isDefined)("/api/stream" + meta.v.fold("")(m => s"?projectId=${m.project.id}")),
+    () => poll(),
+    delay = 250
+  )
 
-  def startSync(): Unit = {
-    // SSE でつながっている間は、念のため60秒ごとにだけ確認する
-    dom.window.setInterval(
-      () =>
-        if (dom.document.visibilityState.toString == "visible" && (!live || js.Date.now() - lastPoll > 60000)) poll(),
-      15000
-    )
-    dom.document.addEventListener(
-      "visibilitychange",
-      (_: dom.Event) => if (dom.document.visibilityState.toString == "visible") poll()
-    )
-  }
+  def connect(): Unit = live.connect()
+
+  def startSync(): Unit = live.start()
 
 }
 

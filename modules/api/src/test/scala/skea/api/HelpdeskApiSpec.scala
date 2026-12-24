@@ -949,7 +949,8 @@ class HelpdeskApiSpec extends ApiDbSuite {
       _ <- env.put(at, s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(true, false, Nil).asJson)
       _ <- env.put(at, s"/api/projects/$pid/members", SetMemberReq(u.id, Roles.Requester).asJson)
       // 出していなければ、優先度・期日は無視する（既定の優先度・期日なし）
-      off <- env.post(rt, s"/api/help/projects/$pid/tasks", req.asJson).map(_._2.hcursor.get[String]("key").toOption.get)
+      off <-
+        env.post(rt, s"/api/help/projects/$pid/tasks", req.asJson).map(_._2.hcursor.get[String]("key").toOption.get)
       t0 <- made(at, off)
       _ = assertEquals((t0.priority, t0.dueDate), (Priority.Medium, None))
       // 知らない標準の項目は設定できない

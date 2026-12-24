@@ -41,6 +41,7 @@ final class ScmRoutes(integ: IntegrationStore,
     case req @ GET -> Root / "api" / "admin" / "scm" / "alerts" => getAdminAlerts(req)
     case req @ POST -> Root / "api" / "admin" / "scm" / "repos" => postAdminRepos(req)
     case req @ PUT -> Root / "api" / "admin" / "scm" / "projects" => putAdminProjects(req)
+    case req @ PUT -> Root / "api" / "admin" / "scm" / "projects" / UuidVar(pid) / "keys" => putAdminKeys(req, pid)
     case req @ POST -> Root / "api" / "admin" / "scm" / "repos" / UuidVar(id) / "share" => postShare(req, id)
     case req @ POST -> Root / "api" / "admin" / "scm" / "repos" / UuidVar(id) / "unshare" => postUnshare(req, id)
   }
@@ -216,12 +217,13 @@ final class ScmRoutes(integ: IntegrationStore,
 
   private def getProjectScm(req: Request[IO], pid: UUID): IO[Response[IO]] =
     withProject(req, pid, Role.Admin)((_, _) =>
-      (store.usage(pid), integ.sharedRepos).flatMapN((u, rs) =>
+      (store.usage(pid), integ.sharedRepos, store.keys(pid)).flatMapN((u, rs, keys) =>
         Ok(ProjectScmDto(
           u,
           rs.map(r =>
             SharedRepoDto(r.provider, r.name, r.webUrl, r.allRepos, r.lastPolledAt, r.lastHookAt, r.lastError.isDefined)
-          )
+          ),
+          keys
         ))
       )
     )
@@ -243,8 +245,15 @@ final class ScmRoutes(integ: IntegrationStore,
 
   private def getAdminScm(req: Request[IO]): IO[Response[IO]] =
     admin(req)(s =>
-      (integ.sharedRepos, store.linkCounts, projects.list(s, includeArchived = false), store.usages, integ.ownRepos)
-        .flatMapN { (rs, counts, ps, usages, own) =>
+      (
+        integ.sharedRepos,
+        store.linkCounts,
+        projects.adminList(s).map(_.filterNot(_.archived)),
+        store.usages,
+        store.allKeys,
+        integ.ownRepos
+      )
+        .flatMapN { (rs, counts, ps, usages, keys, own) =>
           val ownCount = own.flatMap(_.projectId).groupMapReduce(identity)(_ => 1)(_ + _)
           Ok(AdminScmDto(
             rs.map { r =>
@@ -257,7 +266,9 @@ final class ScmRoutes(integ: IntegrationStore,
                 p.key,
                 p.name,
                 usages.getOrElse(p.id, ScmUsage.default),
-                ownCount.getOrElse(p.id, 0)
+                keys.getOrElse(p.id, Nil),
+                ownCount.getOrElse(p.id, 0),
+                p.visible
               )
             )
           ))
@@ -272,8 +283,24 @@ final class ScmRoutes(integ: IntegrationStore,
   private def putAdminProjects(req: Request[IO]): IO[Response[IO]] =
     admin(req)(s =>
       body[List[ProjectScmReq]](req)(rs =>
-        projects.list(s, includeArchived = true).map(_.map(_.id).toSet).flatMap(ids =>
+        projects.adminList(s).map(_.map(_.id).toSet).flatMap(ids =>
           if rs.forall(r => ids(r.projectId)) then setUsages(s, rs) else err(ErrorCode.ProjectNotFound)
+        )
+      )
+    )
+
+  /** 共通の接続でフィールドの値から探す、移行元のキーを登録する（置き換え）. すでに結び付いたものは変えない. */
+  private def putAdminKeys(req: Request[IO], pid: UUID): IO[Response[IO]] =
+    admin(req)(s =>
+      body[ScmKeys](req)(r =>
+        (projects.find(pid), store.keys(pid)).flatMapN((p, now) =>
+          (p, ScmKeys.clean(r)) match {
+            case (None, _) => err(ErrorCode.ProjectNotFound)
+            case (_, None) => err(ErrorCode.ScmKeysInvalid)
+            case (_, Some(k)) =>
+              (store.setKeys(pid, k.keys) *> activity.auditBy(s, "project.scm_keys", pid, k.asJson))
+                .whenA(k.keys != now) *> NoContent()
+          }
         )
       )
     )

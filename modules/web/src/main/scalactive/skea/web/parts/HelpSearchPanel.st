@@ -182,16 +182,16 @@ def hasMore(s: State) = computed { !s.loading.v && s.hits.v.count(!_.fuzzy) < s.
           <div class="row range"><input type="date" v-model="s.updatedFrom"><span>〜</span><input type="date" v-model="s.updatedTo"></div></div>
         <div class="field wide"><span>そのほか</span>
           <div class="row checks">
-            <label><input type="checkbox" :checked="s.attachment.v" @change="s.attachment := Dom.checked(event)"> 添付がある</label>
-            <label><input type="checkbox" :checked="s.replies.v" @change="s.replies := Dom.checked(event)"> 返信がある</label>
-            <label><input type="checkbox" :checked="s.watching.v" @change="s.watching := Dom.checked(event)"> 通知を受け取っている</label>
+            <label><input type="checkbox" :checked="s.attachment.v" @change="s.attachment := event.checked"> 添付がある</label>
+            <label><input type="checkbox" :checked="s.replies.v" @change="s.replies := event.checked"> 返信がある</label>
+            <label><input type="checkbox" :checked="s.watching.v" @change="s.watching := event.checked"> 通知を受け取っている</label>
           </div></div>
         <label v-for="f in s.form" :key="f.id" class="field"><span>{{ f.name }}</span>
-          <select v-if="f.options.nonEmpty" :value="fieldVal(s, f)" @change="setFieldVal(s, f, Dom.value(event))">
+          <select v-if="f.options.nonEmpty" :value="fieldVal(s, f)" @change="setFieldVal(s, f, event.value)">
             <option value="">指定なし</option>
             <option v-for="o in f.options" :key="o" :value="o">{{ o }}</option>
           </select>
-          <input v-else type="text" :value="fieldVal(s, f)" placeholder="含む文字" @input="setFieldVal(s, f, Dom.value(event))"></label>
+          <input v-else type="text" :value="fieldVal(s, f)" placeholder="含む文字" @input="setFieldVal(s, f, event.value)"></label>
         <label class="field"><span>並び順</span>
           <select v-model="s.order">
             <option v-for="o in HelpQuery.orders" :key="o._1" :value="o._1">{{ o._2 }}</option>

@@ -27,18 +27,9 @@ val groups: List[(String, List[(String, String)])] = List(
   "自動化と連携" -> List("import" -> "取り込み（CSV・Jira）", "automations" -> "自動化", "webhooks" -> "Webhook", "repos" -> "リポジトリ連携"),
 )
 
-/** 狭い画面（メニューが横に並ぶ）では、今の項目のメニューが見えるように横にずらす. */
-def showActive(): Unit = org.scalajs.dom.window.setTimeout(() =>
-  Option(org.scalajs.dom.document.querySelector(".side-nav .router-link-active")).foreach { a =>
-    val el = a.asInstanceOf[org.scalajs.dom.html.Element]
-    val nav = el.closest(".side-nav").asInstanceOf[org.scalajs.dom.html.Element]
-    if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = el.offsetLeft - nav.offsetLeft - (nav.clientWidth - el.offsetWidth) / 2
-  }, 0)
-
 def mounted(): Unit = {
   pageTitle("設定")
-  showActive()
-  watch(Router.href, false)((_, _) => showActive())
+  sbirds.web.SideNav.follow()
 }
 </script>
 

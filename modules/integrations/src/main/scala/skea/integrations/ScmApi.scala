@@ -10,10 +10,12 @@ import org.http4s.headers.Authorization
 import java.time.{Instant, OffsetDateTime}
 
 /** 各サービスの REST API で、最近のコミット（Webhook を設定できない環境向けのポーリング）と、過去の分（コミット・プルリクエスト・ブランチ）を読む。 */
-final class ScmApi(http: Client[IO]) {
+final class ScmApi(client: Client[IO]) {
+
+  private val http = ScmApi.bounded(client)
 
   /** Webhook の登録（ScmHooks）. */
-  val hooks: ScmHooks = new ScmHooks(http, this)
+  val hooks: ScmHooks = new ScmHooks(client, this)
 
   /** API の URL（未指定ならサービスの既定。spiwakawaka は Web の URL の origin。そこに /api/repos/… が付く）。 */
   def apiBase(p: ScmProvider, webUrl: String, apiUrl: Option[String]): String =
@@ -135,15 +137,15 @@ final class ScmApi(http: Client[IO]) {
   /** 1 ページずつ読む. next が次のページ（無ければ終わり）. keep が false になった要素が出たら、そこで終える（古いものまで来た）. */
   private def pages[A](first: String, max: Int, auth: Header.ToRaw)(read: Json => (List[A], Option[String]))(
     keep: A => Boolean): IO[List[A]] = {
-    def go(url: String, acc: Vector[A]): IO[Vector[A]] =
+    def go(url: String, acc: Vector[A], page: Int): IO[Vector[A]] =
       get(url, auth).flatMap { j =>
         val (items, next) = read(j)
         val kept = items.takeWhile(keep)
         val all = acc ++ kept
-        if all.size >= max || kept.size < items.size then IO.pure(all.take(max))
-        else next.fold(IO.pure(all))(go(_, all))
+        if all.size >= max || kept.size < items.size || page >= ScmApi.MaxPages then IO.pure(all.take(max))
+        else next.filter(_ != url).fold(IO.pure(all))(go(_, all, page + 1))
       }
-    go(first, Vector.empty).map(_.toList)
+    go(first, Vector.empty, 1).map(_.toList)
   }
 
   /** ページ番号で送る API（GitHub・GitLab）: 件数が per に満たなければ終わり. */
@@ -154,7 +156,8 @@ final class ScmApi(http: Client[IO]) {
         val items = j.asArray.toList.flatten.flatMap(item)
         val kept = items.takeWhile(keep)
         val all = acc ++ kept
-        if all.size >= max || kept.size < items.size || j.asArray.forall(_.size < per) then IO.pure(all.take(max))
+        if all.size >= max || kept.size < items.size || j.asArray.forall(_.size < per) || page >= ScmApi.MaxPages
+        then IO.pure(all.take(max))
         else go(page + 1, all)
       }
     go(1, Vector.empty).map(_.toList)
@@ -384,5 +387,33 @@ final class ScmApi(http: Client[IO]) {
       case ScmProvider.Spiwakawaka =>
         get(s"$base/api/repos/$name/branches", a).map(_.asArray.toList.flatten.flatMap(named).take(max))
     }
+  }
+}
+
+object ScmApi {
+
+  /** 続けて読むページの数の上限（相手が空のページや同じ続きを返し続けても、終わるようにする. いちばん多い 5000 件でも 100 ページ）. */
+  val MaxPages = 100
+
+  /** 応答の本文の上限. */
+  private val MaxBody = 32L * 1024 * 1024
+
+  /** 応答の本文に上限を掛ける（相手の返す大きな本文で、メモリを使い切らせない）. */
+  private[integrations] def bounded(http: Client[IO]): Client[IO] =
+    Client(req =>
+      http.run(req).map(res =>
+        res.withBodyStream(
+          res.body.chunks.evalMapAccumulate(0L) { (n, c) =>
+            val m = n + c.size
+            IO.raiseWhen(m > MaxBody)(new java.io.IOException("応答が大きすぎます")).as((m, c))
+          }.flatMap((_, c) => fs2.Stream.chunk(c))
+        )
+      )
+    )
+
+  /** つながらない・読めないときの失敗のわけ（画面に出す）. 例外の文は、つなごうとした IP や応答の中身を含みうるので出さない. */
+  def failure(e: Throwable): String = e match {
+    case _: java.util.concurrent.TimeoutException => "時間内に応答がありませんでした"
+    case _ => s"つながらないか、応答を読めませんでした（${e.getClass.getSimpleName}）"
   }
 }

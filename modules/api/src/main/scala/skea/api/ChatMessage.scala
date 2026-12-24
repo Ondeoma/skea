@@ -1,7 +1,7 @@
 package skea.api
 
 import io.circe.{ACursor, Json}
-import skea.shared.EventKind
+import skea.shared.{EventKind, EventText}
 
 /**
  * イベント（Webhook の本文と同じ JSON）を、チャット（stui）に投稿する文にする。
@@ -76,7 +76,8 @@ object ChatMessage {
       case EventKind.StatusChanged =>
         task("🔄", s"$actor がステータスを「${str(d, "from")}」から「${str(d, "to")}」に変えました")
       case EventKind.CommentAdded => task("💬", s"$actor がコメントしました\n${quote(str(d, "text"))}")
-      case EventKind.CommentUpdated => task("💬", s"$actor がコメントを編集しました")
+      case EventKind.CommentUpdated =>
+        task("💬", s"$actor がコメントを${EventText.commentChange(d.focus.getOrElse(io.circe.Json.Null))}")
       case EventKind.CommentDeleted => task("💬", s"$actor がコメントを削除しました")
       case EventKind.WorklogAdded =>
         val m = d.get[Int]("minutes").toOption.map(minutes).getOrElse("")

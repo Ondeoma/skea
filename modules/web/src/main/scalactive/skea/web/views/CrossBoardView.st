@@ -219,7 +219,7 @@ def colClass(key: String) = Dnd.zoneClass(key, "col")
       <ol>
         <li v-for="ci in orderedColumns(s).mapC(_.zipWithIndex)" :key="ci._1.key" :class='if (s.hidden.v.contains(ci._1.key)) "cpill off" else "cpill"'>
           <button class="mv" @click="moveColumn(s, ci._2, -1)" title="左へ">‹</button>
-          <label class="check"><input type="checkbox" :checked="isShown(s, ci._1.key)" @change="toggleColumn(s, ci._1.key, Dom.checked(event))">
+          <label class="check"><input type="checkbox" :checked="isShown(s, ci._1.key)" @change="toggleColumn(s, ci._1.key, event.checked)">
             <span class="swatch" :style='"background:" + ci._1.color'></span>{{ ci._1.name }}</label>
           <button class="mv" @click="moveColumn(s, ci._2, 1)" title="右へ">›</button>
         </li>
