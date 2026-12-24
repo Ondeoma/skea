@@ -6,7 +6,7 @@ import sbirds.db.IdpAvatar
 import java.util.UUID
 
 /** アイコンの sruru との連携（表示の URL の切り替え）. TEST_DATABASE_URL がなければ飛ばす。 */
-class AvatarSyncSpec extends sbirds.testkit.DbSuite("skea") {
+class AvatarSyncSpec extends DbSuite {
 
   withDb("アイコンを sruru と連携しているあいだは IdP のアイコンを出し、OFF に戻すと登録したアイコンに戻る") { xa =>
     val users = new UserStore(xa)

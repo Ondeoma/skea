@@ -18,7 +18,7 @@ import java.util.UUID
  * DB を使う API のテストの共通部分（DB の用意・本番と同じ組み立てのルート・リクエストの送り方）。
  * TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54339/skea_test）。
  */
-abstract class ApiDbSuite extends sbirds.testkit.DbSuite("skea") {
+abstract class ApiDbSuite extends DbSuite {
 
   protected val publicUrl = "http://localhost:8090"
 

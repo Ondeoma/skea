@@ -10,7 +10,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 /** DB を使うテスト。TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54339/skea_test）。 */
-class StoreSpec extends sbirds.testkit.DbSuite("skea") {
+class StoreSpec extends DbSuite {
 
   /** ストアをそろえて渡すテスト（DB がなければ飛ばす）。 */
   private def withStores(name: String)(body: (UserStore, ProjectStore, TaskStore, SearchStore) => IO[Unit]): Unit =
