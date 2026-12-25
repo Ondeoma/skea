@@ -59,7 +59,7 @@ def scopeClass(s: State, v: String) = s.scope.mapC(x => if (x == v) "chip active
             <span class="key">{{ t.key }}</span>
             <span>{{ if (t.mine) "自分の問い合わせ" else "共有されたもの" }}</span>
             <span class="grow"></span>
-            <span>{{ Fmt.ago(t.updatedAt) }}</span>
+            <span :title="Fmt.dateTime(t.updatedAt)">{{ Fmt.ago(t.updatedAt) }}</span>
           </div>
         </RouterLink>
       </section>

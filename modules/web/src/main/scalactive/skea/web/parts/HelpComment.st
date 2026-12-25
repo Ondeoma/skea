@@ -36,7 +36,7 @@ def remove(props: Props): Unit =
 <template>
   <div :id='"comment-" + props.c.id' :class="bubble(props)">
     <div class="who"><Avatar :user="props.c.author.map(person)" :size="22" /> <b>{{ props.c.author.map(_.name).getOrElse("") }}</b>
-      <span class="muted small">{{ Fmt.dateTime(props.c.createdAt) }} {{ CommentItem.edited(props.c) }}</span>
+      <span class="muted small"><span :title="Fmt.dateTime(props.c.createdAt)">{{ Fmt.at(props.c.createdAt) }}</span> {{ CommentItem.edited(props.c) }}</span>
       <span class="own">
         <button v-if="mine(props) && props.canEdit && !props.editing" type="button" class="ghost small" @click="props.onEdit(Some(props.c.id))">編集</button>
         <button v-if="mine(props) && props.canDelete && !props.editing" type="button" class="ghost small" @click="remove(props)">削除</button>

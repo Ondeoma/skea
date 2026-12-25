@@ -511,7 +511,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
           </div>
           <div class="grp">
             <div class="muted small meta">
-              作成 {{ Fmt.dateTime(d.task.createdAt) }}<br>更新 {{ Fmt.dateTime(d.task.updatedAt) }}
+              作成 <span :title="Fmt.dateTime(d.task.createdAt)">{{ Fmt.at(d.task.createdAt) }}</span><br>更新 <span :title="Fmt.dateTime(d.task.updatedAt)">{{ Fmt.at(d.task.updatedAt) }}</span>
               <template v-if="d.task.resolvedAt.isDefined"><br>完了 {{ d.task.resolvedAt.map(Fmt.dateTime).getOrElse("") }}</template>
             </div>
             <button v-if="canEdit(s)" class="small transfer" @click="transfer(s, props)">別のプロジェクトに移動</button>

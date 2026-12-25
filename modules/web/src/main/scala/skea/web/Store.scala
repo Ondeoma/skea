@@ -210,7 +210,7 @@ object Store {
 object Fmt {
 
   // 日時の表示（2026/11/15 09:30・「3分前」）は sbirds-lib
-  export sbirds.web.Dates.{ago, dateTime}
+  export sbirds.web.Dates.{ago, at, dateTime}
 
   /** 2026-11-15 → 11/15(日). */
   def day(d: String): String = {

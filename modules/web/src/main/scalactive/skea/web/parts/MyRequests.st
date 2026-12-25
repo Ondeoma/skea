@@ -45,7 +45,7 @@ def isDone(t: HelpTaskDto): Boolean = t.statusCategory == StatusCategory.Done
             <td class="key nowrap">{{ h.task.key }}</td>
             <td>{{ h.task.title }}<div class="muted small">{{ portalName(h.task) }}</div></td>
             <td class="nowrap"><span class="status" :class='if (isDone(h.task)) "done" else ""'><span class="dot" :style='"background:" + h.task.statusColor'></span>{{ h.task.statusName }}</span></td>
-            <td class="muted small nowrap">{{ Fmt.ago(h.task.updatedAt) }}</td>
+            <td class="muted small nowrap" :title="Fmt.dateTime(h.task.updatedAt)">{{ Fmt.ago(h.task.updatedAt) }}</td>
           </tr>
           <tr v-if="isEmpty(s)"><td class="empty">起票した問い合わせはありません</td></tr>
         </tbody>

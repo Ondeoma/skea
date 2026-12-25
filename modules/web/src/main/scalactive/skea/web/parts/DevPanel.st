@@ -104,7 +104,7 @@ def firstLine(m: String): String = m.linesIterator.nextOption().getOrElse("")
                     <span v-else :class='if (b.deleted) "key branch-deleted" else "key"'>{{ b.name }}</span>
                   </td>
                   <td><span v-if="b.deleted" class="muted">削除済み</span><span v-else>あり</span></td>
-                  <td class="muted nowrap">{{ Fmt.ago(b.updatedAt) }}</td>
+                  <td class="muted nowrap" :title="Fmt.dateTime(b.updatedAt)">{{ Fmt.ago(b.updatedAt) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -123,7 +123,7 @@ def firstLine(m: String): String = m.linesIterator.nextOption().getOrElse("")
                   <td class="grow-cell" :title="c.message">{{ firstLine(c.message) }}</td>
                   <td class="nowrap">{{ c.author }}</td>
                   <td class="muted nowrap">{{ c.branch.getOrElse("") }}</td>
-                  <td class="muted nowrap">{{ Fmt.ago(c.committedAt) }}</td>
+                  <td class="muted nowrap" :title="Fmt.dateTime(c.committedAt)">{{ Fmt.ago(c.committedAt) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -148,7 +148,7 @@ def firstLine(m: String): String = m.linesIterator.nextOption().getOrElse("")
                     <a v-if="pr.ciState.isDefined" :href='Fmt.href(pr.ciUrl.getOrElse(""))' target="_blank" rel="noopener"
                       :class='"pr-ci pr-ci-" + pr.ciState.getOrElse("")'>{{ ciLabel(pr.ciState.getOrElse("")) }}</a>
                   </td>
-                  <td class="muted nowrap">{{ Fmt.ago(pr.updatedAt) }}</td>
+                  <td class="muted nowrap" :title="Fmt.dateTime(pr.updatedAt)">{{ Fmt.ago(pr.updatedAt) }}</td>
                 </tr>
               </tbody>
             </table>

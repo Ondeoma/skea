@@ -68,7 +68,7 @@ def viaLabel(c: CommentDto): String = c.via match {
     <div class="body">
       <div class="head">
         <b>{{ props.c.author.map(_.name).getOrElse("（削除されたユーザー）") }}</b>
-        <a :href="link(props)" class="muted small" @click.prevent="copyLink(props)" title="リンクをコピー">{{ Fmt.dateTime(props.c.createdAt) }}</a>
+        <a :href="link(props)" class="muted small" @click.prevent="copyLink(props)" :title='Fmt.dateTime(props.c.createdAt) + "（押すとリンクをコピー）"'>{{ Fmt.at(props.c.createdAt) }}</a>
         <span class="muted small">{{ edited(props.c) }} {{ viaLabel(props.c) }}</span>
         <span v-if="props.c.internal" class="badge-internal" title="問い合わせした&quot;ユーザ&quot;には見えません">🔒 内部メモ</span>
         <span class="grow"></span>

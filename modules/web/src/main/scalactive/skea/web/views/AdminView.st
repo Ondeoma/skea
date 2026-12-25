@@ -203,7 +203,7 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
               <td class="nowrap"><Avatar :user="Some(Person(u.id.toString, u.name, u.avatarUrl))" :size="22" /> {{ u.name }}</td>
               <td class="small">{{ u.email.getOrElse("") }}</td>
               <td class="small">{{ u.groups.mkString(", ") }}</td>
-              <td class="small">{{ u.lastLoginAt.map(Fmt.ago).getOrElse("") }}</td>
+              <td class="small" :title='u.lastLoginAt.map(Fmt.dateTime).getOrElse("")'>{{ u.lastLoginAt.map(Fmt.ago).getOrElse("") }}</td>
               <td><input type="checkbox" :checked="u.isAdmin" :disabled="me(u)" :title='if (me(u)) "自分の管理者の権限は外せません" else "システム管理者"' @change="toggleAdmin(s, u, event)"></td>
               <td><input type="checkbox" :checked="u.disabled" :disabled="me(u)" @change="toggleDisabled(s, u, event)"> <span v-if="u.idpRevoked" class="badge" title="IdP（sruru）で使えなくなっています。IdP で戻すと自動で使えるようになります">IdP で停止中</span></td>
             </tr>
@@ -256,7 +256,7 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
               <tr v-for="k in a.keys" :key="k.id" :class='if (k.revoked) "muted" else ""'>
                 <td>{{ k.name }}</td><td><code>{{ k.prefix }}…</code></td><td>{{ k.scopes.mkString(", ") }}</td>
                 <td class="small">{{ keyState(k) }}</td>
-                <td class="small">{{ k.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }}</td>
+                <td class="small" :title='k.lastUsedAt.map(Fmt.dateTime).getOrElse("")'>{{ k.lastUsedAt.map(Fmt.ago).getOrElse("未使用") }}</td>
                 <td><button v-if="!k.revoked" class="danger small" @click="revokeKey(s, a, k)">失効</button></td>
               </tr>
               <tr v-if="a.keys.isEmpty"><td colspan="6" class="muted">発行済みのキーはありません</td></tr>

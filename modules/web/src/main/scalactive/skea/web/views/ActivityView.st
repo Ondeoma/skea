@@ -28,7 +28,7 @@ def mounted(s: State): Unit = {
         <b>{{ Store.actorName(e) }}</b> さんが
         <RouterLink v-if="e.taskKey.isDefined" :to='"/tasks/" + e.taskKey.getOrElse("")'>{{ EventText.describe(e.kind, e.detail, e.taskKey) }}</RouterLink>
         <template v-else>{{ EventText.describe(e.kind, e.detail, e.taskKey) }}</template>
-        <div class="muted small">{{ Fmt.dateTime(e.at) }} {{ if (e.via == "web") "" else "（" + e.via + "）" }}</div>
+        <div class="muted small"><span :title="Fmt.dateTime(e.at)">{{ Fmt.at(e.at) }}</span> {{ if (e.via == "web") "" else "（" + e.via + "）" }}</div>
       </div>
     </div>
     <p v-if="s.list.mapC(_.isEmpty)" class="empty">まだ活動はありません</p>

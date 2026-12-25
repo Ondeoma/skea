@@ -70,7 +70,7 @@ def isHistory(props: Props): Boolean = props.tab == "history"
       <div>
         <b>{{ Store.actorName(e) }}</b> さんが {{ EventText.describe(e.kind, e.detail, None) }}
         <div v-for="c in changes(e) ++ lost(e)" class="muted small">{{ c }}</div>
-        <div class="muted small">{{ Fmt.dateTime(e.at) }} {{ if (e.via == "web") "" else "（" + e.via + "）" }}</div>
+        <div class="muted small"><span :title="Fmt.dateTime(e.at)">{{ Fmt.at(e.at) }}</span> {{ if (e.via == "web") "" else "（" + e.via + "）" }}</div>
       </div>
     </div>
   </div>

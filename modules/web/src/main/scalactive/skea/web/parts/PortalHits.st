@@ -53,7 +53,7 @@ def more(s: State) = s.total.mapC(_ > Limit)
             <td>{{ h.task.title }} <span v-if="h.fuzzy" class="badge">あいまい</span><div class="muted small">{{ portalName(h.task) }}</div>
               <div v-if="h.snippet.isDefined" class="muted small" v-html='h.snippet.getOrElse("")'></div></td>
             <td class="nowrap small"><span class="dot" :style='"background:" + h.task.statusColor'></span> {{ h.task.statusName }}</td>
-            <td class="muted small nowrap">{{ Fmt.ago(h.task.updatedAt) }}</td>
+            <td class="muted small nowrap" :title="Fmt.dateTime(h.task.updatedAt)">{{ Fmt.ago(h.task.updatedAt) }}</td>
           </tr>
         </tbody>
       </table>

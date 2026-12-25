@@ -179,7 +179,7 @@ def changed(s: State, c: CommentDto): Unit = updateComments(s, _.map(x => if (x.
         <button v-if="d.canDelete" class="danger small" @click="remove(s, props, d)">削除</button>
       </div>
       <p class="muted small">
-        {{ d.task.key }} ・ {{ d.task.reporter.map(_.name).getOrElse("") }} さんの問い合わせ ・ {{ Fmt.dateTime(d.task.createdAt) }}
+        {{ d.task.key }} ・ {{ d.task.reporter.map(_.name).getOrElse("") }} さんの問い合わせ ・ <span :title="Fmt.dateTime(d.task.createdAt)">{{ Fmt.at(d.task.createdAt) }}</span>
         <template v-if="d.task.assignee.isDefined"> ・ 担当 {{ d.task.assignee.map(_.name).getOrElse("") }}</template>
       </p>
       <div v-if="d.watchers.isDefined" class="watchers small">

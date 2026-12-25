@@ -59,7 +59,7 @@ def overdue(t: TaskDto): Boolean = Fmt.isOverdue(t.dueDate, t.resolvedAt.isDefin
               <tr v-for="n in s.mentions" :key="n.id" class="clickable" @click='Router.go(n.taskKey.fold("/notifications")(k => Store.taskLink(n.projectKey, k, n.commentId)))'>
                 <td><Avatar :user="n.actor.map(person)" /></td>
                 <td>{{ n.title }}<div class="muted small">{{ n.body }}</div></td>
-                <td class="muted small nowrap">{{ Fmt.ago(n.at) }}</td>
+                <td class="muted small nowrap" :title="Fmt.dateTime(n.at)">{{ Fmt.ago(n.at) }}</td>
               </tr>
               <tr v-if="s.mentions.mapC(_.isEmpty)"><td class="empty">メンションはありません</td></tr>
             </tbody>

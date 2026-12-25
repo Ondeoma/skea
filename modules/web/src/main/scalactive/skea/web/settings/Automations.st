@@ -219,7 +219,7 @@ def logText(r: RunDto): String = r.log.asArray.toList.flatten.map(l => l.hcursor
             <td>{{ r.name }}<div v-if="r.incomingUrl.isDefined" class="small"><a href="#" @click.prevent='Dom.copy(r.incomingUrl.getOrElse(""), "URL をコピーしました")'>受信 URL をコピー</a></div></td>
             <td class="small">{{ AutomationTrigger.triggerLabel(r.trigger.hcursor.get[String]("type").getOrElse("")) }}</td>
             <td><input type="checkbox" :checked="r.enabled" :disabled="Store.isProjectAdmin.mapC(!_)" @change="toggle(s, r)"></td>
-            <td class="small muted">{{ r.lastRunAt.map(Fmt.ago).getOrElse("") }}</td>
+            <td class="small muted" :title='r.lastRunAt.map(Fmt.dateTime).getOrElse("")'>{{ r.lastRunAt.map(Fmt.ago).getOrElse("") }}</td>
             <td class="small muted">{{ ruleNext(r) }}</td>
             <td class="nowrap"><button v-if="Store.isProjectAdmin.mapC(_ && isScheduled(r))" class="ghost small" title="時刻を待たずに 1 回実行します（前回の実行・回数は変わりません）" @click="runNow(s, r)">今すぐ実行</button><button v-if="Store.isProjectAdmin" class="ghost small" @click="edit(s, Some(r))">編集</button><button v-if="Store.isProjectAdmin" class="ghost small" @click="remove(s, r)">削除</button></td>
           </tr>
