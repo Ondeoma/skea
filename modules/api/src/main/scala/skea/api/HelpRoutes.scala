@@ -284,26 +284,34 @@ final class HelpRoutes(help: HelpStore,
     ).tupled.flatMap {
       case (Some(ht), Some(p), cs, as, names, ws, fs, rules) =>
         activity.markTaskRead(s.user.id, t.id).whenA(s.isSession) *>
-          Ok(HelpTaskDetailDto(
-            ht,
-            p.key,
-            p.name,
-            t.description,
-            helpHtml(t.description.fold("")(RichText.toHtml)),
-            cs.map(c => c.copy(html = helpHtml(c.html))),
-            as.map(helpUrl),
-            names,
-            ws.contains(s.user.id),
-            r.isAgent,
-            fs,
-            canClose(s, t, r, p),
-            canEdit(s, t, r, p),
-            canDelete(s, t, r, p),
-            rules.canEdit(r),
-            rules.canDelete(r)
-          ))
+          agentWatchers(p, ws).flatMap(agents =>
+            Ok(HelpTaskDetailDto(
+              ht,
+              p.key,
+              p.name,
+              t.description,
+              helpHtml(t.description.fold("")(RichText.toHtml)),
+              cs.map(c => c.copy(html = helpHtml(c.html))),
+              as.map(helpUrl),
+              names,
+              ws.contains(s.user.id),
+              r.isAgent,
+              fs,
+              canClose(s, t, r, p),
+              canEdit(s, t, r, p),
+              canDelete(s, t, r, p),
+              rules.canEdit(r),
+              rules.canDelete(r),
+              agents
+            ))
+          )
       case _ => err(ErrorCode.TaskNotFound)
     }
+
+  /** ウォッチしている人（ids）のうちのエージェント. 設定で見せないなら None。"ユーザ"は名前を出さない。 */
+  private def agentWatchers(p: HelpdeskProject, ids: List[UUID]): IO[Option[List[UserBrief]]] =
+    if p.showWatchers then projects.audience(p.id).map(as => Some(as.filter(a => ids.contains(a.id))))
+    else IO.pure(None)
 
   /** 新しい問い合わせを、プロジェクトの編集者・管理者（回答するエージェント）に知らせる。 */
   private def notifyAgents(op: Op, t: TaskDto): IO[Unit] =

@@ -16,6 +16,7 @@ import java.util.UUID
  * requesterDelete なら、起票した"ユーザ"が窓口で問い合わせを削除できる（既定はできない）.
  * requesterCommentEdit・requesterCommentDelete なら、"ユーザ"が窓口で自分のコメントを編集・削除できる（既定はできない.
  * エージェントの分は、プロジェクトの設定の commentEdit・commentDelete）.
+ * showWatchers なら、窓口の問い合わせの画面に、ウォッチしているエージェントの名前を出す（既定は出さない）.
  */
 final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      guestSignup: Boolean,
@@ -29,7 +30,8 @@ final case class HelpdeskSettingsDto(helpdesk: Boolean,
                                      requesterEdit: Boolean = false,
                                      requesterDelete: Boolean = false,
                                      requesterCommentEdit: Boolean = false,
-                                     requesterCommentDelete: Boolean = false) derives Encoder.AsObject, Decoder
+                                     requesterCommentDelete: Boolean = false,
+                                     showWatchers: Boolean = false) derives Encoder.AsObject, Decoder
 final case class HelpdeskSettingsReq(helpdesk: Boolean,
                                      guestSignup: Boolean,
                                      guestDomains: List[String],
@@ -40,7 +42,8 @@ final case class HelpdeskSettingsReq(helpdesk: Boolean,
                                      requesterEdit: Option[Boolean] = None,
                                      requesterDelete: Option[Boolean] = None,
                                      requesterCommentEdit: Option[Boolean] = None,
-                                     requesterCommentDelete: Option[Boolean] = None)
+                                     requesterCommentDelete: Option[Boolean] = None,
+                                     showWatchers: Option[Boolean] = None)
   derives Encoder.AsObject, Decoder
 
 /**
@@ -176,7 +179,9 @@ final case class HelpTaskDetailDto(task: HelpTaskDto,
                                    canDelete: Boolean = false,
                                    // 自分のコメントに編集・削除のボタンを出すか（プロジェクトの設定. エージェントと"ユーザ"で別）
                                    canEditComments: Boolean = false,
-                                   canDeleteComments: Boolean = false) derives Encoder.AsObject, Decoder
+                                   canDeleteComments: Boolean = false,
+                                   // ウォッチしているエージェント（プロジェクトの設定で見せないなら None）
+                                   watchers: Option[List[UserBrief]] = None) derives Encoder.AsObject, Decoder
 
 /** 窓口の問い合わせの項目（フォームに出すカスタムフィールド）の値. */
 final case class HelpFieldValueDto(name: String, value: Json, kind: String) derives Encoder.AsObject, Decoder

@@ -21,6 +21,7 @@ case class State(data: RV[Option[HelpdeskSettingsDto]] = RV(None),
                  requesterDelete: RV[Boolean] = RV(false),
                  commentEdit: RV[Boolean] = RV(false),
                  commentDelete: RV[Boolean] = RV(false),
+                 showWatchers: RV[Boolean] = RV(false),
                  newName: RV[String] = RV(""),
                  newParent: RV[String] = RV(""),
                  newDomain: RV[String] = RV(""),
@@ -49,6 +50,7 @@ def load(s: State): Unit =
     s.requesterDelete := d.requesterDelete
     s.commentEdit := d.requesterCommentEdit
     s.commentDelete := d.requesterCommentDelete
+    s.showWatchers := d.showWatchers
   }
 
 def mounted(s: State): Unit = load(s)
@@ -56,7 +58,7 @@ def mounted(s: State): Unit = load(s)
 def save(s: State): Unit = {
   val ds = s.domains.v.split("[,\\s]+").map(_.trim).filter(_.nonEmpty).toList
   Toasts.report(Api.putUnit(s"/api/projects/$pid/helpdesk", HelpdeskSettingsReq(s.helpdesk.v, s.guest.v, ds, s.doneDays.v.trim.toIntOption, Some(s.manualSprints.v), Some(s.mentionAgents.v), Some(s.requesterClose.v), Some(s.requesterEdit.v), Some(s.requesterDelete.v),
-    Some(s.commentEdit.v), Some(s.commentDelete.v)).asJson)) { _ =>
+    Some(s.commentEdit.v), Some(s.commentDelete.v), Some(s.showWatchers.v)).asJson)) { _ =>
     Toasts.show("保存しました")
     Store.reloadMeta()
     load(s)
@@ -136,6 +138,7 @@ def isEditing(s: State, g: RequesterGroupDto) = s.editing.mapC(_.contains(g.id))
     <label class="check"><input type="checkbox" :checked="s.commentEdit.v" :disabled="!Store.isProjectAdmin.v" @change="s.commentEdit := event.checked"> ユーザが、窓口で自分のコメントを編集できるようにする</label>
     <label class="check"><input type="checkbox" :checked="s.commentDelete.v" :disabled="!Store.isProjectAdmin.v" @change="s.commentDelete := event.checked"> ユーザが、窓口で自分のコメントを削除できるようにする</label>
     <p class="muted small">エージェントが自分のコメントを編集・削除できるかは、「一般」の画面で設定します。</p>
+    <label class="check"><input type="checkbox" :checked="s.showWatchers.v" :disabled="!Store.isProjectAdmin.v" @change="s.showWatchers := event.checked"> 窓口の問い合わせの画面に、ウォッチしているエージェントの一覧を出す（問い合わせを見られるユーザに名前が見えます）</label>
     <label class="field"><span>ゲスト登録できるメールアドレスのドメイン（カンマ区切り。空ならだれでも）</span>
       <input type="text" v-model="s.domains" placeholder="example.com, example.co.jp" :disabled="!Store.isProjectAdmin.v"></label>
     <div class="field"><span>スプリントの管理</span>

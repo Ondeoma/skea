@@ -36,7 +36,8 @@ final case class HelpdeskProject(id: UUID,
                                  requesterEdit: Boolean,
                                  requesterDelete: Boolean,
                                  requesterCommentEdit: Boolean,
-                                 requesterCommentDelete: Boolean) {
+                                 requesterCommentDelete: Boolean,
+                                 showWatchers: Boolean) {
 
   /** このメールアドレスでゲスト登録できるか（ドメインの指定がなければ誰でもよい）。 */
   def domainAllowed(email: Option[String]): Boolean =
@@ -298,7 +299,7 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   private val projSelect =
     fr"""select id, key, name, description, archived, helpdesk, guest_signup, guest_domains, done_hide_days,
                 helpdesk_manual_sprints, help_mention_agents, help_requester_close, help_requester_edit, help_requester_delete,
-                help_requester_comment_edit, help_requester_comment_delete from project"""
+                help_requester_comment_edit, help_requester_comment_delete, help_show_watchers from project"""
 
   def project(id: UUID): IO[Option[HelpdeskProject]] =
     tx((projSelect ++ fr"where id = $id").query[HelpdeskProject].option)
@@ -330,7 +331,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
           help_requester_edit = coalesce(${r.requesterEdit}, help_requester_edit),
           help_requester_delete = coalesce(${r.requesterDelete}, help_requester_delete),
           help_requester_comment_edit = coalesce(${r.requesterCommentEdit}, help_requester_comment_edit),
-          help_requester_comment_delete = coalesce(${r.requesterCommentDelete}, help_requester_comment_delete)
+          help_requester_comment_delete = coalesce(${r.requesterCommentDelete}, help_requester_comment_delete),
+          help_show_watchers = coalesce(${r.showWatchers}, help_show_watchers)
           where id = $projectId""".update.run *>
       // スプリントを自動で管理するなら、タスクがなくてもアクティブスプリントを用意しておく（新しい問い合わせの入れ先）.
       // ふつうのスプリント管理では、計画中のスプリントを勝手に始めないよう、何もしない
@@ -372,7 +374,8 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
           x.requesterEdit,
           x.requesterDelete,
           x.requesterCommentEdit,
-          x.requesterCommentDelete
+          x.requesterCommentDelete,
+          x.showWatchers
         )
       )
     )

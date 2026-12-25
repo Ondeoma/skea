@@ -182,6 +182,11 @@ def changed(s: State, c: CommentDto): Unit = updateComments(s, _.map(x => if (x.
         {{ d.task.key }} ・ {{ d.task.reporter.map(_.name).getOrElse("") }} さんの問い合わせ ・ {{ Fmt.dateTime(d.task.createdAt) }}
         <template v-if="d.task.assignee.isDefined"> ・ 担当 {{ d.task.assignee.map(_.name).getOrElse("") }}</template>
       </p>
+      <div v-if="d.watchers.isDefined" class="watchers small">
+        <span class="muted">ウォッチしているエージェント</span>
+        <span v-for="w in d.watchers.getOrElse(Nil)" :key="w.id" class="watcher"><Avatar :user="Some(person(w))" :size="20" /> {{ w.name }}</span>
+        <span v-if="d.watchers.exists(_.isEmpty)" class="muted">いません</span>
+      </div>
       <p v-if="d.agent" class="muted small">エージェントとして表示しています。内部メモはここには出ません。<RouterLink :to='"/tasks/" + d.task.key'>タスクの画面へ →</RouterLink></p>
 
       <dl v-if="d.fields.nonEmpty" class="card fields">
@@ -259,6 +264,8 @@ def changed(s: State, c: CommentDto): Unit = updateComments(s, _.map(x => if (x.
 .top { align-items: center; gap: .7rem; }
 .top h1 { margin: .2rem 0; }
 .badge { flex: none; color: #fff; font-size: .8rem; padding: .2rem .7rem; border-radius: 999px; white-space: nowrap; }
+.watchers { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; margin: .5rem 0; }
+.watcher { display: inline-flex; align-items: center; gap: .3rem; }
 .desc { padding: 1rem; margin: 1rem 0; }
 .atts { display: flex; flex-wrap: wrap; gap: .6rem; margin: .6rem 0 1rem; }
 .att { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .5rem; color: var(--fg); }

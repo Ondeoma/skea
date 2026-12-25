@@ -302,6 +302,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
             <button v-if="canEdit(s)" class="small" @click="addSubtask(s)">＋ サブタスク</button>
             <button v-if="canEdit(s)" class="small" @click="s.addingLink := !s.addingLink.v">🔗 リンク</button>
             <label v-if="canEdit(s)" class="btn small">📎 添付<input type="file" multiple class="hidden" @change="upload(s, props, event)"></label>
+            <RouterLink v-if="Store.helpdesk" :to='"/help/t/" + d.task.key' class="btn small">🙋 窓口の画面へ</RouterLink>
             <span v-if="s.upload.busy" class="muted small">アップロード中…</span>
           </div>
         </template>
@@ -424,7 +425,6 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
         <template v-for="i in s.ident.mapC(_.toList)">
           <div v-if="Store.helpdesk" class="grp">
             <SharePanel :taskId="i.id" :projectId="i.projectId" :canEdit="i.canEdit" :onChanged="_ => load(s, props)" />
-            <RouterLink :to='"/help/t/" + i.key' class="small">窓口での見え方を確認 →</RouterLink>
           </div>
         </template>
         <template v-for="d in s.detail.mapC(_.toList)">
