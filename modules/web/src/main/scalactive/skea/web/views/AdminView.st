@@ -276,7 +276,7 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
       <CreateProjectDialog v-if="s.creatingProject" :onClose="_ => s.creatingProject := false" :onCreated="p => projectCreated(s, p)" />
       <div class="table-wrap">
         <table class="list">
-          <thead><tr><th>キー</th><th>名前</th><th>リーダー</th><th>メンバー</th><th>作成</th><th></th></tr></thead>
+          <thead><tr><th>キー</th><th>名前</th><th>リーダー</th><th>メンバー</th><th>ヘルプデスク</th><th>作成</th><th></th></tr></thead>
           <tbody>
             <tr v-for="p in shownProjects(s)" :key="p.id">
               <td class="key">{{ p.key }}</td>
@@ -284,6 +284,7 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
                 <span v-if="p.archived" class="badge">アーカイブ</span><span v-if="!p.visible" class="badge">自分には見えない</span><span v-if="!p.hasAdmin" class="badge">管理する人がいない</span></td>
               <td class="small">{{ p.lead.map(_.name).getOrElse("") }}</td>
               <td class="small nowrap">{{ p.people }}人{{ if (p.groups > 0) s"・${p.groups}グループ" else "" }}</td>
+              <td class="small nowrap"><span v-if="p.helpdesk" class="badge">有効</span><span v-else class="muted">無効</span></td>
               <td class="small">{{ Fmt.dateTime(p.createdAt).take(10) }}</td>
               <td class="nowrap">
                 <button class="small" @click="s.membersOf := Some(p)">メンバー</button>
