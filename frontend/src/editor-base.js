@@ -1,6 +1,6 @@
 // リッチテキストエディタ（Tiptap）の、ライブラリを呼ぶ所の共通の部分（sbirds-lib の templates から配っている。直接直さず、sbirds-lib で直して
 // tools/sbirds sync-scripts で配る）。サービスごとの部品（タスク・チャンネルへのリンクなど）は、editor.js が custom で足す。
-import { Editor, Extension } from '@tiptap/core'
+import { Editor, Extension, Mark } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import Mention from '@tiptap/extension-mention'
 import Image from '@tiptap/extension-image'
@@ -25,6 +25,48 @@ function coloredCells(colors) {
     TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...cellColorAttr } } }),
     TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...cellColorAttr } } }),
   ]
+}
+
+/** 文字の色（セルの背景色と同じく、色名を data-fg に持ち、実際の色は CSS で決める）。colors は色名の一覧。 */
+const textColor = (colors) => Mark.create({
+  name: 'textColor',
+  addAttributes() {
+    return {
+      color: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-fg'),
+        renderHTML: (a) => ({ 'data-fg': a.color }),
+      },
+    }
+  },
+  parseHTML() { return [{ tag: 'span[data-fg]', getAttrs: (el) => (colors.includes(el.getAttribute('data-fg')) ? null : false) }] },
+  renderHTML({ HTMLAttributes }) { return ['span', HTMLAttributes, 0] },
+})
+
+/**
+ * 文字の色は、マークではなく文字の color として保存する。
+ * エディタは、知らないマークが 1 つでもあると本文全体を空で開く。前の版の画面を開いたままの人が編集しても、色が落ちるだけで本文が消えないようにする。
+ */
+function packColors(node) {
+  const mark = (node.marks || []).find((m) => m.type === 'textColor')
+  const { marks, ...rest } = node
+  const others = (marks || []).filter((m) => m !== mark)
+  return {
+    ...rest,
+    ...(others.length ? { marks: others } : {}),
+    ...(mark ? { color: mark.attrs.color } : {}),
+    ...(node.content ? { content: node.content.map(packColors) } : {}),
+  }
+}
+/** 保存した color を、編集するためのマークに戻す。 */
+function unpackColors(node, colors) {
+  if (!node || typeof node !== 'object') return node
+  const { color, ...rest } = node
+  return {
+    ...rest,
+    ...(colors.includes(color) ? { marks: [...(node.marks || []), { type: 'textColor', attrs: { color } }] } : {}),
+    ...(node.content ? { content: node.content.map((n) => unpackColors(n, colors)) } : {}),
+  }
 }
 
 /** 画像: 角・左右のハンドルで大きさを変えられ、寄せ方向（左・中央・右）を持つ。 */
@@ -117,7 +159,7 @@ export const fileNode = (r, imageAttrs) => (r.image
 
 /**
  * エディタを作る。area に Tiptap の編集欄を作る。
- * opts: { content(JSON|null), placeholder, languages([{id,label}]), cellColors([色名]), onChange(json), onSubmit(), autofocus(bool),
+ * opts: { content(JSON|null), placeholder, languages([{id,label}]), cellColors([色名。文字の色にも使う]), onChange(json), onSubmit(), autofocus(bool),
  *         mentions(query) => Promise<[項目]>, slashItems(query) => [項目（run(range) を持つ）], popup(空のときの文言) => Suggestion の render,
  *         upload(file) => Promise<{url, name, image} | null> | null, prompt(message, default) => Promise<string|null>, alert(message) }
  * custom（サービスごとの足し引き。どれも省ける）: { extensions([拡張]), codeBlock(コードブロックの拡張に足すもの), keys(submit) => 送信のキー,
@@ -125,7 +167,8 @@ export const fileNode = (r, imageAttrs) => (r.image
  *         onCreate(editor) }
  */
 export function createBaseEditor(area, opts, custom = {}) {
-  const savedJSON = custom.savedJSON || ((json) => json)
+  const savedJSON = (json) => packColors(custom.savedJSON ? custom.savedJSON(json) : json)
+  const loaded = (json) => unpackColors(json, opts.cellColors) || ''
   // 中身が変わったことを知らせるのは、エディタを作り終えてから（初期化中の変更は知らせない）
   let ready = false
 
@@ -184,7 +227,7 @@ export function createBaseEditor(area, opts, custom = {}) {
 
   const editor = new Editor({
     element: area,
-    content: opts.content || '',
+    content: loaded(opts.content),
     autofocus: opts.autofocus ? 'end' : false,
     extensions: [
       StarterKit.configure({ codeBlock: false, link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' } } }),
@@ -192,6 +235,7 @@ export function createBaseEditor(area, opts, custom = {}) {
       codeBlock(opts.languages, custom.codeBlock),
       TableKit.configure({ table: { resizable: false }, tableCell: false, tableHeader: false }),
       ...coloredCells(opts.cellColors),
+      textColor(opts.cellColors),
       TaskList,
       TaskItem.configure({ nested: true }),
       Placeholder.configure({ placeholder: opts.placeholder || '' }),
@@ -244,19 +288,22 @@ export function createBaseEditor(area, opts, custom = {}) {
   const offLanguages = onLanguages(rehighlight)
   ;(window.requestIdleCallback || ((f) => setTimeout(f, 300)))(() => loadLanguages())
 
-  /** リンクの URL を聞いて付ける・外す。 */
+  /** リンクの URL を聞いて付ける・外す。文字を選んでいなければ、URL をそのまま文字にして入れる。 */
   const editLink = async () => {
     const prev = editor.getAttributes('link').href || ''
     const url = await opts.prompt('リンクの URL（空にするとリンクを外します）', prev)
     if (url === null || url === undefined) return
-    if (url.trim() === '') editor.chain().focus().unsetLink().run()
-    else editor.chain().focus().extendMarkRange('link').setLink({ href: url.trim() }).run()
+    const href = url.trim()
+    if (href === '') editor.chain().focus().extendMarkRange('link').unsetLink().run()
+    else if (!prev && editor.state.selection.empty) {
+      editor.chain().focus().insertContent([{ type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run()
+    } else editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
   }
   ready = true
 
   return {
     getJSON: () => savedJSON(editor.getJSON()),
-    setJSON: (json) => editor.commands.setContent(json || '', { emitUpdate: false }),
+    setJSON: (json) => editor.commands.setContent(loaded(json), { emitUpdate: false }),
     isEmpty: () => editor.isEmpty,
     clear: () => editor.commands.clearContent(false),
     focus: () => editor.commands.focus('end'),

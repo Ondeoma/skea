@@ -167,11 +167,11 @@ def remove(s: State, props: Props): Unit = {
         </template>
         <form v-if='s.page.mapC(_ == "link")' class="pad form" @submit.prevent="addLink(s, props)">
           <Combo :bind="Some(s.linkKind)" :options="linkKinds" :small="true" />
-          <input type="text" v-model="s.linkKey" placeholder="タスクID（例: DEMO-3）" v-focus>
+          <TaskPicker :projectId="props.task.projectId" :projectKey="props.task.key.takeWhile(_ != '-')" :bind="Some(s.linkKey)" :exclude="() => List(props.task.key)" :small="true" :autofocus="true" />
           <button type="submit" class="primary small">リンクする</button>
         </form>
         <form v-if='s.page.mapC(_ == "parent")' class="pad form" @submit.prevent="setParent(s, props)">
-          <input type="text" v-model="s.parentKey" placeholder="親のタスクID（例: DEMO-3）" v-focus>
+          <TaskPicker :projectId="props.task.projectId" :projectKey="props.task.key.takeWhile(_ != '-')" :bind="Some(s.parentKey)" :exclude="() => List(props.task.key)" :small="true" :autofocus="true" placeholder="親の課題を検索" />
           <div class="row"><button type="submit" class="primary small">親にする</button>
             <button v-if="props.task.parentId.isDefined" type="button" class="small" @click="clearParent(s, props)">親を外す</button></div>
         </form>
@@ -195,5 +195,5 @@ hr { border: 0; border-top: 1px solid var(--line); margin: .25rem 0; }
 .st i { width: .6rem; height: .6rem; border-radius: 50%; display: inline-block; }
 .pad { padding: .3rem .5rem; }
 .form { display: flex; flex-direction: column; gap: .4rem; }
-.form input { width: 100%; }
+.form .task-picker { flex: none; }
 </style>

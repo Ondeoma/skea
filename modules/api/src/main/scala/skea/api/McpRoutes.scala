@@ -191,7 +191,7 @@ final class McpRoutes(api: HttpRoutes[IO],
     "dueDate" -> str("期日 yyyy-MM-dd（空文字で外す）"),
     "startDate" -> str("開始日 yyyy-MM-dd"),
     "priority" -> str("優先度 highest / high / medium / low / lowest"),
-    "type" -> str("種類 task / bug / story / epic / improvement"),
+    "type" -> str(s"種類 ${TaskType.all.map(t => s"$t（${TaskType.label(t)}）").mkString(" / ")}"),
     "parentKey" -> str("親タスクのID（SKEA-1）"),
     "fields" -> obj("カスタムフィールド {フィールド名: 値}")
   )

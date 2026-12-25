@@ -61,6 +61,9 @@ object TaskLinks {
       }.recover { case _ => () }
     }.map(_ => ())
 
+  /** タスクID のタイトル・種類・状態（keys の順. 無いもの・見られないものは除く）. */
+  def lookup(keys: List[String]): Future[List[TaskLookupDto]] = fetch(keys).map(_ => keys.flatMap(task))
+
   /** 編集中の本文から: 見られるタスクのタスクIDだけを返す. */
   def existing(keys: List[String]): Future[List[String]] = fetch(keys).map(_ => keys.filter(task(_).isDefined))
 

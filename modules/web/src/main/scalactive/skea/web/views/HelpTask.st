@@ -209,12 +209,7 @@ def changed(s: State, c: CommentDto): Unit = updateComments(s, _.map(x => if (x.
     <template v-for="d in s.detail.mapC(_.toList)">
       <div v-if="d.descriptionHtml.nonEmpty && !s.editing.v" class="card rich desc" v-html="d.descriptionHtml" v-rich="d.descriptionHtml"></div>
 
-      <section v-if="d.attachments.nonEmpty" class="atts">
-        <a v-for="a in d.attachments" :key="a.id" :href="a.url" target="_blank" rel="noopener" class="att">
-          <img v-if='a.contentType.startsWith("image/")' :src="a.url" alt="" loading="lazy">
-          <span v-else>📄</span> <span class="small">{{ a.fileName }}</span>
-        </a>
-      </section>
+      <Attachments v-if="d.attachments.nonEmpty" :items="d.attachments" name="help" />
     </template>
 
     <template v-for="i in s.ident.mapC(_.toList)">
@@ -267,9 +262,6 @@ def changed(s: State, c: CommentDto): Unit = updateComments(s, _.map(x => if (x.
 .watchers { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; margin: .5rem 0; }
 .watcher { display: inline-flex; align-items: center; gap: .3rem; }
 .desc { padding: 1rem; margin: 1rem 0; }
-.atts { display: flex; flex-wrap: wrap; gap: .6rem; margin: .6rem 0 1rem; }
-.att { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .5rem; color: var(--fg); }
-.att img { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; }
 .thread { display: flex; flex-direction: column; gap: .7rem; margin-bottom: 1rem; }
 .reply { margin-top: 1rem; }
 .fields { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; padding: .8rem 1rem; margin: 1rem 0 0; }

@@ -91,13 +91,15 @@ object TaskType {
   val Story = "story"
   val Epic = "epic"
   val Improvement = "improvement"
-  val all: List[String] = List(Task, Bug, Story, Epic, Improvement)
+  val Investigation = "investigation"
+  val all: List[String] = List(Task, Bug, Story, Epic, Improvement, Investigation)
   def label(t: String): String = t match {
     case Task => "タスク"
     case Bug => "バグ"
     case Story => "ストーリー"
     case Epic => "エピック"
     case Improvement => "改善"
+    case Investigation => "調査依頼"
     case _ => t
   }
   def icon(t: String): String = t match {
@@ -105,6 +107,7 @@ object TaskType {
     case Story => "📗"
     case Epic => "⚡"
     case Improvement => "✨"
+    case Investigation => "🔍"
     case _ => "✅"
   }
   def parse(s: String): Option[String] = s.trim.toLowerCase match {
@@ -113,6 +116,7 @@ object TaskType {
     case "story" | "ストーリー" | "user story" => Some(Story)
     case "epic" | "エピック" => Some(Epic)
     case "improvement" | "改善" | "enhancement" | "new feature" | "feature" | "新機能" | "機能" => Some(Improvement)
+    case "investigation" | "調査依頼" | "調査" | "research" | "spike" => Some(Investigation)
     case _ => None
   }
 }

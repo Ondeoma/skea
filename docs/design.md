@@ -77,7 +77,7 @@ skea はチーム向けのタスク管理システムです（プロジェクト
 - `milestone(id, project_id, name, date, color)` … ガントの目印（リリース日など。タスクには紐付かない）。
 - `comment_draft(user_id, task_id, body jsonb, updated_at)` … 入力中のコメントの下書き（ユーザー＋タスクごとに1つ。投稿すると消す）。
 - `comment_reaction(comment_id, user_id, emoji)` … 決まった絵文字か、`custom_emoji(name, s3_key)` に登録したカスタム絵文字（`:name:`）。登録できる数はシステム全体で `CUSTOM_EMOJI_MAX`（既定 1000）まで。数えるのと追加は勧告ロック（`EmojiStore.create`）で 1 つずつ行う。
-- `task.priority`（highest〜lowest）・`task.type`（task / bug / story / epic / improvement）。
+- `task.priority`（highest〜lowest）・`task.type`（task / bug / story / epic / improvement / investigation）。
 - `task_template(id, project_id, user_id, name, title, description, status_id, assignee_id, label_ids, fields, subtasks, due_in_days, priority, task_type)` … タスクのテンプレート。
   project_id（プロジェクトで共有）か user_id（自分用）のどちらか一方を持つ。自分用はどのプロジェクトでも使えるため、プロジェクトに属する値（ステータス・担当者・ラベル・カスタムフィールド）は保存しない。
   自分用は本人だけが読み書きでき、繰り返しタスクには使えない。

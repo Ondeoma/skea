@@ -85,6 +85,24 @@
 [data-bg="purple"] { --cell: rgba(147, 51, 234, .16); } [data-bg="pink"] { --cell: rgba(219, 39, 119, .16); }
 [data-bg="red"] { --cell: rgba(220, 38, 38, .16); }
 .rich td[data-bg], .rich th[data-bg], .sk-area td[data-bg], .sk-area th[data-bg], .sk-swatch[data-bg] { background: var(--cell); }
+
+/* 文字の色（data-fg に色名）. 明るい地・暗い地のそれぞれで読める濃さにする */
+:root { --fg-gray: #64748b; --fg-brown: #92400e; --fg-orange: #c2410c; --fg-yellow: #a16207; --fg-green: #15803d; --fg-blue: #1d4ed8; --fg-purple: #7e22ce; --fg-pink: #be185d; --fg-red: #b91c1c; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fg-gray: #94a3b8; --fg-brown: #d6a57c; --fg-orange: #fb923c; --fg-yellow: #facc15; --fg-green: #4ade80; --fg-blue: #60a5fa; --fg-purple: #c084fc; --fg-pink: #f472b6; --fg-red: #f87171; } }
+:root[data-theme="dark"] { --fg-gray: #94a3b8; --fg-brown: #d6a57c; --fg-orange: #fb923c; --fg-yellow: #facc15; --fg-green: #4ade80; --fg-blue: #60a5fa; --fg-purple: #c084fc; --fg-pink: #f472b6; --fg-red: #f87171; }
+[data-fg="gray"] { color: var(--fg-gray); }
+[data-fg="brown"] { color: var(--fg-brown); }
+[data-fg="orange"] { color: var(--fg-orange); }
+[data-fg="yellow"] { color: var(--fg-yellow); }
+[data-fg="green"] { color: var(--fg-green); }
+[data-fg="blue"] { color: var(--fg-blue); }
+[data-fg="purple"] { color: var(--fg-purple); }
+[data-fg="pink"] { color: var(--fg-pink); }
+[data-fg="red"] { color: var(--fg-red); }
+[data-fg] a { color: inherit; }
+.sk-color-icon { display: inline-block; font-weight: 700; line-height: 1; padding: 0 1px 2px; border-bottom: 3px solid currentColor; }
+.sk-colors { position: fixed; z-index: 3000; display: flex; flex-wrap: wrap; gap: 2px; width: 172px; padding: 5px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.sk-colors .sk-tb { width: 30px; height: 30px; font-weight: 700; }
 .sk-area .selectedCell { box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* シンタックスハイライト（コードブロックは常に暗い背景） */

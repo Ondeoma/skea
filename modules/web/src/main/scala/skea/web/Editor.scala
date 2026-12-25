@@ -4,6 +4,7 @@ import io.circe.Json
 import io.circe.parser.parse
 import io.github.ondeoma.scalactive.st.EventValues.*
 import org.scalajs.dom
+import sbirds.web.TextColors
 import skea.shared.*
 
 import java.util.UUID
@@ -113,19 +114,6 @@ object Editor {
   private lazy val languages: js.Array[js.Object] =
     languageNames.toList.sortWith((a, b) => localeCompare(a._2, b._2) < 0)
       .map((id, label) => js.Dynamic.literal(id = id, label = label).asInstanceOf[js.Object]).toJSArray
-
-  /** セルの背景色（色名を data-bg に保存し、実際の色は CSS で決める. ダークモード対応）. */
-  private val cellColors = List(
-    "gray" -> "グレー",
-    "brown" -> "ブラウン",
-    "orange" -> "オレンジ",
-    "yellow" -> "イエロー",
-    "green" -> "グリーン",
-    "blue" -> "ブルー",
-    "purple" -> "パープル",
-    "pink" -> "ピンク",
-    "red" -> "レッド"
-  )
 
   private def step(name: String, args: js.Any*): js.Array[js.Any] = ((name: js.Any) +: args).toJSArray
   private def steps(ss: js.Array[js.Any]*): js.Array[js.Array[js.Any]] = ss.toJSArray
@@ -347,7 +335,7 @@ object Editor {
       val cur = bg("tableCell").orElse(bg("tableHeader"))
       def color(id: String | Null) = run(step("setCellAttribute", "backgroundColor", id.asInstanceOf[js.Any]))
       (List(label("セルの色"), button("""<span class="sk-swatch none"></span>""", "なし", cur.isEmpty)(color(null))) ++
-        cellColors.map((id, name) =>
+        TextColors.colors.map((id, name) =>
           button(s"""<span class="sk-swatch" data-bg="$id"></span>""", name, cur.contains(id))(color(id))
         ) ++
         List(
@@ -487,7 +475,7 @@ object Editor {
       content = content.map(toJs).getOrElse(null),
       placeholder = placeholder,
       languages = languages,
-      cellColors = cellColors.map(_._1).toJSArray,
+      cellColors = TextColors.colors.map(_._1).toJSArray,
       mentions = mentions,
       slashItems = slashFn,
       popup = ((empty: String) => popup(empty)): js.Function1[String, js.Function0[js.Object]],
@@ -533,6 +521,9 @@ object Editor {
         case None => toolbar.appendChild(span("sk-sep")); None
         case Some(t) => Some(button(t.label, t.title)(() => t.run(h)).tap(toolbar.appendChild) -> t)
       }
+    // 文字の色は、太字などのまとまりの最後に置く
+    val color = new TextColors.Button(() => TextColors.of(h.attrs(TextColors.Mark)), c => h.run(TextColors.steps(c)))
+    toolbar.insertBefore(color.el, toolbar.querySelector(".sk-sep"))
     files.foreach { load =>
       lazy val b: dom.HTMLButtonElement = button("📂", "添付済みのファイルを引用")(() => {
         val r = b.getBoundingClientRect()
@@ -541,8 +532,10 @@ object Editor {
       toolbar.appendChild(b)
     }
     toolbar.appendChild(span("sk-tb-hint", "「/」でメニュー"))
-    val refresh = () =>
+    val refresh = () => {
       buttons.foreach((b, t) => b.classList.toggle("active", t.active(h)))
+      color.refresh()
+    }
     val ctx = contextBar(h, ctxBar)
     h.onUpdate(() => { refresh(); ctx() })
     ctx()

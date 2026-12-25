@@ -31,13 +31,10 @@ case class State(detail: RV[Option[TaskDetailDto]] = RV(None),
                  linkTarget: RV[String] = RV(""),
                  linkTitle: RV[String] = RV(""),
                  addingLink: RV[Boolean] = RV(false),
-                 depKey: RV[String] = RV(""),
                  newLabel: RV[String] = RV(""),
                  ident: RV[Option[Ident]] = RV(None),
                  descContent: RV[Option[Json]] = RV(None),
                  rules: RV[List[ManualRuleDto]] = RV(Nil),
-                 attView: RV[String] = RV(Prefs.get("task.attView", "tile")),
-                 attOpen: RV[Boolean] = RV(Prefs.get("task.attOpen", "true") == "true"),
                  showEmpty: RV[Boolean] = RV(Prefs.get("task.showEmptyFields", "false") == "true"),
                  upload: ActionState)
 
@@ -58,6 +55,7 @@ def load(s: State, props: Props): Unit =
       val id = Ident(d.task.id, d.task.key, d.task.projectId, Roles.rank(d.role) >= 2, d.role == Roles.Admin)
       if (!s.ident.v.contains(id)) s.ident := Some(id)
       s.stale := false
+      RecentTasks.opened(d.task.key)
       if (!props.modal) pageTitle(s"${d.task.key} ${d.task.title}")
     case Failure(e: ApiError) if e.status == 404 || e.status == 403 => toHelp(s, props, e)
     case Failure(e) => s.error := e.getMessage
@@ -157,6 +155,14 @@ def watcherCandidates(s: State) = computed {
   s.audience.v.filterNot(u => ws(u.id))
 }
 
+/** リンクを追加する欄を開く・閉じる. */
+def toggleLink(s: State): Unit = { s.linkTarget := ""; s.linkTitle := ""; s.addingLink := !s.addingLink.v }
+
+/** リンクの候補に出さないもの（このタスクと、リンク済みの課題）. */
+def linked(s: State): List[String] = s.detail.v.toList.flatMap(d => d.task.key :: d.links.flatMap(_.target.map(_.key)))
+/** 先行タスクの候補に出さないもの. */
+def related(s: State): List[String] = s.detail.v.toList.flatMap(d => d.task.key :: (d.predecessors ++ d.successors).map(_.key))
+
 def addLink(s: State, props: Props): Unit = t(s).foreach { x =>
   val target = s.linkTarget.v.trim
   val body =
@@ -172,11 +178,8 @@ def removeLink(s: State, props: Props, l: TaskLinkDto): Unit = t(s).foreach { x 
   Toasts.report(Api.delete(s"/api/tasks/${x.id}/links/${l.id}"))(_ => load(s, props))
 }
 
-def addDep(s: State, props: Props): Unit = t(s).foreach { x =>
-  Toasts.report(Api.postUnit(s"/api/tasks/${x.id}/dependencies", CreateDependencyReq(s.depKey.v.trim.toUpperCase, None).asJson)) { _ =>
-    s.depKey := ""
-    load(s, props)
-  }
+def addDep(s: State, props: Props, key: String): Unit = t(s).foreach { x =>
+  Toasts.report(Api.postUnit(s"/api/tasks/${x.id}/dependencies", CreateDependencyReq(key, None).asJson))(_ => load(s, props))
 }
 
 def removeDep(s: State, props: Props, r: TaskRef): Unit = t(s).foreach { x =>
@@ -258,11 +261,6 @@ def fieldClass(f: CustomFieldDto): String =
   if (f.kind == "textarea" || ((f.kind == "radio" || f.kind == "checkbox") && f.options.size > 4)) "field cf wide" else "field cf"
 def statusOf(s: State) = computed { s.detail.v.flatMap(d => Store.meta.v.flatMap(_.statuses.find(_.id == d.task.statusId))) }
 def overdue(s: State) = computed { s.detail.v.exists(d => Fmt.isOverdue(d.task.dueDate, statusOf(s).v.exists(_.category == StatusCategory.Done))) }
-/** 添付ファイルの見せ方（tile / list）と開閉は、この端末で覚えておく. */
-def setAttView(s: State, v: String): Unit = { s.attView := v; Prefs.set("task.attView", v) }
-def toggleAtt(s: State): Unit = { s.attOpen := !s.attOpen.v; Prefs.set("task.attOpen", s.attOpen.v.toString) }
-def attViewClass(s: State, v: String) = s.attView.mapC(x => if (x == v) "ghost small active" else "ghost small")
-def isImage(a: AttachmentDto): Boolean = a.contentType.startsWith("image/")
 
 def tabClass(s: State, name: String) = s.tab.mapC(x => if (x == name) "active" else "")
 def projectLink(s: State) = s.detail.mapC(_.map(d => "/p/" + d.task.key.takeWhile(_ != '-') + "/board").getOrElse("/"))
@@ -300,11 +298,25 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
           </form>
           <div class="toolbar row">
             <button v-if="canEdit(s)" class="small" @click="addSubtask(s)">＋ サブタスク</button>
-            <button v-if="canEdit(s)" class="small" @click="s.addingLink := !s.addingLink.v">🔗 リンク</button>
+            <button v-if="canEdit(s)" class="small" @click="toggleLink(s)">🔗 リンク</button>
             <label v-if="canEdit(s)" class="btn small">📎 添付<input type="file" multiple class="hidden" @change="upload(s, props, event)"></label>
             <RouterLink v-if="Store.helpdesk" :to='"/help/t/" + d.task.key' class="btn small">🙋 窓口の画面へ</RouterLink>
             <span v-if="s.upload.busy" class="muted small">アップロード中…</span>
           </div>
+        </template>
+
+        <!-- リンクの追加: 説明が長くても見えるように、ボタンのすぐ下に出す（詳細を読み直しても作り直さない） -->
+        <template v-for="i in s.ident.mapC(_.toList)">
+          <form v-if="s.addingLink" class="row addlink" @submit.prevent="addLink(s, props)" @keydown.esc.stop="s.addingLink := false">
+            <Combo :bind="Some(s.linkKind)" :options="linkKinds" :onChange='_ => s.linkTarget := ""' />
+            <template v-if="isWeb(s)">
+              <input type="text" v-model="s.linkTarget" placeholder="https://..." class="grow" v-focus>
+              <input type="text" v-model="s.linkTitle" placeholder="表示名（任意）">
+            </template>
+            <TaskPicker v-else :projectId="i.projectId" :projectKey="i.key.takeWhile(_ != '-')" :bind="Some(s.linkTarget)" :exclude="() => linked(s)" :autofocus="true" />
+            <button type="submit" class="primary small" :disabled="s.linkTarget.mapC(_.trim.isEmpty)">追加</button>
+            <button type="button" class="small" @click="s.addingLink := false">やめる</button>
+          </form>
         </template>
 
         <section v-for="i in s.ident.mapC(_.toList)">
@@ -350,7 +362,7 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
             </div>
           </section>
 
-          <section v-if="computed { d.links.nonEmpty || s.addingLink.v }">
+          <section v-if="d.links.nonEmpty">
             <h3>リンク</h3>
             <div v-for="l in d.links" :key="l.id" class="link-row">
               <span class="muted small kind">{{ LinkKind.label(l.kind) }}</span>
@@ -362,49 +374,10 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
               <template v-else><a :href='Fmt.href(l.url.getOrElse(""))' target="_blank" rel="noopener" class="grow" v-rich="l.url">{{ l.title }}</a></template>
               <button v-if="canEdit(s)" class="ghost small" @click="removeLink(s, props, l)">×</button>
             </div>
-            <form v-if="s.addingLink" class="row addlink" @submit.prevent="addLink(s, props)">
-              <Combo :bind="Some(s.linkKind)" :options="linkKinds" />
-              <input type="text" v-model="s.linkTarget" :placeholder='if (isWeb(s).v) "https://..." else "タスクID（例: DEMO-3）"' class="grow">
-              <input v-if="isWeb(s)" type="text" v-model="s.linkTitle" placeholder="表示名（任意）">
-              <button type="submit" class="primary small">追加</button>
-            </form>
           </section>
 
-          <section v-if="d.attachments.nonEmpty">
-            <div class="row att-head">
-              <h3 class="grow"><button class="fold" :aria-expanded="s.attOpen.v.toString" @click="toggleAtt(s)">{{ if (s.attOpen.v) "▾" else "▸" }} 添付ファイル <span class="muted small">（{{ d.attachments.size }}）</span></button></h3>
-              <template v-if="s.attOpen">
-                <button :class='attViewClass(s, "tile")' title="タイルで表示" @click='setAttView(s, "tile")'>▦</button>
-                <button :class='attViewClass(s, "list")' title="リストで表示" @click='setAttView(s, "list")'>☰</button>
-              </template>
-            </div>
-            <template v-if="s.attOpen">
-              <div v-if='computed { s.attView.v == "list" }' class="att-list">
-                <div v-for="a in d.attachments" :key="a.id" class="att-row">
-                  <a :href="a.url" target="_blank" rel="noopener" class="thumb">
-                    <img v-if="isImage(a)" :src="a.url" alt="" loading="lazy">
-                    <span v-else>📄</span>
-                  </a>
-                  <a :href="a.url" target="_blank" rel="noopener" class="grow ell small">{{ a.fileName }}</a>
-                  <span v-if="a.internal" class="small" title="内部の添付（問い合わせした&quot;ユーザ&quot;には見えません）">🔒</span>
-                  <span class="muted small">{{ Formats.bytes(a.size) }}</span>
-                  <button v-if="computed { canEdit(s).v && Store.helpdesk.v }" class="ghost small" @click="toggleInternal(s, props, a)">{{ if (a.internal) "公開にする" else "内部にする" }}</button>
-                  <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button>
-                </div>
-              </div>
-              <div v-else class="atts">
-                <div v-for="a in d.attachments" :key="a.id" class="att">
-                  <a :href="a.url" target="_blank" rel="noopener">
-                    <img v-if="isImage(a)" :src="a.url" alt="" loading="lazy">
-                    <span v-else class="file-icon">📄</span>
-                  </a>
-                  <div class="small att-name"><span v-if="a.internal" title="内部の添付（問い合わせした&quot;ユーザ&quot;には見えません）">🔒 </span><a :href="a.url" target="_blank" rel="noopener">{{ a.fileName }}</a></div>
-                  <div class="muted small">{{ Formats.bytes(a.size) }} <button v-if="computed { canEdit(s).v && Store.helpdesk.v }" class="ghost small" @click="toggleInternal(s, props, a)">{{ if (a.internal) "公開にする" else "内部にする" }}</button>
-                  <button v-if="canEdit(s)" class="ghost small" @click="removeAttachment(s, props, a)">削除</button></div>
-                </div>
-              </div>
-            </template>
-          </section>
+          <Attachments v-if="d.attachments.nonEmpty" :items="d.attachments" name="task" :open="true" :canEdit="canEdit(s).v" :canPublish="Store.helpdesk.v"
+            :onToggle="a => toggleInternal(s, props, a)" :onRemove="a => removeAttachment(s, props, a)" />
 
         </template>
 
@@ -490,7 +463,8 @@ def nameOf(id: UUID): String = Fmt.statusName(Store.meta.v, id)
                 <RouterLink :to='"/tasks/" + p.key' class="key">{{ p.key }}</RouterLink><span class="grow ell">{{ p.title }}</span>
                 <button v-if="canEdit(s)" class="ghost small" @click="removeDep(s, props, p)">×</button>
               </div>
-              <form v-if="canEdit(s)" class="row" @submit.prevent="addDep(s, props)"><input type="text" v-model="s.depKey" placeholder="タスクID" class="grow small"></form>
+              <TaskPicker v-if="canEdit(s)" :projectId="d.task.projectId" :projectKey="d.task.key.takeWhile(_ != '-')" :small="true" :keep="false" :exclude="() => related(s)"
+                placeholder="＋ 先行タスクを追加" :onChange="k => addDep(s, props, k)" />
               <div v-for="p in d.successors" :key="p.id" class="small muted">後続: <RouterLink :to='"/tasks/" + p.key'>{{ p.key }}</RouterLink> {{ p.title }}</div>
             </div>
           </div>
@@ -538,21 +512,7 @@ section { margin-bottom: 1.2rem; }
 .actions { margin-top: .4rem; }
 .link-row, .commit { display: flex; gap: .6rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid var(--line); }
 .kind { width: 8em; flex: none; }
-.addlink { margin-top: .5rem; }
-.atts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .6rem; }
-.att { border: 1px solid var(--line); border-radius: 8px; padding: .4rem; }
-.att img { width: 100%; height: 90px; object-fit: cover; border-radius: 5px; display: block; }
-.file-icon { display: flex; height: 90px; align-items: center; justify-content: center; font-size: 2rem; }
-.att-name { word-break: break-all; margin-top: .2rem; }
-.att-head { align-items: center; gap: .3rem; margin-bottom: .4rem; }
-.att-head h3 { margin: 0; }
-.fold { all: unset; cursor: pointer; font: inherit; }
-.fold:focus-visible { outline: 2px solid var(--accent); border-radius: 4px; }
-.att-head .active { background: var(--line); }
-.att-list { border-top: 1px solid var(--line); }
-.att-row { display: flex; gap: .6rem; align-items: center; padding: .25rem 0; border-bottom: 1px solid var(--line); }
-.att-row .thumb { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; }
-.att-row .thumb img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; display: block; }
+.addlink { margin: 0 0 1rem; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--side); }
 .side { background: var(--side); border: 1px solid var(--line); border-radius: 10px; position: sticky; top: calc(var(--header) + 1rem); }
 /* 右の欄は、まとまりごとに線で区切り、見出しを付ける */
 .grp { padding: .85rem 1rem; }
