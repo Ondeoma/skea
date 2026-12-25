@@ -179,7 +179,7 @@ def helpUi = computed { Store.me.v.isDefined && Store.helpOnly.v }
 .search input { width: 300px; }
 .icon { display: inline-block; font-size: 1.1rem; padding: .2rem .4rem; border-radius: 7px; color: var(--fg); position: relative; line-height: 1.2; }
 .icon:hover { background: var(--hover); }
-.dot { position: absolute; top: -2px; right: -4px; background: var(--danger); color: #fff; border-radius: 999px; font-size: .62rem; padding: 0 .35rem; line-height: 1.4; }
+.dot { position: absolute; top: -2px; right: -4px; background: var(--danger); color: var(--on-accent); border-radius: 999px; font-size: .62rem; padding: 0 .35rem; line-height: 1.4; }
 .me { position: relative; }
 .menu { position: absolute; right: 0; top: 2.4rem; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow);
   min-width: 200px; padding: .3rem; display: flex; flex-direction: column; z-index: 200; }

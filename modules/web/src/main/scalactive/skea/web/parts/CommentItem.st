@@ -91,7 +91,7 @@ def viaLabel(c: CommentDto): String = c.via match {
 .comment { display: flex; gap: .7rem; padding: .6rem .5rem; border-radius: 8px; }
 .comment.hl { background: var(--accent-weak); }
 .comment.internal { background: var(--internal-bg); border-left: 3px solid #d97706; }
-.badge-internal { font-size: .72rem; padding: .05rem .45rem; border-radius: 999px; background: #d97706; color: #fff; }
+.badge-internal { font-size: .72rem; padding: .05rem .45rem; border-radius: 999px; background: #b45309; color: #fff; }
 .body { flex: 1; min-width: 0; }
 .head { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .2rem; }
 .actions { margin-top: .4rem; }
