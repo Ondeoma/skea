@@ -268,7 +268,7 @@ def colClass(key: String) = Dnd.zoneClass(key, "col")
 .projs { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; }
 .projs .combo { min-width: 14rem; }
 .pchip { display: inline-flex; align-items: center; gap: .2rem; }
-.pchip .x { all: unset; cursor: pointer; padding: 0 .15rem; opacity: .7; }
+.pchip .x { all: unset; cursor: pointer; padding: 0 .15rem; opacity: .85; }
 .pchip .x:hover { opacity: 1; }
 .colbtn { white-space: nowrap; }
 .colset { width: fit-content; max-width: 100%; margin: 0 0 .8rem auto; padding: .5rem .7rem; }
@@ -276,7 +276,7 @@ def colClass(key: String) = Dnd.zoneClass(key, "col")
 .colset ol { list-style: none; padding: 0; margin: .4rem 0 0; display: flex; flex-wrap: wrap; gap: .3rem; }
 .cpill { display: inline-flex; align-items: center; gap: .1rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .2rem;
   font-size: .85rem; background: var(--bg); }
-.cpill.off { opacity: .55; }
+.cpill.off { opacity: .8; }
 .cpill .check { padding: 0 .2rem; }
 .mv { all: unset; cursor: pointer; padding: 0 .3rem; border-radius: 999px; color: var(--muted); line-height: 1.4; }
 .mv:hover { background: var(--hover); color: var(--fg); }

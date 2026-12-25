@@ -327,7 +327,7 @@ def me(u: UserDto): Boolean = Store.myId.contains(u.id)
 .toolbar { display: flex; gap: .6rem 1rem; align-items: center; flex-wrap: wrap; margin-bottom: .8rem; }
 .search { flex: 1 1 18rem; flex-wrap: nowrap; }
 .search input { flex: 1; min-width: 0; }
-.chips .n { opacity: .7; font-size: .75rem; margin-left: .15rem; }
+.chips .n { opacity: .85; font-size: .75rem; margin-left: .15rem; }
 .count { margin-left: .35rem; padding: 0 .45rem; border-radius: 999px; background: var(--hover); font-size: .72rem; color: var(--muted); }
 .detail { max-width: 28rem; overflow-wrap: anywhere; }
 .more { text-align: center; margin: .8rem 0; }

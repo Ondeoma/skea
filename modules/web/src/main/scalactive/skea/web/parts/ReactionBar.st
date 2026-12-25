@@ -55,7 +55,7 @@ def names(r: ReactionDto): String = r.users.map(_.name).mkString("、") + Reacti
   font-size: .78rem; line-height: 1.45; white-space: normal; text-align: left; pointer-events: none;
   opacity: 0; visibility: hidden; transition: opacity .08s; box-shadow: var(--shadow); }
 .react[data-tip]:hover::after, .react[data-tip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: .05s; }
-.add-react { opacity: .55; font-size: .9rem; }
+.add-react { opacity: .8; font-size: .9rem; }
 .foot:hover .add-react, .add-react:focus-visible { opacity: 1; }
 .pick-wrap { position: relative; }
 .cemoji { width: 20px; height: 20px; object-fit: contain; vertical-align: -4px; }

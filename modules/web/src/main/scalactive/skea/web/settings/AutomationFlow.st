@@ -110,7 +110,7 @@ def removeStep(s: Automations.State, path: String): Unit = {
 .card .ico { width: 2rem; height: 2rem; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--accent-weak); flex: none; }
 .card .ttl { font-weight: 600; }
 .card .sub { font-size: .82rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.card .ops { display: flex; gap: 2px; opacity: .5; }
+.card .ops { display: flex; gap: 2px; opacity: .8; }
 .card:hover .ops, .card.on .ops { opacity: 1; }
 .line { width: 2px; height: 14px; background: var(--line); margin-left: 1.6rem; }
 .branch { display: flex; align-items: center; gap: .4rem; padding: .1rem 0 .3rem 1.2rem; border-left: 2px solid var(--line); margin-top: .1rem; }

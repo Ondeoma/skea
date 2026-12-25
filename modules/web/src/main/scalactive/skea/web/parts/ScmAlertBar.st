@@ -51,5 +51,5 @@ def open(a: ScmAlertDto): Unit = {
   background: color-mix(in srgb, var(--danger) 12%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); }
 .items { flex: 1; min-width: 0; display: grid; gap: .15rem; max-height: 30vh; overflow-y: auto; overflow-wrap: anywhere; }
 .open { white-space: nowrap; margin-left: .3rem; }
-.last { opacity: .75; }
+.last { opacity: .85; }
 </style>
