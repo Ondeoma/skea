@@ -192,4 +192,10 @@ class IdpRevokeSpec extends ApiDbSuite {
       _ = assertEquals(me2._2.hcursor.downField("appNames").get[String]("stui").toOption, Some("チャット"))
     } yield ()
   }
+
+  withEnv("値の変更の知らせで、名前・メールアドレス・画像をログインを待たずに合わせる") { env =>
+    env.user("名前を変える人").flatMap(a =>
+      sbirds.testkit.IdpUpdatedCheck(xaFixture(), new IdpUserEvents(env.users), a._1.sub)
+    )
+  }
 }
