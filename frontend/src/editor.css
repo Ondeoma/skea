@@ -29,3 +29,6 @@ a.task-chip:hover .t { text-decoration: underline; }
 .sk-file-text { min-width: 0; display: flex; flex-direction: column; }
 .sk-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sk-file-note { color: var(--muted); font-size: .75rem; white-space: normal; }
+
+/* アップロード中の案内（ツールバーの右） */
+.sk-tb-hint.busy { color: var(--accent); font-weight: 600; }

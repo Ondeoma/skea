@@ -56,18 +56,24 @@ final class PendingUploads(store: HelpStore, files: Attachments) {
 
   /**
    * コメントの本文について adopt と同じことをする。すでにこのタスクの添付になっているもの（送信し直したときなど）は、URL だけを直す。
-   * 見つからないファイルがあれば、欠けたまま送らないようにエラーにする（before は編集する前の本文. 前からあるものは問わない）。
+   * 見つからないファイル（書いている間に削除された添付へのリンクを含む）があれば、欠けたまま送らないようにエラーにする（before は編集する前の本文. 前からあるものは問わない）。
    */
   def adoptComment(doc: Json,
                    userId: UUID,
                    task: TaskCore,
                    before: Option[Json]): IO[Either[AppError, (Json, List[UUID])]] = {
     val ids = refs(Some(doc))
-    if ids.isEmpty then IO.pure(Right((doc, Nil)))
+    val linked = attached(doc) -- before.fold(Set.empty)(attached)
+    if ids.isEmpty && linked.isEmpty then IO.pure(Right((doc, Nil)))
     else
-      (store.pendingIds(ids, userId, task.projectId), store.attachedIds(ids, task.id)).mapN { (pend, done) =>
+      (
+        store.pendingIds(ids, userId, task.projectId),
+        store.attachedIds(ids, task.id),
+        store.existingIds(linked.toList)
+      ).mapN { (pend, done, existing) =>
         val known = pend ++ done
-        if (embedded(doc) -- known -- refs(before)).nonEmpty then Left(AppError(ErrorCode.CommentFileMissing))
+        if (embedded(doc) -- known -- refs(before)).nonEmpty || (linked -- existing).nonEmpty then
+          Left(AppError(ErrorCode.CommentFileMissing))
         else Right((toAttachmentUrls(doc, known), pend))
       }
   }
@@ -88,6 +94,12 @@ object PendingUploads {
 
   /** 画像・リンクとして貼ったもの（文字として書いただけの URL は含めない）。 */
   private val Embedded = ("\"(?:src|href)\":\"[^\"]*" + Url.regex).r
+
+  /** 画像・リンクとして貼った、登録済みの添付（このサーバーのものだけ. ほかのサーバーの URL は見ない）。 */
+  private val Attached = "\"(?:src|href)\":\"/api/attachments/([0-9a-fA-F-]{36})".r
+
+  private def attached(doc: Json): Set[UUID] =
+    Attached.findAllMatchIn(doc.noSpaces).flatMap(m => uuidOpt(m.group(1))).toSet
 
   private def embedded(doc: Json): Set[UUID] =
     Embedded.findAllMatchIn(doc.noSpaces).flatMap(m => uuidOpt(m.group(1))).toSet

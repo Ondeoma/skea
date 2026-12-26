@@ -70,7 +70,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case CommentEditNotAllowed extends ErrorCode("SKEA-2064", 403, "このプロジェクトの設定では、コメントを編集できません")
   case CommentDeleteNotAllowed extends ErrorCode("SKEA-2065", 403, "このプロジェクトの設定では、コメントを削除できません")
   case CommentFileMissing
-    extends ErrorCode("SKEA-2063", 400, "コメントに付けたファイルが見つかりません（1 日以上送信しなかったため、消えた可能性があります）。本文から外して、もう一度添付してください")
+    extends ErrorCode("SKEA-2063", 400, "コメントに付けたファイルが見つかりません（削除されたか、1 日以上送信しなかったため消えた可能性があります）。本文から外して、もう一度添付してください")
   case WorklogMinutesInvalid extends ErrorCode("SKEA-2033", 400, "作業時間は1分〜24時間で指定してください")
   case ReactionEmojiInvalid extends ErrorCode("SKEA-2034", 400, "使えない絵文字です（絵文字 1 つか、登録したカスタム絵文字 :名前: を指定してください）")
   case TaskBulkTooMany extends ErrorCode("SKEA-2035", 400, "一度に更新・削除できるのは500件までです")

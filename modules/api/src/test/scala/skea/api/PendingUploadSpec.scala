@@ -107,6 +107,17 @@ class PendingUploadSpec extends ApiDbSuite {
       )
       _ <- env.post(at, s"/api/tasks/$k/comments", CommentReq(imgDoc(s"/api/uploads/${UUID.randomUUID()}")).asJson)
         .map(x => assertEquals(x._1, Status.BadRequest))
+
+      // 書いている間に削除された添付へのリンクは送れない。送った後に削除されたものは、残したまま編集できる
+      quote = imgDoc(s"/api/attachments/${f3._1}")
+      said <- env.post(at, s"/api/tasks/$k/comments", CommentReq(quote).asJson)
+      _ = assertEquals(said._1, Status.Created)
+      _ <- env.delete(at, s"/api/attachments/${f3._1}")
+      _ <- env.post(at, s"/api/tasks/$k/comments", CommentReq(quote).asJson).map(x =>
+        assertEquals(x._1, Status.BadRequest, "削除された添付へのリンクは断る")
+      )
+      _ <- env.put(at, s"/api/comments/${said._2.hcursor.get[UUID]("id").toOption.get}", CommentReq(quote).asJson)
+        .map(x => assertEquals(x._1, Status.Ok))
     } yield ()
   }
 

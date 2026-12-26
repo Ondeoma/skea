@@ -199,8 +199,20 @@ def upload(s: State, props: Props, e: dom.Event): Unit = t(s).foreach { x =>
 def descFiles(key: String): Option[() => scala.concurrent.Future[List[AttachmentDto]]] =
   Some(() => Api.task(key).map(_.attachments.filterNot(_.internal)))
 
-def removeAttachment(s: State, props: Props, a: AttachmentDto): Unit =
-  Dialog.confirm(s"「${a.fileName}」を削除しますか？", "削除する") { Toasts.report(Api.delete(s"/api/attachments/${a.id}"))(_ => load(s, props)) }
+/** 添付を削除する. 説明・コメント（書きかけのものも）が参照していれば、リンクが開けなくなることを知らせてから確かめる. */
+def removeAttachment(s: State, props: Props, a: AttachmentDto): Unit = s.detail.v.foreach { d =>
+  val url = s"/api/attachments/${a.id}"
+  def uses(j: io.circe.Json) = j.noSpaces.contains(url)
+  Api.comments(d.task.id).recover(_ => Nil).foreach { cs =>
+    val where = List(
+      "説明" -> d.description.exists(uses),
+      "コメント" -> cs.exists(c => uses(c.body)),
+      "書きかけの本文" -> (dom.document.querySelector(s".sk-editor [href*='$url'], .sk-editor [src*='$url']") != null)
+    ).collect { case (n, true) => n }
+    val note = if (where.isEmpty) "" else s"\n${where.mkString("・")}から参照されています。削除すると、そのリンクや画像は開けなくなります。"
+    Dialog.confirm(s"「${a.fileName}」を削除しますか？$note", "削除する") { Toasts.report(Api.delete(url))(_ => load(s, props)) }
+  }
+}
 
 /** 窓口の"ユーザ"に見せるかを切り替える（公開にするときは確かめる）. */
 def toggleInternal(s: State, props: Props, a: AttachmentDto): Unit = {

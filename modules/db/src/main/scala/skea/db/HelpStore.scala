@@ -135,6 +135,11 @@ final class HelpStore(xa: Transactor[IO]) extends TxStore(xa) {
   def attachedIds(ids: List[UUID], taskId: UUID): IO[List[UUID]] =
     tx(sql"select id from attachment where id = any(${ids.toArray}) and task_id = $taskId".query[UUID].to[List])
 
+  /** ids のうち、今もある添付（どのタスクのものでも）。 */
+  def existingIds(ids: List[UUID]): IO[List[UUID]] =
+    if ids.isEmpty then IO.pure(Nil)
+    else tx(sql"select id from attachment where id = any(${ids.toArray})".query[UUID].to[List])
+
   /** 一時置き場からタスクの添付に移し、移したもの（id・名前）を返す（id はそのまま。S3 のファイルもそのまま使う）。internal は内部メモに貼ったもの。 */
   def attachPending(ids: List[UUID],
                     userId: UUID,

@@ -66,6 +66,8 @@ final class EditorHandle private[web] (h: TiptapHandle, el: dom.Element) {
 
 object Editor {
 
+  private val MenuHint = "「/」でメニュー"
+
   def toJs(j: Json): js.Any = js.JSON.parse(j.noSpaces)
 
   def fromJs(a: js.Any): Json = parse(js.JSON.stringify(a)).getOrElse(Json.Null)
@@ -435,14 +437,29 @@ object Editor {
             .take(12).map(_.asInstanceOf[js.Object]).toJSArray
       }.toJSPromise
     }
+    val hint = span("sk-tb-hint", MenuHint)
+    def showHint(sending: Int): Unit = {
+      hint.textContent = if (sending == 0) MenuHint else "アップロード中…"
+      hint.classList.toggle("busy", sending > 0)
+    }
     val uploadTo = uploadUrl.orElse(taskId.map(tid => s"/api/tasks/$tid/attachments"))
     val upload: js.Any = uploadTo match {
       case None => null
       case Some(url) =>
-        val f: js.Function1[dom.File, js.Promise[js.Object]] = (file: dom.File) =>
-          Api.postFile[AttachmentDto](url, file, file.name).map(a =>
-            fileRef(a)
-          ).toJSPromise
+        // アップロード中は案内の欄に出す. 終わる前に同じファイルをもう一度付けても、二重には上げない（null は何も入れない）
+        var sending = Set.empty[(String, Double, Double)]
+        val f: js.Function1[dom.File, js.Promise[js.Object]] = (file: dom.File) => {
+          val id = (file.name, file.size.toDouble, file.lastModified.toDouble)
+          if (sending(id)) js.Promise.resolve[js.Object](null)
+          else {
+            sending += id
+            showHint(sending.size)
+            Api.postFile[AttachmentDto](url, file, file.name).map(a => fileRef(a)).andThen { case _ =>
+              sending -= id
+              showHint(sending.size)
+            }.toJSPromise
+          }
+        }
         f
     }
     var handle: TiptapHandle = null
@@ -531,7 +548,7 @@ object Editor {
       })
       toolbar.appendChild(b)
     }
-    toolbar.appendChild(span("sk-tb-hint", "「/」でメニュー"))
+    toolbar.appendChild(hint)
     val refresh = () => {
       buttons.foreach((b, t) => b.classList.toggle("active", t.active(h)))
       color.refresh()
