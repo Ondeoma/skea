@@ -34,7 +34,7 @@ def isImage(a: AttachmentDto): Boolean = a.contentType.startsWith("image/")
     <template v-if="s.open">
       <div v-if='computed { s.view.v == "list" }' class="att-list">
         <div v-for="a in props.items" :key="a.id" class="att-row">
-          <a :href="a.url" target="_blank" rel="noopener" class="thumb">
+          <a :href="a.url" target="_blank" rel="noopener" class="thumb" :title="a.fileName">
             <img v-if="isImage(a)" :src="a.url" alt="" loading="lazy">
             <span v-else>📄</span>
           </a>
@@ -47,7 +47,7 @@ def isImage(a: AttachmentDto): Boolean = a.contentType.startsWith("image/")
       </div>
       <div v-else class="atts">
         <div v-for="a in props.items" :key="a.id" class="att">
-          <a :href="a.url" target="_blank" rel="noopener">
+          <a :href="a.url" target="_blank" rel="noopener" :title="a.fileName">
             <img v-if="isImage(a)" :src="a.url" alt="" loading="lazy">
             <span v-else class="file-icon">📄</span>
           </a>

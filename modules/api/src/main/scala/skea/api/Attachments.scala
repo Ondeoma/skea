@@ -6,8 +6,7 @@ import fs2.io.file.Path as FPath
 import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
-import org.http4s.headers.`Content-Type`
-import sbirds.http.Errors
+import sbirds.http.{Errors, HttpParts}
 import sbirds.shared.AppError
 import skea.core.ErrorCode
 import skea.db.*
@@ -72,37 +71,13 @@ final class Attachments(tasks: TaskStore, users: UserStore, hub: EventHub, blobs
     blobs.fold(fail(ErrorCode.AttachmentStorageNotConfigured))(store =>
       store.get(key).flatMap {
         case None => fail(ErrorCode.AttachmentContentMissing)
-        case Some((meta, bytes)) =>
-          val inline = Attachments.inlineTypes.contains(ct)
-          val mt = if inline then MediaType.parse(ct).getOrElse(MediaType.application.`octet-stream`)
-          else MediaType.application.`octet-stream`
-          val hs = List[Header.ToRaw](
-            `Content-Type`(mt),
-            "Content-Disposition" -> sbirds.http.HttpParts.contentDisposition(name, inline),
-            "X-Content-Type-Options" -> "nosniff",
-            "Cache-Control" -> "private, max-age=3600"
-          ) ++ (if ct == "application/pdf" then Nil else List[Header.ToRaw]("Content-Security-Policy" -> "sandbox"))
-          IO.pure(Response[IO](Status.Ok).withEntity(Entity.stream(bytes, Some(meta.size))).putHeaders(hs*))
+        case Some((meta, bytes)) => IO.pure(HttpParts.file(name, ct, meta.size, bytes))
       }
     )
   }
 }
 
 object Attachments {
-  val inlineTypes = Set(
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-    "application/pdf",
-    "text/plain",
-    "video/mp4",
-    "video/webm",
-    "audio/mpeg",
-    "audio/ogg",
-    "audio/wav"
-  )
-
   def sha256Hex(p: FPath): IO[String] = IO.blocking {
     val md = MessageDigest.getInstance("SHA-256")
     val in = java.nio.file.Files.newInputStream(p.toNioPath)
